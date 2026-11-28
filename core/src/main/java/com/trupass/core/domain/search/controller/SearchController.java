@@ -78,6 +78,20 @@ public class SearchController {
     return ApiResponse.onSuccess(queryService.version(userId, searchId, versionNo));
   }
 
+  @GetMapping(VERSION_PATH + "/results")
+  @Operation(
+      summary = "결과 화면",
+      description =
+          "결과 화면 한 장. flights 는 항공 1–3순위이고, 항공마다 stays 에 그 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 "
+              + "숙소 1–3순위가 있다. 기본 선택(selection)은 항공 1순위 + 그 항공의 숙소 1순위다. "
+              + "tag 는 RECOMMENDED(추천) · CHEAPEST(최저가) · null. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
+              + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 고른 조합은 PUT …/combination 으로 바꾼다. "
+              + "검색이 끝나기 전에는 flights 가 비어 있고 selection 이 null 이다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
+  public ApiResponse<SearchResDTO.Results> results(
+      @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
+    return ApiResponse.onSuccess(queryService.results(userId, searchId, versionNo));
+  }
+
   @GetMapping(VERSION_PATH + "/offers")
   @Operation(
       summary = "추천 조합과 후보 목록",
@@ -102,8 +116,9 @@ public class SearchController {
   @Operation(
       summary = "조합 변경",
       description =
-          "GET …/offers 의 flightOfferId · stayOfferId 로 조합을 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
+          "GET …/results 의 flightOfferId · stayOfferId 로 조합을 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
               + "같은 값을 다시 보내도 결과가 같다. 이 검색의 후보가 아니면 COMBINATION400_1(항공) · COMBINATION400_2(숙소), "
+              + "숙소 날짜가 그 항공 일정과 다르면 COMBINATION400_4, "
               + "addonIds 를 보내면 COMBINATION400_3, 검색이 끝나지 않았으면 COMBINATION409_1.")
   public ApiResponse<SearchResDTO.Combination> changeCombination(
       @LoginUserId Long userId,

@@ -50,6 +50,7 @@ public class SearchCombinationService {
    *   <li>추가 선택을 보내면 {@code COMBINATION400_3}(아직 없다).
    *   <li>검색이 끝나지 않았으면 {@code COMBINATION409_1}.
    *   <li>이 버전의 후보가 아니면 {@code COMBINATION400_1}(항공)·{@code COMBINATION400_2}(숙소).
+   *   <li>숙소 날짜가 항공 일정(가는 편 도착일 ~ 오는 편 출발일)과 다르면 {@code COMBINATION400_4}. 날짜가 없는 예전 후보는 보지 않는다.
    * </ul>
    */
   @Transactional
@@ -71,6 +72,9 @@ public class SearchCombinationService {
         stayOfferRepository
             .findByIdAndSearchVersionId(request.stayOfferId(), version.getId())
             .orElseThrow(() -> new GeneralException(CombinationErrorCode.STAY_OFFER_NOT_IN_SEARCH));
+    if (!datesMatch(flight, stay)) {
+      throw new GeneralException(CombinationErrorCode.STAY_DATES_MISMATCH);
+    }
     SearchCombination combination =
         combinationRepository
             .findBySearchVersionId(version.getId())
@@ -79,5 +83,15 @@ public class SearchCombinationService {
     combination.change(flight, stay, Money.krw(0), clock.instant());
     combinationRepository.flush();
     return SearchResponseMapper.combination(version, combination, flight, stay);
+  }
+
+  /** 숙소 날짜가 항공 일정과 같은지. 어느 쪽이든 날짜가 없으면(예전 후보) 맞는 것으로 본다. */
+  private static boolean datesMatch(SearchFlightOffer flight, SearchStayOffer stay) {
+    ResultRanker.StayDates dates = SearchResponseMapper.stayDates(flight);
+    if (dates == null || stay.getCheckinDate() == null || stay.getCheckoutDate() == null) {
+      return true;
+    }
+    return dates.checkin().equals(stay.getCheckinDate())
+        && dates.checkout().equals(stay.getCheckoutDate());
   }
 }
