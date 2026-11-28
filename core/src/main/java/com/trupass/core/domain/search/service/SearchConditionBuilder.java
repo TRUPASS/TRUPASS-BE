@@ -20,6 +20,10 @@ import java.util.stream.Collectors;
  */
 final class SearchConditionBuilder {
   static final String NO_LIMIT = "제한 없음";
+
+  /** 출발일 줄의 이름. 항공을 앞뒤 날짜로 넓혀 찾았으면 {@link #widen}이 이 줄을 고친다. */
+  static final String DEPARTURE_LABEL = "가는 날";
+
   static final String EXPERIENCE_NOTE = "체험 검색은 아직 하지 않습니다. 추천 이유에만 반영합니다.";
   private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy.MM.dd");
 
@@ -38,7 +42,8 @@ final class SearchConditionBuilder {
             "도착지",
             city(criteria.destination()),
             note(assumptions, "추가 도시")));
-    lines.add(new Line(ConditionCategory.FLIGHT, "가는 날", date(criteria.departureDate()), null));
+    lines.add(
+        new Line(ConditionCategory.FLIGHT, DEPARTURE_LABEL, date(criteria.departureDate()), null));
     lines.add(
         new Line(
             ConditionCategory.FLIGHT,
@@ -105,6 +110,24 @@ final class SearchConditionBuilder {
   }
 
   private record Line(ConditionCategory category, String label, String value, String note) {}
+
+  /**
+   * 항공을 요청일 앞뒤 {@code days}일까지 넓혀 찾았다고 출발일 줄에 표시한다. 예: "2026.12.20 (일) (앞뒤 1일)".
+   *
+   * <p>출발일 줄({@link #DEPARTURE_LABEL})이 없으면 아무것도 하지 않는다.
+   */
+  static void widen(List<SearchCondition> conditions, int days) {
+    for (SearchCondition condition : conditions) {
+      if (!DEPARTURE_LABEL.equals(condition.getLabel())) {
+        continue;
+      }
+      String reason = "요청한 날짜에 맞는 항공편이 적어 앞뒤 " + days + "일로 넓혀 찾았습니다.";
+      String note = condition.getNote() == null ? reason : condition.getNote() + " " + reason;
+      condition.update(
+          truncate(condition.getValue() + " (앞뒤 " + days + "일)", 200), truncate(note, 500));
+      return;
+    }
+  }
 
   private static String city(City city) {
     return city.nameKo() + "(" + city.code() + ")";

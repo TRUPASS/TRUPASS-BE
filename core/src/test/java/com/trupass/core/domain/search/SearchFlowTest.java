@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -18,6 +19,7 @@ import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
@@ -92,8 +94,22 @@ class SearchFlowTest {
   @BeforeEach
   void stubSearch() {
     given(agentClient.plan(any())).willReturn(plan());
+    // 가짜 Duffel은 요청한 출발일의 편만 준다. 앞뒤 날짜로 넓혀 찾으면 빈 결과다.
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(flight("NH", "NH862", 420_000), flight("KE", "KE703", 380_000));
     given(flightSearchClient.search(any()))
-        .willReturn(List.of(flight("NH", "NH862", 420_000), flight("KE", "KE703", 380_000)));
+        .willAnswer(invocation -> {
+          SearchClientReqDTO.Flight request = invocation.getArgument(0);
+          return flights.stream()
+              .filter(offer ->
+                  offer
+                      .slices()
+                      .getFirst()
+                      .departingAt()
+                      .toLocalDate()
+                      .equals(request.departureDate()))
+              .toList();
+        });
     given(staySearchClient.search(any()))
         .willReturn(
             List.of(
@@ -308,7 +324,7 @@ class SearchFlowTest {
 
   @Test
   void 항공_결과가_없으면_실패하고_실패_이유를_알려_준다() throws Exception {
-    given(flightSearchClient.search(any())).willReturn(List.of());
+    willReturn(List.of()).given(flightSearchClient).search(any());
     String token = accessToken("sub-search-fail");
     long searchId = startedId(token);
 
@@ -411,7 +427,7 @@ class SearchFlowTest {
   }
 
   private static SearchClientResDTO.FlightOffer flight(String owner, String number, long krw) {
-    LocalDateTime out = LocalDate.now().plusDays(30).atTime(9, 0);
+    LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30).atTime(9, 0);
     LocalDateTime back = out.plusDays(2).withHour(18);
     return new SearchClientResDTO.FlightOffer(
         "DUFFEL_TEST",

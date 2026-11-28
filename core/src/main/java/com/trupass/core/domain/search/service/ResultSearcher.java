@@ -1,0 +1,257 @@
+package com.trupass.core.domain.search.service;
+
+import com.trupass.core.domain.search.client.FlightSearchClient;
+import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
+import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightOffer;
+import com.trupass.core.domain.search.client.dto.SearchClientResDTO.StayOffer;
+import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.service.ResultRanker.FlightPick;
+import com.trupass.core.domain.search.service.ResultRanker.RankedResults;
+import com.trupass.core.domain.search.service.ResultRanker.StayDates;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.IntConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * 결과 화면용 검색. 요청한 날짜로 항공·숙소를 동시에 찾고, 필요하면 날짜를 넓히거나 항공 일정에 맞춰 숙소를 더 찾은 뒤 {@link ResultRanker}로 순위를
+ * 정한다.
+ *
+ * <ol>
+ *   <li>요청한 날짜의 항공과 숙소를 가상 스레드로 동시에 찾는다.
+ *   <li>요청을 지킨 항공(원하는 시간대 안)이 {@value ResultRanker#FLIGHT_RANKS}개보다 적으면 앞뒤 1일, 2일, 3일 순으로 넓혀 찾는다(박
+ *       수는 그대로). 오늘이나 지난 날짜는 찾지 않는다.
+ *   <li>항공 1–3순위를 정하고, 그 일정 중 숙소를 아직 안 찾은 날짜가 있으면 그 날짜로 숙소를 더 찾는다.
+ * </ol>
+ *
+ * <p>요청한 날짜의 검색이 실패하면 그 예외를 그대로 던진다. 넓힌 날짜·추가 숙소 검색은 실패해도 로그만 남기고 있는 결과로 진행한다.
+ */
+@Component
+public class ResultSearcher {
+  private static final Logger log = LoggerFactory.getLogger(ResultSearcher.class);
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+  private final FlightSearchClient flightSearchClient;
+  private final StaySearchClient staySearchClient;
+  private final ResultRanker ranker;
+  private final Clock clock;
+
+  public ResultSearcher(
+      FlightSearchClient flightSearchClient,
+      StaySearchClient staySearchClient,
+      ResultRanker ranker,
+      Clock clock) {
+    this.flightSearchClient = flightSearchClient;
+    this.staySearchClient = staySearchClient;
+    this.ranker = ranker;
+    this.clock = clock;
+  }
+
+  /**
+   * @param ranked 항공 1순위부터. 비어 있지 않다.
+   * @param flightOfferCount 받아 온 항공 운임 수(넓힌 날짜 포함).
+   * @param stayOfferCount 받아 온 숙소 수(모든 일정 합).
+   */
+  public record SearchedResults(RankedResults ranked, int flightOfferCount, int stayOfferCount) {}
+
+  /**
+   * @param onFlightsDone 항공 검색(넓힌 날짜 포함)이 끝나면 받아 온 운임 수로 부른다. 진행 단계를 FLIGHT → STAY로 넘기는 데 쓴다. 예외를
+   *     던지면(예: 사용자가 취소함) 숙소 검색을 취소하고 그 예외를 그대로 던진다.
+   * @throws GeneralException 맞는 항공이 없으면 {@code NO_FLIGHT_FOUND}, 어느 항공 일정에도 숙소가 없으면 {@code
+   *     NO_STAY_FOUND}.
+   */
+  SearchedResults search(
+      SearchCriteria criteria, Map<String, Long> timings, IntConsumer onFlightsDone) {
+    StayDates requested = new StayDates(criteria.departureDate(), criteria.returnDate());
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      Future<Timed<List<StayOffer>>> baseStays =
+          executor.submit(timed(() -> searchStays(criteria, requested)));
+
+      List<FlightOffer> flights;
+      List<FlightPick> picks;
+      try {
+        Timed<List<FlightOffer>> base =
+            await(
+                executor.submit(
+                    timed(() ->
+                        searchFlights(criteria, criteria.departureDate(), criteria.returnDate()))));
+        timings.put("flightSearch", base.millis());
+        flights = new ArrayList<>(base.value());
+        widen(criteria, flights, executor, timings);
+
+        onFlightsDone.accept(flights.size());
+        if (flights.isEmpty()) {
+          throw new GeneralException(SearchErrorCode.NO_FLIGHT_FOUND);
+        }
+        picks = ranker.rankFlights(flights, criteria);
+        if (picks.isEmpty()) {
+          throw new GeneralException(SearchErrorCode.NO_FLIGHT_FOUND);
+        }
+      } catch (RuntimeException e) {
+        baseStays.cancel(true);
+        throw e;
+      }
+
+      Timed<List<StayOffer>> base = await(baseStays);
+      timings.put("staySearch", base.millis());
+      Map<StayDates, List<StayOffer>> staysByDates = new LinkedHashMap<>();
+      staysByDates.put(requested, base.value());
+      searchMissingStays(criteria, picks, staysByDates, executor, timings);
+
+      RankedResults ranked = ranker.assemble(picks, staysByDates, criteria);
+      if (ranked.flights().isEmpty()) {
+        throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
+      }
+      int stayOfferCount = staysByDates.values().stream().mapToInt(List::size).sum();
+      return new SearchedResults(ranked, flights.size(), stayOfferCount);
+    }
+  }
+
+  /** 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. */
+  private void widen(
+      SearchCriteria criteria,
+      List<FlightOffer> flights,
+      ExecutorService executor,
+      Map<String, Long> timings) {
+    if (ranker.matchingFlightCount(flights, criteria) >= ResultRanker.FLIGHT_RANKS) {
+      return;
+    }
+    long started = System.nanoTime();
+    LocalDate today = LocalDate.now(clock.withZone(SEOUL));
+    for (int days = 1;
+        days <= ResultRanker.MAX_DAY_SHIFT
+            && ranker.matchingFlightCount(flights, criteria) < ResultRanker.FLIGHT_RANKS;
+        days++) {
+      List<Future<List<FlightOffer>>> round = new ArrayList<>();
+      for (int shift : new int[] {-days, days}) {
+        LocalDate departure = criteria.departureDate().plusDays(shift);
+        if (!departure.isAfter(today)) {
+          continue;
+        }
+        LocalDate returning = criteria.returnDate().plusDays(shift);
+        round.add(executor.submit(() -> searchFlights(criteria, departure, returning)));
+      }
+      for (Future<List<FlightOffer>> future : round) {
+        flights.addAll(bestEffort(future, "flight search (widened dates)"));
+      }
+    }
+    timings.put("widenSearch", millisSince(started));
+  }
+
+  /** 항공 1–3순위 일정 중 숙소를 아직 안 찾은 날짜를 동시에 찾아 {@code staysByDates}에 넣는다. */
+  private void searchMissingStays(
+      SearchCriteria criteria,
+      List<FlightPick> picks,
+      Map<StayDates, List<StayOffer>> staysByDates,
+      ExecutorService executor,
+      Map<String, Long> timings) {
+    List<StayDates> missing =
+        picks.stream()
+            .map(FlightPick::dates)
+            .distinct()
+            .filter(dates -> !staysByDates.containsKey(dates))
+            .toList();
+    if (missing.isEmpty()) {
+      return;
+    }
+    long started = System.nanoTime();
+    Map<StayDates, Future<List<StayOffer>>> futures = new LinkedHashMap<>();
+    for (StayDates dates : missing) {
+      futures.put(dates, executor.submit(() -> searchStays(criteria, dates)));
+    }
+    futures.forEach(
+        (dates, future) -> staysByDates.put(dates, bestEffort(future, "stay search " + dates)));
+    timings.put("extraStaySearch", millisSince(started));
+  }
+
+  /**
+   * 출발 시간대는 Duffel에 넘기지 않는다. 넘기면 그 시간대에 편이 없을 때 다시 불러야 해서, 넓게 받아 온 뒤 {@link ResultRanker}가 순위로 가린다.
+   */
+  private List<FlightOffer> searchFlights(
+      SearchCriteria criteria, LocalDate departure, LocalDate returning) {
+    return flightSearchClient.search(
+        new SearchClientReqDTO.Flight(
+            criteria.origin().code(),
+            criteria.destination().code(),
+            departure,
+            returning,
+            criteria.adults(),
+            null,
+            null,
+            TripRecommendationService.MAX_CONNECTIONS));
+  }
+
+  private List<StayOffer> searchStays(SearchCriteria criteria, StayDates dates) {
+    return staySearchClient.search(
+        new SearchClientReqDTO.Stay(
+            criteria.destination().nameEn(),
+            criteria.destination().countryCode(),
+            dates.checkin(),
+            dates.checkout(),
+            criteria.adults(),
+            criteria.minReviewScore(),
+            TripRecommendationService.STAY_LIMIT));
+  }
+
+  // ---- 기다리기 ----
+
+  private record Timed<T>(T value, long millis) {}
+
+  private static <T> Callable<Timed<T>> timed(Callable<T> call) {
+    return () -> {
+      long started = System.nanoTime();
+      T value = call.call();
+      return new Timed<>(value, millisSince(started));
+    };
+  }
+
+  /** 결과를 기다린다. 작업이 던진 예외는 그대로 던진다. */
+  private static <T> T await(Future<T> future) {
+    try {
+      return future.get();
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw new IllegalStateException(cause);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("search interrupted", e);
+    }
+  }
+
+  /** 결과를 기다리되, 실패하면 로그만 남기고 빈 목록으로 본다. */
+  private static <T> List<T> bestEffort(Future<List<T>> future, String what) {
+    try {
+      return await(future);
+    } catch (RuntimeException e) {
+      if (Thread.currentThread().isInterrupted()) {
+        throw e;
+      }
+      log.warn("{} failed, continuing without it: {}", what, e.toString());
+      return List.of();
+    }
+  }
+
+  private static long millisSince(long startedNanos) {
+    return (System.nanoTime() - startedNanos) / 1_000_000;
+  }
+}
