@@ -21,6 +21,7 @@ public final class SearchClientResDTO {
    * @param price 전체 인원 합계.
    * @param expiresAt 이 시각이 지나면 소스에서 offer가 사라진다. 주지 않는 소스면 {@code null}.
    * @param slices 가는 편, 오는 편 순서.
+   * @param checkedBags 1인 위탁 수하물 개수. 구간마다 다르면 가장 적은 값. 모르면 {@code null}.
    */
   public record FlightOffer(
       String source,
@@ -29,7 +30,8 @@ public final class SearchClientResDTO {
       String ownerName,
       Money price,
       Instant expiresAt,
-      List<FlightSlice> slices) {}
+      List<FlightSlice> slices,
+      Integer checkedBags) {}
 
   /**
    * 편도 하나.
@@ -72,6 +74,8 @@ public final class SearchClientResDTO {
    * @param boardType 식사 코드({@code RO} 객실만, {@code BI} 조식 포함 등).
    * @param taxesIncluded 세금·수수료가 {@code price}에 모두 들어 있는지.
    * @param price 숙박 전체 기간, 전체 인원 합계.
+   * @param photoUrl 대표 사진 주소. 없으면 {@code null}.
+   * @param freeCancelUntil 이 시각까지 취소하면 전액 환불. 환불 불가이거나 모르면 {@code null}.
    */
   public record StayOffer(
       String source,
@@ -89,5 +93,7 @@ public final class SearchClientResDTO {
       String boardName,
       boolean refundable,
       boolean taxesIncluded,
-      Money price) {}
+      Money price,
+      String photoUrl,
+      Instant freeCancelUntil) {}
 }

@@ -212,22 +212,25 @@ public class SearchStepWriter {
         offer.ownerName() != null && !offer.ownerName().isBlank()
             ? offer.ownerName()
             : (ownerCode == null ? "알 수 없음" : ownerCode);
-    return new SearchFlightOffer(
-        versionId,
-        candidate.key(),
-        offer.source(),
-        offer.offerId(),
-        ownerCode != null && ownerCode.length() <= 3 ? ownerCode : null,
-        truncate(airlineName, 100),
-        CABIN_ECONOMY,
-        criteria.adults(),
-        offer.price().amount(),
-        offer.price().currency(),
-        candidate.priceKrw().amount(),
-        toLeg(slices.getFirst()),
-        slices.size() > 1 ? toLeg(slices.get(1)) : null,
-        offer.expiresAt(),
-        fetchedAt);
+    SearchFlightOffer entity =
+        new SearchFlightOffer(
+            versionId,
+            candidate.key(),
+            offer.source(),
+            offer.offerId(),
+            ownerCode != null && ownerCode.length() <= 3 ? ownerCode : null,
+            truncate(airlineName, 100),
+            CABIN_ECONOMY,
+            criteria.adults(),
+            offer.price().amount(),
+            offer.price().currency(),
+            candidate.priceKrw().amount(),
+            toLeg(slices.getFirst()),
+            slices.size() > 1 ? toLeg(slices.get(1)) : null,
+            offer.expiresAt(),
+            fetchedAt);
+    entity.recordCheckedBags(offer.checkedBags());
+    return entity;
   }
 
   private static SearchFlightOffer.Leg toLeg(FlightSlice slice) {
@@ -246,30 +249,36 @@ public class SearchStepWriter {
   private static SearchStayOffer toStayOffer(
       Long versionId, StayCandidate candidate, SearchCriteria criteria, Instant fetchedAt) {
     StayOffer offer = candidate.offer();
-    return new SearchStayOffer(
-        versionId,
-        candidate.key(),
-        offer.source(),
-        truncate(offer.hotelId(), 64),
-        offer.offerId(),
-        truncate(offer.name(), 200),
-        offer.stars(),
-        offer.reviewScore() == null
-            ? null
-            : BigDecimal.valueOf(offer.reviewScore()).setScale(1, RoundingMode.HALF_UP),
-        offer.reviewCount(),
-        truncate(offer.address(), 300),
-        offer.latitude(),
-        offer.longitude(),
-        truncate(offer.roomName(), 200),
-        truncate(offer.boardType(), 16),
-        truncate(offer.boardName(), 100),
-        offer.refundable(),
-        criteria.nights(),
-        offer.price().amount(),
-        offer.price().currency(),
-        candidate.priceKrw().amount(),
-        fetchedAt);
+    SearchStayOffer entity =
+        new SearchStayOffer(
+            versionId,
+            candidate.key(),
+            offer.source(),
+            truncate(offer.hotelId(), 64),
+            offer.offerId(),
+            truncate(offer.name(), 200),
+            offer.stars(),
+            offer.reviewScore() == null
+                ? null
+                : BigDecimal.valueOf(offer.reviewScore()).setScale(1, RoundingMode.HALF_UP),
+            offer.reviewCount(),
+            truncate(offer.address(), 300),
+            offer.latitude(),
+            offer.longitude(),
+            truncate(offer.roomName(), 200),
+            truncate(offer.boardType(), 16),
+            truncate(offer.boardName(), 100),
+            offer.refundable(),
+            criteria.nights(),
+            offer.price().amount(),
+            offer.price().currency(),
+            candidate.priceKrw().amount(),
+            fetchedAt);
+    // 주소를 자르면 깨진 링크가 되므로 칸보다 길면 버린다.
+    String photoUrl =
+        offer.photoUrl() == null || offer.photoUrl().length() > 500 ? null : offer.photoUrl();
+    entity.recordDetails(photoUrl, offer.freeCancelUntil());
+    return entity;
   }
 
   static String truncate(String value, int max) {

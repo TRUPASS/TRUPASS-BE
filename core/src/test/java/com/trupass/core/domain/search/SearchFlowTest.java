@@ -420,7 +420,8 @@ class SearchFlowTest {
         owner + " Airways",
         Money.krw(krw),
         null,
-        List.of(slice("GMP", "KIX", number, out), slice("KIX", "GMP", number + "R", back)));
+        List.of(slice("GMP", "KIX", number, out), slice("KIX", "GMP", number + "R", back)),
+        1);
   }
 
   private static SearchClientResDTO.FlightSlice slice(
@@ -454,7 +455,9 @@ class SearchFlowTest {
         boardName,
         true,
         true,
-        Money.krw(krw));
+        Money.krw(krw),
+        "https://static.example.com/" + hotelId + ".jpg",
+        null);
   }
 
   // ---- 요청 ----

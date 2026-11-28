@@ -94,7 +94,8 @@ class CandidateSelectorTest {
             "ANA",
             new Money(40000, "USD"),
             null,
-            List.of(slice("GMP", "ITM", "NH862", DEPARTURE.atTime(7, 45), Duration.ofHours(7))));
+            List.of(slice("GMP", "ITM", "NH862", DEPARTURE.atTime(7, 45), Duration.ofHours(7))),
+            null);
     FlightOffer fast = flight("OZ", "400.00", "OZ1145", LocalTime.of(7, 55));
 
     List<FlightCandidate> picked = selector.selectFlights(List.of(slow, fast), criteria(), notes);
@@ -161,7 +162,8 @@ class CandidateSelectorTest {
                     "GMP",
                     "NH2",
                     DEPARTURE.plusDays(2).atTime(8, 0),
-                    Duration.ofMinutes(115))));
+                    Duration.ofMinutes(115))),
+            null);
 
     assertThat(CandidateSelector.totalDuration(noDuration)).isEqualTo(Duration.ofMinutes(115));
   }

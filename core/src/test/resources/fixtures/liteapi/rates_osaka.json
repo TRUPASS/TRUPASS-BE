@@ -15,7 +15,16 @@
        "boardType": "RO",
        "boardName": "Room Only",
        "cancellationPolicies": {
-        "refundableTag": "NRFN"
+        "refundableTag": "NRFN",
+        "cancelPolicyInfos": [
+         {
+          "cancelTime": "2026-12-01 00:00:00",
+          "amount": 388805,
+          "currency": "KRW",
+          "type": "amount",
+          "timezone": "GMT"
+         }
+        ]
        },
        "retailRate": {
         "taxesAndFees": [
@@ -44,7 +53,23 @@
        "boardType": "RO",
        "boardName": "Room Only",
        "cancellationPolicies": {
-        "refundableTag": "RFN"
+        "refundableTag": "RFN",
+        "cancelPolicyInfos": [
+         {
+          "cancelTime": "2026-12-19 15:00:00",
+          "amount": 120000,
+          "currency": "KRW",
+          "type": "amount",
+          "timezone": "GMT"
+         },
+         {
+          "cancelTime": "2026-12-17 15:00:00",
+          "amount": 60000,
+          "currency": "KRW",
+          "type": "amount",
+          "timezone": "GMT"
+         }
+        ]
        },
        "retailRate": {
         "taxesAndFees": [
@@ -134,7 +159,8 @@
    "longitude": 135.516271,
    "rating": 8.7,
    "stars": 4,
-   "review_count": 3340
+   "review_count": 3340,
+   "main_photo": "https://static.cupid.travel/hotels/lp65579fc2.jpg"
   },
   {
    "id": "lp65560402",
@@ -146,7 +172,8 @@
    "longitude": 135.506099,
    "rating": 9.2,
    "stars": 4,
-   "review_count": 5037
+   "review_count": 5037,
+   "thumbnail": "https://static.cupid.travel/hotels/thumbnail/lp65560402.jpg"
   },
   {
    "id": "lp1ffdc",

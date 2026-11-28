@@ -10,6 +10,12 @@ import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -36,6 +42,8 @@ public class LiteApiStaySearchClient implements StaySearchClient {
   public static final String SOURCE = "LITEAPI_SANDBOX";
   private static final String SANDBOX_KEY_PREFIX = "sand_";
   private static final int NO_AVAILABILITY = 2001;
+  private static final DateTimeFormatter CANCEL_TIME =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
   private static final Logger log = LoggerFactory.getLogger(LiteApiStaySearchClient.class);
 
   private final RestClient restClient;
@@ -171,7 +179,48 @@ public class LiteApiStaySearchClient implements StaySearchClient {
         rate == null ? null : rate.boardName(),
         refundable,
         taxesIncluded,
-        price);
+        price,
+        photoUrl(hotel),
+        refundable ? freeCancelUntil(rate.cancellationPolicies()) : null);
+  }
+
+  private static String photoUrl(Hotel hotel) {
+    if (hotel.mainPhoto() != null && !hotel.mainPhoto().isBlank()) {
+      return hotel.mainPhoto();
+    }
+    return hotel.thumbnail() == null || hotel.thumbnail().isBlank() ? null : hotel.thumbnail();
+  }
+
+  /**
+   * 위약금이 붙기 시작하는 가장 이른 시각. 그 전까지는 무료 취소다. {@code cancelTime}은 {@code "yyyy-MM-dd HH:mm:ss"}이고 시간대가
+   * 비었거나 GMT면 UTC로 본다. 해석하지 못하면 {@code null}(짐작해서 채우지 않는다).
+   */
+  static Instant freeCancelUntil(CancellationPolicies policies) {
+    if (policies == null || policies.cancelPolicyInfos() == null) {
+      return null;
+    }
+    Instant earliest = null;
+    for (CancelPolicyInfo info : policies.cancelPolicyInfos()) {
+      if (info == null || info.cancelTime() == null) {
+        continue;
+      }
+      try {
+        Instant at =
+            LocalDateTime.parse(info.cancelTime(), CANCEL_TIME).atZone(zone(info)).toInstant();
+        earliest = earliest == null || at.isBefore(earliest) ? at : earliest;
+      } catch (DateTimeException e) {
+        return null;
+      }
+    }
+    return earliest;
+  }
+
+  private static ZoneId zone(CancelPolicyInfo info) {
+    String timezone = info.timezone();
+    if (timezone == null || timezone.isBlank() || "GMT".equalsIgnoreCase(timezone)) {
+      return ZoneOffset.UTC;
+    }
+    return ZoneId.of(timezone);
   }
 
   // ---- LiteAPI 요청 형식 ----
@@ -218,7 +267,11 @@ public class LiteApiStaySearchClient implements StaySearchClient {
       RetailRate retailRate) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  record CancellationPolicies(String refundableTag) {}
+  record CancellationPolicies(String refundableTag, List<CancelPolicyInfo> cancelPolicyInfos) {}
+
+  /** 이 시각부터 취소 위약금이 붙는다. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record CancelPolicyInfo(String cancelTime, String timezone) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record RetailRate(List<TaxOrFee> taxesAndFees) {}
@@ -235,5 +288,7 @@ public class LiteApiStaySearchClient implements StaySearchClient {
       Double longitude,
       Double rating,
       Integer stars,
-      @JsonProperty("review_count") Integer reviewCount) {}
+      @JsonProperty("review_count") Integer reviewCount,
+      @JsonProperty("main_photo") String mainPhoto,
+      String thumbnail) {}
 }
