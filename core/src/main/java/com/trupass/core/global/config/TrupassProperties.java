@@ -78,12 +78,14 @@ public record TrupassProperties(
    * LiteAPI {@code sand_}).
    *
    * @param krwRates 통화별 1단위의 원화 값(예: {@code USD: 1400}). MVP는 설정 파일의 고정 환율을 쓴다.
+   * @param dailyLimit 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 외부 API·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    */
   public record Search(
       @DefaultValue Duffel duffel,
       @DefaultValue LiteApi liteapi,
       @DefaultValue("20s") Duration readTimeout,
-      Map<String, BigDecimal> krwRates) {
+      Map<String, BigDecimal> krwRates,
+      @DefaultValue("30") int dailyLimit) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
