@@ -145,6 +145,9 @@ class SearchFlowTest {
     assertThat(progress.read("$.result.destinationCountryCode", String.class)).isEqualTo("JP");
     assertThat(progress.read("$.result.adultCount", Integer.class)).isEqualTo(2);
     assertThat(progress.read("$.result.nights", Integer.class)).isEqualTo(2);
+    // FE 문서대로 초 없이 "HH:mm"
+    assertThat(progress.read("$.result.departTimeFrom", String.class)).isEqualTo("06:00");
+    assertThat(progress.read("$.result.departTimeTo", String.class)).isEqualTo("12:00");
     assertThat(progress.read("$.result.flightOfferCount", Integer.class)).isEqualTo(2);
     assertThat(progress.read("$.result.stayOfferCount", Integer.class)).isEqualTo(2);
     assertThat(progress.read("$.result.providerNames", List.class).isEmpty()).isTrue();
@@ -403,7 +406,7 @@ class SearchFlowTest {
             null,
             List.of("역 근처"),
             List.of(),
-            null,
+            "morning",
             List.of()),
         true,
         100,
