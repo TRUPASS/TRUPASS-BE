@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -69,7 +70,26 @@ public record TrupassProperties(
   public record Http(
       @DefaultValue("2s") Duration connectTimeout, @DefaultValue("5s") Duration readTimeout) {}
 
-  public record Cors(@DefaultValue("http://localhost:5173") List<String> allowedOrigins) {}
+  /**
+   * FE 주소. 둘을 합쳐서 연다.
+   *
+   * @param allowedOrigins 운영 FE 주소({@code TRUPASS_CORS_ALLOWED_ORIGINS}). 환경 변수가 있으면 설정 파일 값을 통째로 덮는다.
+   * @param localOrigins local 프로필에서만 채운다. 이름이 달라서 {@code .env}의 {@code
+   *     TRUPASS_CORS_ALLOWED_ORIGINS}가 비어 있거나 운영 주소만 있어도 로컬 FE(5173)가 막히지 않는다.
+   */
+  public record Cors(
+      @DefaultValue("http://localhost:5173") List<String> allowedOrigins,
+      @DefaultValue List<String> localOrigins) {
+
+    /** 두 목록을 합친다. 빈 값(환경 변수를 비워 둔 경우)은 뺀다. */
+    public List<String> origins() {
+      return Stream.concat(allowedOrigins.stream(), localOrigins.stream())
+          .filter(origin -> origin != null && !origin.isBlank())
+          .map(String::trim)
+          .distinct()
+          .toList();
+    }
+  }
 
   public record Audit(@DefaultValue("./data/audit") Path localDir) {}
 
