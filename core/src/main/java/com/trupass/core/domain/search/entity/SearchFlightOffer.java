@@ -102,6 +102,22 @@ public class SearchFlightOffer {
   @Column(name = "fetched_at", nullable = false)
   private Instant fetchedAt;
 
+  /** 결과 화면 순위(1–3). 순위에 들지 못한 후보와 V5로 저장된 후보는 null. */
+  @Column(name = "result_rank")
+  private Integer resultRank;
+
+  /** {@code RECOMMENDED}(1순위) 또는 {@code CHEAPEST}(1순위가 아닌 최저가). 없으면 null. */
+  @Column(length = 16)
+  private String tag;
+
+  /** 요청 일정과 얼마나 맞는지 한 줄(예: "요청한 12월 18일 오전 09:10 출발"). */
+  @Column(name = "fit_text", length = 200)
+  private String fitText;
+
+  /** 1인 위탁 수하물 개수. 구간마다 다르면 가장 적은 값, 모르면 null. */
+  @Column(name = "checked_bags")
+  private Integer checkedBags;
+
   protected SearchFlightOffer() {}
 
   /** 한 방향 구간. 편도의 오는 편은 null로 넘긴다. */
@@ -241,5 +257,32 @@ public class SearchFlightOffer {
 
   public Instant getFetchedAt() {
     return fetchedAt;
+  }
+
+  public Integer getResultRank() {
+    return resultRank;
+  }
+
+  public String getTag() {
+    return tag;
+  }
+
+  public String getFitText() {
+    return fitText;
+  }
+
+  public Integer getCheckedBags() {
+    return checkedBags;
+  }
+
+  /** 결과 화면 순위를 붙인다. */
+  public void rank(int resultRank, String tag, String fitText) {
+    this.resultRank = resultRank;
+    this.tag = tag;
+    this.fitText = fitText;
+  }
+
+  public void recordCheckedBags(Integer checkedBags) {
+    this.checkedBags = checkedBags;
   }
 }

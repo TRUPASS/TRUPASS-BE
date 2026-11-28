@@ -92,4 +92,10 @@ public class SearchCondition {
   public int getSortOrder() {
     return sortOrder;
   }
+
+  /** 검색 중에 조건이 넓어졌을 때(예: 출발일을 앞뒤로 넓힘) 값과 설명을 바꾼다. */
+  public void update(String value, String note) {
+    this.value = value;
+    this.note = note;
+  }
 }
