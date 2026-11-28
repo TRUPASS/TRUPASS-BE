@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -255,6 +256,108 @@ class SearchFlowTest {
   }
 
   @Test
+  void 결과_화면은_항공_순위마다_그_일정의_숙소_순위를_주고_기본_선택은_1순위끼리다() throws Exception {
+    // 요청일 항공 2개로는 3순위를 못 채워 하루 뒤 JL도 찾는다(가장 싸지만 날짜가 달라 3순위)
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(
+            flight("NH", "NH862", 420_000),
+            flight("KE", "KE703", 380_000),
+            flight("JL", "JL96", 300_000, 31));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+    LocalDate day = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    String token = accessToken("sub-search-results");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String results =
+        results(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.status").value("COMPLETED"))
+            .andExpect(jsonPath("$.result.adultCount").value(2))
+            .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
+            .andExpect(jsonPath("$.result.currency").value("KRW"))
+            .andExpect(jsonPath("$.result.flights[*].rank").value(contains(1, 2, 3)))
+            .andExpect(
+                jsonPath("$.result.flights[*].priceAmount")
+                    .value(contains(380_000, 420_000, 300_000)))
+            .andExpect(jsonPath("$.result.flights[0].tag").value("RECOMMENDED"))
+            .andExpect(jsonPath("$.result.flights[2].tag").value("CHEAPEST"))
+            .andExpect(jsonPath("$.result.flights[0].fitText").isNotEmpty())
+            .andExpect(jsonPath("$.result.flights[0].checkedBags").value(1))
+            .andExpect(jsonPath("$.result.flights[0].outbound.flightNo").value("KE 703"))
+            .andExpect(jsonPath("$.result.flights[0].outbound.originAirportName").value("김포"))
+            .andExpect(jsonPath("$.result.flights[0].outbound.destinationAirportName").value("간사이"))
+            .andExpect(jsonPath("$.result.flights[0].checkinDate").value(day.toString()))
+            .andExpect(
+                jsonPath("$.result.flights[0].checkoutDate").value(day.plusDays(2).toString()))
+            .andExpect(jsonPath("$.result.flights[0].nights").value(2))
+            // 숙소는 평점이 같으면 싼 곳이 먼저
+            .andExpect(jsonPath("$.result.flights[0].stays[*].rank").value(contains(1, 2)))
+            .andExpect(
+                jsonPath("$.result.flights[0].stays[*].hotelId").value(contains("lp2", "lp1")))
+            .andExpect(jsonPath("$.result.flights[0].stays[0].tag").value("RECOMMENDED"))
+            .andExpect(
+                jsonPath("$.result.flights[0].stays[0].photoUrl")
+                    .value("https://static.example.com/lp2.jpg"))
+            .andExpect(jsonPath("$.result.flights[0].stays[0].checkinDate").value(day.toString()))
+            // 하루 늦은 항공의 숙소는 그 일정에 맞춘다
+            .andExpect(
+                jsonPath("$.result.flights[2].checkinDate").value(day.plusDays(1).toString()))
+            .andExpect(
+                jsonPath("$.result.flights[2].stays[0].checkinDate")
+                    .value(day.plusDays(1).toString()))
+            .andExpect(
+                jsonPath("$.result.flights[2].stays[0].checkoutDate")
+                    .value(day.plusDays(3).toString()))
+            .andExpect(jsonPath("$.result.selection.flightAmount").value(380_000))
+            .andExpect(jsonPath("$.result.selection.stayAmount").value(250_000))
+            .andExpect(jsonPath("$.result.selection.totalAmount").value(630_000))
+            .andExpect(jsonPath("$.result.selection.budgetGap").value(BUDGET - 630_000))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    long keId = id(results, "$.result.flights[0].flightOfferId");
+    long jlId = id(results, "$.result.flights[2].flightOfferId");
+    long jlStayId = id(results, "$.result.flights[2].stays[0].stayOfferId");
+    assertThat(id(results, "$.result.selection.flightOfferId")).isEqualTo(keId);
+    assertThat(id(results, "$.result.selection.stayOfferId"))
+        .isEqualTo(id(results, "$.result.flights[0].stays[0].stayOfferId"));
+
+    // 앞뒤 날짜로 넓혀 찾았다고 요청 표의 출발 칸에 표시한다
+    version(token, searchId)
+        .andExpect(
+            jsonPath("$.result.conditions[?(@.label == '출발')].note").value(contains("앞뒤 1일로 넓힘")));
+
+    // 다른 일정의 숙소는 고를 수 없다
+    changeCombination(
+            token, searchId, "{\"flightOfferId\":" + keId + ",\"stayOfferId\":" + jlStayId + "}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMBINATION400_4"));
+    changeCombination(
+            token, searchId, "{\"flightOfferId\":" + jlId + ",\"stayOfferId\":" + jlStayId + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.totalAmount").value(550_000));
+    results(token, searchId)
+        .andExpect(jsonPath("$.result.selection.flightOfferId").value(jlId))
+        .andExpect(jsonPath("$.result.selection.stayOfferId").value(jlStayId));
+  }
+
+  @Test
   void 남의_검색은_없는_검색처럼_404다() throws Exception {
     String owner = accessToken("sub-search-owner");
     long searchId = startedId(owner);
@@ -339,6 +442,11 @@ class SearchFlowTest {
     offers(token, searchId)
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.options").value(empty()));
+    results(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("FAILED"))
+        .andExpect(jsonPath("$.result.flights").value(empty()))
+        .andExpect(jsonPath("$.result.selection").doesNotExist());
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
   }
 
@@ -427,7 +535,13 @@ class SearchFlowTest {
   }
 
   private static SearchClientResDTO.FlightOffer flight(String owner, String number, long krw) {
-    LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30).atTime(9, 0);
+    return flight(owner, number, krw, 30);
+  }
+
+  /** {@code daysLater}일 뒤 09:00 GMP → KIX, 이틀 뒤 18:00 KIX → GMP 직항 왕복. */
+  private static SearchClientResDTO.FlightOffer flight(
+      String owner, String number, long krw, int daysLater) {
+    LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(daysLater).atTime(9, 0);
     LocalDateTime back = out.plusDays(2).withHour(18);
     return new SearchClientResDTO.FlightOffer(
         "DUFFEL_TEST",
@@ -532,6 +646,11 @@ class SearchFlowTest {
   private ResultActions offers(String token, long searchId) throws Exception {
     return mockMvc.perform(
         get(versionPath(searchId) + "/offers").header("Authorization", "Bearer " + token));
+  }
+
+  private ResultActions results(String token, long searchId) throws Exception {
+    return mockMvc.perform(
+        get(versionPath(searchId) + "/results").header("Authorization", "Bearer " + token));
   }
 
   private ResultActions combination(String token, long searchId) throws Exception {
