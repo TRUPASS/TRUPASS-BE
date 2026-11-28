@@ -35,6 +35,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -174,6 +175,18 @@ public class TripRecommendationService {
    * 거른다.
    */
   SearchResults searchInParallel(SearchCriteria criteria, Map<String, Long> timings) {
+    return searchInParallel(criteria, timings, flights -> {});
+  }
+
+  /**
+   * {@link #searchInParallel(SearchCriteria, Map)}와 같고, 항공 검색이 먼저 끝나면 숙소를 기다리기 전에 {@code
+   * onFlightsDone}을 부른다. 비동기 검색이 진행 단계를 FLIGHT → STAY로 넘기는 데 쓴다. 콜백이 예외를 던지면(예: 사용자가 취소함) 숙소 검색을
+   * 취소하고 그 예외를 그대로 던진다.
+   */
+  SearchResults searchInParallel(
+      SearchCriteria criteria,
+      Map<String, Long> timings,
+      Consumer<List<FlightOffer>> onFlightsDone) {
     var flightRequest =
         new SearchClientReqDTO.Flight(
             criteria.origin().code(),
@@ -201,6 +214,12 @@ public class TripRecommendationService {
           executor.submit(() -> measure(() -> staySearchClient.search(stayRequest)));
 
       Timed<List<FlightOffer>> flightResult = await(flights, stays);
+      try {
+        onFlightsDone.accept(flightResult.value());
+      } catch (RuntimeException e) {
+        stays.cancel(true);
+        throw e;
+      }
       Timed<List<StayOffer>> stayResult = await(stays, flights);
       timings.put("flightSearch", flightResult.millis());
       timings.put("staySearch", stayResult.millis());
