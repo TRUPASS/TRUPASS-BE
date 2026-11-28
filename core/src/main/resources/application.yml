@@ -80,6 +80,8 @@ trupass:
     # 통화 1단위당 원. MVP는 고정 환율(erd-changes.md 6절). Duffel 테스트 계정은 USD로 준다.
     krw-rates:
       USD: 1400
+    # 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 0이면 제한 없음.
+    daily-limit: ${TRUPASS_SEARCH_DAILY_LIMIT:30}
   http:
     connect-timeout: 2s
     read-timeout: 5s
