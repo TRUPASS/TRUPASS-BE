@@ -1,5 +1,6 @@
 package com.trupass.core.domain.search.service;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -30,7 +31,29 @@ public final class AirportNames {
           Map.entry("SIN", "창이"),
           Map.entry("DAD", "다낭"));
 
+  /** 도시 코드(Duffel에 넘기는 값) → 그 도시에서 함께 찾는 공항. 순서는 화면에 보여 줄 순서. */
+  private static final Map<String, List<String>> CITY_AIRPORTS =
+      Map.ofEntries(
+          Map.entry("SEL", List.of("ICN", "GMP")),
+          Map.entry("PUS", List.of("PUS")),
+          Map.entry("CJU", List.of("CJU")),
+          Map.entry("OSA", List.of("KIX", "ITM")),
+          Map.entry("TYO", List.of("NRT", "HND")),
+          Map.entry("FUK", List.of("FUK")),
+          Map.entry("SPK", List.of("CTS")),
+          Map.entry("NGO", List.of("NGO")),
+          Map.entry("BKK", List.of("BKK", "DMK")),
+          Map.entry("TPE", List.of("TPE", "TSA")),
+          Map.entry("HKG", List.of("HKG")),
+          Map.entry("SIN", List.of("SIN")),
+          Map.entry("DAD", List.of("DAD")));
+
   private AirportNames() {}
+
+  /** 그 도시에서 함께 찾는 공항의 한국어 이름(예: SEL → 인천, 김포). 모르는 도시면 빈 목록. */
+  public static List<String> namesOfCity(String cityCode) {
+    return CITY_AIRPORTS.getOrDefault(cityCode, List.of()).stream().map(NAMES::get).toList();
+  }
 
   /** 모르는 코드나 null이면 null. */
   public static String name(String iataCode) {

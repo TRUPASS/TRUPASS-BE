@@ -199,6 +199,7 @@ public class SearchStepWriter {
     if (ranked.widenedDays() > 0) {
       SearchConditionBuilder.widen(
           conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(versionId),
+          criteria,
           ranked.widenedDays());
     }
     version.addNotices(ranked.notes());

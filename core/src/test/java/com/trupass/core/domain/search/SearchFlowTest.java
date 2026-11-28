@@ -172,8 +172,8 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.latest").value(true))
         .andExpect(jsonPath("$.result.status").value("COMPLETED"))
         .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
-        .andExpect(jsonPath("$.result.conditions[0].label").value("출발지"))
-        .andExpect(jsonPath("$.result.conditions[0].value").value("서울(SEL)"))
+        .andExpect(jsonPath("$.result.conditions[0].label").value("구간"))
+        .andExpect(jsonPath("$.result.conditions[0].value").value("인천, 김포 → 오사카 (간사이, 이타미)"))
         .andExpect(jsonPath("$.result.conditions[*].label").value(hasItem("예산")));
 
     // 후보는 원화 가격이 싼 순서
