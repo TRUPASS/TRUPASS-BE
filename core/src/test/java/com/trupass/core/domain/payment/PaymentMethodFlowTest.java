@@ -2,6 +2,7 @@ package com.trupass.core.domain.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,7 +27,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-/** 결제수단 등록: 로그인 → 고객 키 → POST /payment-methods. Google 검증만 가짜로 바꾸고 실제 DB와 Mock PG를 쓴다. */
+/**
+ * 결제수단 등록·목록: 로그인 → GET /payment-methods(고객 키) → POST /payment-methods. Google 검증만 가짜로 바꾸고 실제 DB와
+ * Mock PG를 쓴다.
+ */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
@@ -166,6 +170,83 @@ class PaymentMethodFlowTest {
                 .content("{\"authKey\":\"bln\",\"customerKey\":\"tp_cus_x\"}"))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("COMMON401"));
+  }
+
+  @Test
+  void 처음_조회하면_고객_키가_생기고_목록은_비어_있다() throws Exception {
+    Login login = login("sub-list-empty");
+
+    String first =
+        JsonPath.read(
+            list(login.accessToken())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("COMMON200"))
+                .andExpect(jsonPath("$.result.paymentMethods").isEmpty())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            "$.result.customerKey");
+
+    assertThat(first).startsWith("tp_cus_");
+    list(login.accessToken()).andExpect(jsonPath("$.result.customerKey").value(first));
+  }
+
+  @Test
+  void 받은_고객_키로_등록하면_목록에_최근_순으로_나온다() throws Exception {
+    Login login = login("sub-list");
+    String customerKey = customerKeyFromList(login.accessToken());
+
+    register(login.accessToken(), "bln_list_1", customerKey).andExpect(status().isCreated());
+    register(login.accessToken(), "check_list_2", customerKey).andExpect(status().isCreated());
+
+    list(login.accessToken())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.customerKey").value(customerKey))
+        .andExpect(jsonPath("$.result.paymentMethods.length()").value(2))
+        .andExpect(jsonPath("$.result.paymentMethods[0].cardType").value("CHECK"))
+        .andExpect(jsonPath("$.result.paymentMethods[1].cardType").value("CREDIT"))
+        .andExpect(jsonPath("$.result.paymentMethods[0].status").value("ACTIVE"))
+        .andExpect(jsonPath("$.result.paymentMethods[0].linkedToMandate").value(false))
+        .andExpect(jsonPath("$.result.paymentMethods[0].billingKey").doesNotExist());
+  }
+
+  @Test
+  void 남의_카드와_삭제한_카드는_나오지_않는다() throws Exception {
+    Login me = login("sub-list-me");
+    Login other = login("sub-list-other");
+    String myKey = customerKeyFromList(me.accessToken());
+    register(me.accessToken(), "bln_mine_keep", myKey).andExpect(status().isCreated());
+    register(me.accessToken(), "bln_mine_deleted", myKey).andExpect(status().isCreated());
+    register(other.accessToken(), "bln_others", customerKeyFromList(other.accessToken()))
+        .andExpect(status().isCreated());
+
+    // 삭제 API(DELETE /payment-methods/{id})가 생기기 전이라 DB에서 직접 삭제 상태로 바꾼다
+    jdbcTemplate.update(
+        "UPDATE payment_methods SET status = 'DELETED', deleted_at = now() WHERE id = ("
+            + "SELECT max(id) FROM payment_methods WHERE user_id = ?)",
+        me.userId());
+
+    list(me.accessToken())
+        .andExpect(jsonPath("$.result.paymentMethods.length()").value(1))
+        .andExpect(jsonPath("$.result.paymentMethods[0].status").value("ACTIVE"));
+  }
+
+  @Test
+  void 목록도_토큰이_없으면_401() throws Exception {
+    mockMvc
+        .perform(get("/payment-methods"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401"));
+  }
+
+  private ResultActions list(String accessToken) throws Exception {
+    return mockMvc.perform(
+        get("/payment-methods").header("Authorization", "Bearer " + accessToken));
+  }
+
+  private String customerKeyFromList(String accessToken) throws Exception {
+    return JsonPath.read(
+        list(accessToken).andReturn().getResponse().getContentAsString(), "$.result.customerKey");
   }
 
   private ResultActions register(String accessToken, String authKey, String customerKey)
