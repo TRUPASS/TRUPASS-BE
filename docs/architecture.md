@@ -52,6 +52,7 @@ FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (�
 | Spring Boot | 4.1.2 | Web MVC, Validation, Actuator, Data JPA, Flyway |
 | Gradle | 9.9.0 | Wrapper(`./gradlew`)로 실행 |
 | PostgreSQL | 18 (`pgvector/pgvector:0.8.7-pg18`) | 로컬 compose와 테스트가 같은 이미지를 쓴다 |
+| Redis | 8.12.0 (`redis:8.12.0-alpine`) | access token 폐기 기준 시각만 둔다. 운영은 AOF로 재시작에도 남긴다 |
 | springdoc-openapi | 3.2.0 | Swagger UI, FE 타입 생성용 OpenAPI |
 | 테스트 | JUnit 5, Testcontainers, ArchUnit 1.5.1 |  |
 | 포맷 | Spotless 8.11.0 + google-java-format 2.0.0 | 2칸 들여쓰기, 100자 |
@@ -110,6 +111,7 @@ core/src/main/java/com/trupass/core/
 | `exception/` | 도메인별 에러 코드 (`XxxErrorCode`) |
 | `client/` | 외부 API 인터페이스 + 구현체 (아래 "왜 이 구조인가") |
 | `scheduler/` | 재시도·재개 같은 주기 작업 |
+| `event/` | 다른 도메인에 알리는 사건 (`UserWithdrawnEvent` 등). 받는 쪽은 자기 service에 `@EventListener`를 둔다. 다른 도메인을 직접 부르면 서로 기대게 될 때 쓴다 |
 
 예시 (`payment`, 테이블이 생기면 `entity/`·`repository/`가 추가된다):
 
@@ -135,7 +137,7 @@ payment/
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`, `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Payment 엔티티, client 구현 |
 | `mandate` | `MandateService`, `AuditClient` → `LocalFileAuditClient` / `S3AuditClient`, `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | (비어 있음) | 원장 엔티티·service |
-| `user` | `User` 엔티티, `UserService`, `UserController`(`GET /users/me`) | |
+| `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
@@ -161,15 +163,80 @@ payment/
 FE ── Google Identity Services ──▶ ID 토큰(credential)
 FE ── POST /auth/google {idToken} ──▶ core: Google 공개키로 서명·aud·iss·만료 검증
                                          → 사용자 찾기/가입 → access token(JWT 30분) + refresh token(14일)
+                                         + user(profileCompleted 포함) + newUser
+   user.profileCompleted = false → FE 회원 정보 입력(/signup)
+FE ── PUT /users/me/profile {nickname, birthYear, gender, interests, agreements} ──▶ 저장, profileCompleted = true
 FE ── Authorization: Bearer {accessToken} ──▶ 인증이 필요한 API
-FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되면 그 사용자 것 전부 폐기)
-FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기
+FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되거나 동시에 쓰이면 그 사용자 것 전부 폐기)
+FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
 - 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
-- controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다.
-- 토큰이 없으면 `COMMON401`, 틀리거나 만료되면 `COMMON401_1`.
-- 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수).
+- controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
+- 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
+- 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소).
+
+#### access token 폐기 (Redis)
+
+JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이미 발급한 access token은 만료(30분)까지 통과한다. 이를 막으려고 Redis에 사용자별 **기준 시각**을 둔다.
+
+- 키 `auth:revoked-before:{userId}`, 값은 epoch 초, TTL은 access token 수명(30분). 이 시각 이하에 발급된(`iat <= 기준 시각`) access token은 `COMMON401_1`.
+- 기록하는 때: 로그아웃(`RefreshTokenService.revoke`), refresh token 재사용 감지(`consume`), 회원 탈퇴(`onUserWithdrawn`). 사용자 단위라 로그아웃하면 다른 기기의 access token도 막히고, 그 기기는 자기 refresh token으로 재발급한다.
+- 같은 초에 발급된 토큰도 거부한다(`<=`). `iat`가 초 단위라 폐기 전후를 가릴 수 없어서, 탈취자 토큰이 살아남는 쪽보다 정상 토큰이 401을 한 번 받고 재발급하는 쪽을 골랐다.
+- 커밋 뒤에 쓴다(`AccessTokenRevokedEvent` → `@TransactionalEventListener(AFTER_COMMIT)`). 트랜잭션 안에서 쓰면 Redis 예외로 refresh token 폐기까지 롤백된다.
+- Redis 장애 때는 통과시킨다(fail-open, WARN 로그). 도입 전과 같은 상태로 돌아갈 뿐 서비스는 멈추지 않는다. 그래서 타임아웃은 200ms로 짧게 두고, health에서 Redis는 뺐다(`management.health.redis.enabled: false`).
+- Redis를 재시작하면 메모리가 비어 이미 폐기한 토큰이 다시 통과한다. 운영은 AOF(`--appendonly yes`, `redis-data` 볼륨)로 되살린다. 로컬은 저장하지 않는다.
+- 검증 순서는 만료 → 발급자 → 폐기이고 `failOnError(true)`로 앞에서 실패하면 멈춘다. 기본값(`false`)은 끝까지 돌아서 만료된 토큰도 Redis를 읽는다.
+- 구현: `global/security`의 `AccessTokenRevocationStore`(읽기·쓰기), `RevokedBeforeValidator`(JWT 검증 체인의 마지막).
+
+#### refresh token 동시 재발급
+
+같은 refresh token으로 `POST /auth/refresh`가 동시에 와도 한 건만 성공한다(#17).
+
+- `consume`은 토큰 행을 `SELECT ... FOR UPDATE`(`findByTokenHashForUpdate`)로 읽는다. 뒤에 온 요청은 앞 요청이 커밋할 때까지 기다렸다가 "폐기됨"을 읽고 재사용 감지 분기로 간다.
+- 동시에 온 두 번째 요청도 재사용(탈취)으로 본다. 그 사용자의 refresh token을 모두 폐기하고 기준 시각을 남기므로, 앞 요청이 받은 새 토큰 쌍까지 막힌다. 결제를 다루는 서비스라 탈취를 놓치는 쪽보다 정상 사용자가 다시 로그인하는 쪽을 골랐다. FE는 재발급을 한 번에 하나씩 보내므로 정상 사용자가 겪을 일은 드물다.
+- 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
+- 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
+- 기다리는 요청은 그동안 DB 커넥션을 쥐고 있다(Hikari 기본 10개). 재발급 트랜잭션은 수 ms라 지금은 문제 되지 않는다. 락 대기 시간 제한은 두지 않았다.
+- 로그아웃(`revoke`)은 아직 락을 쓰지 않는다. 재발급과 로그아웃이 같은 refresh token으로 동시에 오면 재발급이 받은 새 refresh token이 남을 수 있다(후속 과제).
+- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우 포함).
+
+### 회원 정보 입력 (가입 2단계)
+
+Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정보 입력 화면에서 `PUT /users/me/profile`을 보내면 가입을 마친다.
+회원 정보 입력 화면으로 보낼지는 `newUser`가 아니라 **`user.profileCompleted`** 로 정한다. `newUser`는 처음 한 번만 true라서, 입력을 마치지 않고 나갔다가 다시 로그인한 사람을 놓친다.
+
+| 칸 (FE 화면) | 필드 | 규칙 |
+| --- | --- | --- |
+| 이메일 | — | Google 계정의 것. 받지 않는다 |
+| 닉네임 | `nickname` | 필수, 앞뒤 공백을 지우고 2~12자, 제어 문자 불가 |
+| 출생 연도 | `birthYear` | 필수, 1900 ~ 올해 (올해보다 뒤면 `USER400_1`) |
+| 성별 (선택) | `gender` | `FEMALE` · `MALE`, "선택 안 함"은 `null`(또는 생략) |
+| 여행 관심사 (최대 3개) | `interests` | 0~3개. `FOOD` 미식·맛집, `SIGHTSEEING` 관광·명소, `SHOPPING` 쇼핑, `RELAXATION` 휴양·온천, `CULTURE` 문화·예술, `ARCHITECTURE` 건축·도시 산책, `NATURE` 자연·야외 활동, `THEME_PARK` 테마파크·체험 |
+| 약관 | `agreements` | `termsOfService`(필수) · `privacyCollection`(필수)은 true, `marketing`(선택, 여행 혜택·알림 수신) |
+
+- 칸이 틀리면 `COMMON400_1`이고 `result`에 `{칸: 메시지}`가 담긴다(예: `{"agreements.termsOfService": "필수 약관에 동의해야 합니다."}`).
+- 같은 API로 설정에서 고친다(전체를 다시 보낸다). 같은 값을 다시 보내도 결과가 같고, `profileCompleted`는 처음 저장한 뒤로 계속 true다.
+- 약관은 `user_agreements`에 처음 동의한 시각과 함께 남긴다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
+- `GET /users/me`와 로그인 응답의 `user`는 같은 형식(`Me`)이고, 위 값과 `agreements`(지금 유지 중인 마케팅 수신 동의 시각 `marketingAgreedAt` 포함), `profileCompleted`를 함께 준다.
+
+### 약관 동의 이력
+
+- `user_agreements`는 지금 상태, `user_agreement_histories`는 바뀐 기록이다. 동의하거나 거둘 때마다(회원 정보 입력·수정, 탈퇴) 한 줄씩 쌓고 지우거나 고치지 않는다. 같은 값을 다시 보내면 쌓지 않는다.
+- 마케팅(여행 혜택·알림) 수신을 언제 동의하고 언제 거뒀는지 이것으로 증명한다. V4 이전에 받은 동의는 마이그레이션이 첫 기록으로 옮겼다.
+
+### 회원 탈퇴 (`DELETE /users/me`)
+
+- 행은 지우지 않는다(주문·서명 기록이 가리킬 수 있다). 개인정보(이메일·이름·사진·닉네임·출생 연도·성별·관심사)를 지우고 `withdrawn_at`을 채운다. 약관 동의는 모두 거둔 것으로 이력에 남긴다.
+- `google_sub`를 `withdrawn:{id}`로 바꿔 Google 계정과의 연결을 끊는다. 같은 Google 계정으로 다시 로그인하면 새 회원으로 가입된다.
+- `UserWithdrawnEvent`를 같은 트랜잭션에서 발행하고, auth(`RefreshTokenService`)가 받아 그 회원의 refresh token을 모두 폐기한다.
+- 이미 발급한 access token은 인증 단계에서 `COMMON401_1`로 막힌다(위 "access token 폐기"). Redis 장애로 그 기록이 없을 때도 탈퇴한 회원으로 오는 요청은 서비스에서 `USER401_1`로 거절한다. FE는 401을 받으면 재발급을 시도하고, refresh token이 폐기돼 있어 로그아웃된다.
+- FE에는 아직 탈퇴 화면이 없다.
+
+### 추천용 회원 성향
+
+- `UserService.getTravelPreference(userId)`는 연령대(10살 단위, 연 나이 기준)와 여행 관심사만 준다. 출생 연도는 넘기지 않는다. 회원 정보 입력 전이면 비어 있다.
+- 여행 요청(trip) API가 생기면 `TripService`가 이 값을 agent 요청에 싣는다. agent 요청 형식(`AgentClientReqDTO.Compose`)은 그때 함께 바꾼다.
 
 ## 4. 왜 이 구조인가
 

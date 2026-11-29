@@ -29,7 +29,9 @@ public class AuthController {
   @Operation(
       summary = "Google 로그인",
       description =
-          "FE가 Google Identity Services로 받은 ID 토큰(credential)을 보내면 검증 후 Trupass 토큰을 발급한다. 처음이면 가입된다.")
+          "FE가 Google Identity Services로 받은 ID 토큰(credential)을 보내면 검증 후 Trupass 토큰을 발급한다. 처음이면 가입된다. "
+              + "user.profileCompleted 가 false 면(처음 가입했거나 회원 정보 입력을 마치지 않고 나간 경우) "
+              + "회원 정보 입력(PUT /users/me/profile)으로 보낸다.")
   public ApiResponse<AuthResDTO.Login> loginWithGoogle(
       @Valid @RequestBody AuthReqDTO.GoogleLogin request) {
     return ApiResponse.onSuccess(authService.loginWithGoogle(request));
@@ -42,7 +44,11 @@ public class AuthController {
   }
 
   @PostMapping("/logout")
-  @Operation(summary = "로그아웃", description = "refresh token을 폐기한다. access token은 만료될 때까지 유효하다.")
+  @Operation(
+      summary = "로그아웃",
+      description =
+          "refresh token을 폐기하고, 이 사용자가 지금까지 발급받은 access token을 모두 막는다(COMMON401_1). "
+              + "다른 기기도 401을 받고 자기 refresh token으로 재발급한다.")
   public ApiResponse<Void> logout(@Valid @RequestBody AuthReqDTO.Logout request) {
     authService.logout(request);
     return ApiResponse.onSuccess(null);

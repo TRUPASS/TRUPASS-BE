@@ -16,6 +16,14 @@ spring:
       ddl-auto: validate
   flyway:
     locations: classpath:db/migration
+  # access token 폐기 기준 시각 저장소(global/security/AccessTokenRevocationStore).
+  # Redis가 죽어도 요청은 통과시키므로(fail-open), 기다리는 시간을 짧게 둔다. 기본값은 60초다.
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 200ms
+      connect-timeout: 200ms
 
 server:
   port: 8080
@@ -30,6 +38,10 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    # Redis가 죽어도 core는 정상이다(fail-open). health가 DOWN이 되면 배포 --wait 실패와 컨테이너 재시작으로 번진다.
+    redis:
+      enabled: false
 
 # Spring Boot 기본 structured logging(JSON). MDC의 checkout_id가 필드로 함께 찍힌다.
 logging:
@@ -50,9 +62,26 @@ trupass:
     merchant: mock # mock | duffel
     payment: mock # mock | toss
     audit: localfile # localfile | s3
+    flight-search: duffel # duffel
+    stay-search: liteapi # liteapi
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
     agent-base-url: ${AGENT_BASE_URL:http://localhost:8001}
+    # agent의 INTERNAL_API_KEY와 같은 값. 비어 있으면 agent가 503/401로 거절한다.
+    agent-internal-api-key: ${INTERNAL_API_KEY:}
+    agent-read-timeout: 30s
+  # 항공·숙소 검색 (domain/search). 테스트·샌드박스 키만 받는다.
+  search:
+    read-timeout: 20s
+    duffel:
+      access-token: ${DUFFEL_ACCESS_TOKEN:}
+    liteapi:
+      api-key: ${LITEAPI_SANDBOX_KEY:}
+    # 통화 1단위당 원. MVP는 고정 환율(erd-changes.md 6절). Duffel 테스트 계정은 USD로 준다.
+    krw-rates:
+      USD: 1400
+    # 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 0이면 제한 없음.
+    daily-limit: ${TRUPASS_SEARCH_DAILY_LIMIT:30}
   http:
     connect-timeout: 2s
     read-timeout: 5s
@@ -81,6 +110,9 @@ management:
       show-details: always
 
 trupass:
+  cors:
+    # allowed-origins와 합쳐서 연다. .env의 TRUPASS_CORS_ALLOWED_ORIGINS가 allowed-origins를 덮어도(비어 있거나 운영 주소만 있어도) 로컬 FE는 열린다.
+    local-origins: http://localhost:5173
   auth:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.

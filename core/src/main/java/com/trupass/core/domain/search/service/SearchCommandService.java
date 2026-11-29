@@ -1,0 +1,128 @@
+package com.trupass.core.domain.search.service;
+
+import com.trupass.core.domain.search.dto.SearchReqDTO;
+import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.Search;
+import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchRepository;
+import com.trupass.core.domain.search.repository.SearchVersionRepository;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.Instant;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 검색 시작·수정 요청·취소. 검색 자체는 {@link SearchRunner}가 커밋 뒤에 돌린다. */
+@Service
+public class SearchCommandService {
+  private static final int FIRST_VERSION = 1;
+
+  private final SearchRepository searchRepository;
+  private final SearchVersionRepository versionRepository;
+  private final SearchVersionFinder finder;
+  private final SearchRateLimiter rateLimiter;
+  private final ApplicationEventPublisher events;
+  private final Clock clock;
+
+  public SearchCommandService(
+      SearchRepository searchRepository,
+      SearchVersionRepository versionRepository,
+      SearchVersionFinder finder,
+      SearchRateLimiter rateLimiter,
+      ApplicationEventPublisher events,
+      Clock clock) {
+    this.searchRepository = searchRepository;
+    this.versionRepository = versionRepository;
+    this.finder = finder;
+    this.rateLimiter = rateLimiter;
+    this.events = events;
+    this.clock = clock;
+  }
+
+  /**
+   * 검색을 저장하고 바로 돌려준다. 한 사람이 동시에 하나만 돌릴 수 있다(먼저 확인하고, 동시에 두 요청이 와도 DB 부분 유니크 인덱스가 막는다). 하루 횟수를 넘으면
+   * {@code SEARCH429_1}.
+   */
+  @Transactional
+  public SearchResDTO.Started start(Long userId, SearchReqDTO.Start request) {
+    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
+    }
+    rateLimiter.acquire(userId);
+
+    Instant now = clock.instant();
+    Search search = searchRepository.save(new Search(userId, now));
+    SearchVersion version;
+    try {
+      version =
+          versionRepository.saveAndFlush(
+              new SearchVersion(
+                  search.getId(),
+                  userId,
+                  FIRST_VERSION,
+                  request.flightSentence().strip(),
+                  request.staySentence().strip(),
+                  request.experienceSentence().strip(),
+                  now));
+    } catch (DataIntegrityViolationException e) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
+    }
+    events.publishEvent(new SearchStartedEvent(version.getId()));
+    return new SearchResDTO.Started(
+        search.getId(),
+        version.getVersionNo(),
+        version.getStatus().name(),
+        version.getProgressStep().name(),
+        version.getStartedAt());
+  }
+
+  /**
+   * 수정 요청으로 새 버전을 만들고 바로 돌려준다. 최신 버전의 문장 3개를 그대로 옮기고 수정 요청만 붙인다. 최신 버전이 실패·취소였어도 받는다(결과 비교는 앞의 끝난
+   * 버전과 한다). 진행 중인 검색이 있으면 {@code SEARCH409_1}, 하루 횟수를 넘으면 {@code SEARCH429_1}.
+   */
+  @Transactional
+  public SearchResDTO.Started revise(Long userId, Long searchId, SearchReqDTO.Revise request) {
+    Search search = finder.search(userId, searchId);
+    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
+    }
+    rateLimiter.acquire(userId);
+
+    Instant now = clock.instant();
+    SearchVersion latest =
+        versionRepository
+            .findBySearchIdAndVersionNo(searchId, search.getLatestVersionNo())
+            .orElseThrow(() -> new GeneralException(SearchErrorCode.VERSION_NOT_FOUND));
+    int next = search.nextVersion(now);
+    SearchVersion version;
+    try {
+      version =
+          versionRepository.saveAndFlush(
+              SearchVersion.revision(latest, next, request.revisionRequest().strip(), now));
+    } catch (DataIntegrityViolationException e) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
+    }
+    events.publishEvent(new SearchStartedEvent(version.getId()));
+    return new SearchResDTO.Started(
+        searchId,
+        version.getVersionNo(),
+        version.getStatus().name(),
+        version.getProgressStep().name(),
+        version.getStartedAt());
+  }
+
+  /** 진행 중인 검색을 멈춘다. 이미 끝났으면 {@code SEARCH409_2}. 뒤에서 돌던 검색은 다음 단계 저장에서 멈춘다. */
+  @Transactional
+  public SearchResDTO.Canceled cancel(Long userId, Long searchId, int versionNo) {
+    SearchVersion version = finder.versionForUpdate(userId, searchId, versionNo).version();
+    if (!version.isInProgress()) {
+      throw new GeneralException(SearchErrorCode.SEARCH_ALREADY_FINISHED);
+    }
+    version.cancel(clock.instant());
+    return new SearchResDTO.Canceled(searchId, versionNo, version.getStatus().name());
+  }
+}

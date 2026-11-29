@@ -19,7 +19,7 @@ public class CorsConfig {
   @Bean
   CorsConfigurationSource corsConfigurationSource(TrupassProperties properties) {
     CorsConfiguration cors = new CorsConfiguration();
-    cors.setAllowedOrigins(properties.cors().allowedOrigins());
+    cors.setAllowedOrigins(properties.cors().origins());
     cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
     cors.setAllowedHeaders(List.of("*"));
     cors.setExposedHeaders(List.of(IdempotencyKey.HEADER, CheckoutMdc.HEADER));
