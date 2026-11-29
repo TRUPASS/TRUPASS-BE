@@ -343,11 +343,11 @@ public class ResultRanker {
 
   /**
    * 가짜 항공사를 빼고, 같은 실물 비행기 조합({@link #physicalKey})이 여러 운임으로 오면 가장 싼 것만 남긴다. 값이 같으면 운항 항공사 편명으로 판 쪽을
-   * 남긴다.
+   * 남긴다. 먼저 운항 항공사를 주지 않는 공급사의 구간을 다른 offer로 채운다({@link #fillOperators}).
    */
   private List<PricedFlight> dedupe(List<FlightOffer> offers) {
     Map<String, PricedFlight> best = new LinkedHashMap<>();
-    for (FlightOffer offer : offers) {
+    for (FlightOffer offer : fillOperators(offers)) {
       if (isFake(offer)) {
         continue;
       }
@@ -375,8 +375,11 @@ public class ResultRanker {
   }
 
   /**
-   * 실물 비행기 기준 일정 키. 구간마다 운항 항공사 + 출발 시각 + 출발·도착 공항이라, 편명이 다른 공동운항 편이나 다른 공급사가 판 같은 편이 같은 키가 된다. 운항
-   * 항공사를 모르는 구간은 편명으로 구분한다.
+   * 실물 비행기 기준 일정 키. 구간마다 운항 항공사 + 출발 시각 + 출발·도착 공항이라, 편명이 다른 공동운항 편이나 다른 공급사가 판 같은 편이 같은 키가 된다.
+   *
+   * <p>운항 항공사를 모르는 구간은 편명 항공사가 운항한다고 보고({@link FlightSegment#operatorCode}), 그것도 모르면 편명으로 구분한다. 그래서
+   * 운항 항공사를 주지 않는 공급사의 공동운항 편은 {@link #fillOperators}로 먼저 채워야 같은 키가 된다. 어느 공급사도 운항 항공사를 주지 않은 공동운항
+   * 편은 편명 항공사 기준이라 운항 항공사 편명으로 판 같은 비행기와 합쳐지지 않는다.
    */
   static String physicalKey(FlightOffer offer) {
     StringJoiner key = new StringJoiner("|");
@@ -394,6 +397,96 @@ public class ResultRanker {
       }
     }
     return key.toString();
+  }
+
+  /**
+   * 운항 항공사를 주지 않는 구간에, 다른 offer가 알려 준 같은 편(편명 · 출발 시각 · 출발 · 도착 공항)의 운항 항공사를 채운다. Kiwi.com은 운항 항공사를
+   * 주지 않아서, Duffel이 "JL5256, 운항 대한항공"으로 판 비행기를 Kiwi.com은 "JL5256"으로만 판다. 채우지 않으면 둘이 다른 비행기로 남아 같은
+   * 편이 두 번 보이고, Kiwi.com 쪽이 남으면 일본항공으로 보이며 한국 항공사 우선에서도 빠진다.
+   *
+   * @return 채울 것이 없으면 {@code offers} 그대로. 채운 offer는 운항 항공사만 다른 새 객체다.
+   */
+  static List<FlightOffer> fillOperators(List<FlightOffer> offers) {
+    Map<String, FlightSegment> known = new HashMap<>();
+    for (FlightOffer offer : offers) {
+      for (FlightSlice slice : offer.slices()) {
+        for (FlightSegment segment : slice.segments()) {
+          if (hasOperator(segment)) {
+            known.putIfAbsent(sameFlightKey(segment), segment);
+          }
+        }
+      }
+    }
+    if (known.isEmpty()) {
+      return offers;
+    }
+    List<FlightOffer> filled = new ArrayList<>(offers.size());
+    for (FlightOffer offer : offers) {
+      filled.add(fillOperators(offer, known));
+    }
+    return filled;
+  }
+
+  private static FlightOffer fillOperators(FlightOffer offer, Map<String, FlightSegment> known) {
+    boolean changed = false;
+    List<FlightSlice> slices = new ArrayList<>(offer.slices().size());
+    for (FlightSlice slice : offer.slices()) {
+      List<FlightSegment> segments = new ArrayList<>(slice.segments().size());
+      for (FlightSegment segment : slice.segments()) {
+        FlightSegment source = hasOperator(segment) ? null : known.get(sameFlightKey(segment));
+        if (source == null) {
+          segments.add(segment);
+          continue;
+        }
+        segments.add(
+            new FlightSegment(
+                segment.flightNumber(),
+                segment.carrierCode(),
+                segment.carrierName(),
+                source.operatingCarrierCode(),
+                source.operatingCarrierName(),
+                segment.originAirport(),
+                segment.destinationAirport(),
+                segment.departingAt(),
+                segment.arrivingAt()));
+        changed = true;
+      }
+      slices.add(
+          new FlightSlice(
+              slice.originAirport(),
+              slice.destinationAirport(),
+              slice.departingAt(),
+              slice.arrivingAt(),
+              slice.duration(),
+              List.copyOf(segments)));
+    }
+    if (!changed) {
+      return offer;
+    }
+    return new FlightOffer(
+        offer.source(),
+        offer.offerId(),
+        offer.ownerCode(),
+        offer.ownerName(),
+        offer.price(),
+        offer.expiresAt(),
+        List.copyOf(slices),
+        offer.checkedBags());
+  }
+
+  private static boolean hasOperator(FlightSegment segment) {
+    return segment.operatingCarrierCode() != null && !segment.operatingCarrierCode().isBlank();
+  }
+
+  /** 공급사가 달라도 같은 편이면 같은 키. 편명은 모든 공급사가 편명 항공사 코드 + 앞의 0을 뗀 번호로 맞춘다. */
+  private static String sameFlightKey(FlightSegment segment) {
+    return segment.flightNumber()
+        + "@"
+        + segment.departingAt()
+        + " "
+        + segment.originAirport()
+        + "-"
+        + segment.destinationAirport();
   }
 
   private static boolean isFake(FlightOffer offer) {

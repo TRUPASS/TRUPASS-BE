@@ -186,6 +186,47 @@ class ResultRankerTest {
   }
 
   @Test
+  void 운항_항공사를_주지_않는_공급사가_판_공동운항_편도_같은_비행기로_합치고_운항_항공사로_보여_준다() {
+    LocalDateTime departs = DEPARTURE.atTime(9, 0);
+    // Duffel은 "JL5256, 운항 대한항공"으로 팔고, Kiwi.com은 운항 항공사 없이 "JL5256"으로만 판다.
+    FlightOffer duffel = codeshare("JL5256", "300", departs);
+    FlightOffer kiwi = mixed("JL5256", "JL5256R", "290", departs);
+    FlightOffer foreign = sold("NH", "All Nippon Airways", "NH861", "200", DEPARTURE.atTime(11, 0));
+
+    List<FlightPick> picks = ranker.rankFlights(List.of(duffel, kiwi, foreign), criteria());
+
+    // 더 싼 Kiwi.com 쪽 하나만 남는다. 대한항공이 운항하니 더 싼 외국 항공사보다 앞이다.
+    assertThat(picks)
+        .extracting(p -> p.offer().source() + " " + number(p))
+        .containsExactly("KIWI JL5256", "DUFFEL_TEST NH861");
+    assertThat(picks.getFirst().offer().displayCarrier())
+        .isEqualTo(new Carrier("KE", "Korean Air"));
+    assertThat(ranker.matchingFlightCount(List.of(kiwi, duffel), criteria())).isEqualTo(1);
+  }
+
+  @Test
+  void 운항_항공사는_편명_출발_시각_구간이_모두_같은_구간에만_채운다() {
+    LocalDateTime departs = DEPARTURE.atTime(9, 0);
+    FlightOffer known = codeshare("JL5256", "300", departs);
+    FlightOffer sameFlight = mixed("JL5256", "JL5256R", "290", departs);
+    // 가는 편만 하루 늦다. 오는 편은 같은 비행기다.
+    FlightOffer laterOutbound = mixed("JL5256", "JL5256R", "280", departs.plusDays(1));
+
+    List<FlightOffer> filled =
+        ResultRanker.fillOperators(List.of(known, sameFlight, laterOutbound));
+
+    assertThat(filled.get(0)).isSameAs(known);
+    assertThat(operators(filled.get(1))).containsExactly("KE", "KE");
+    assertThat(operators(filled.get(2))).containsExactly(null, "KE");
+    assertThat(filled.get(1).offerId()).isEqualTo(sameFlight.offerId());
+    assertThat(filled.get(1).price()).isEqualTo(sameFlight.price());
+
+    // 아무도 운항 항공사를 모르면 그대로 둔다.
+    List<FlightOffer> unknown = List.of(sameFlight, laterOutbound);
+    assertThat(ResultRanker.fillOperators(unknown)).isSameAs(unknown);
+  }
+
+  @Test
   void 맞춤_문구는_날짜_차이와_시간대를_말한다() {
     assertThat(ResultRanker.fitText(LocalDateTime.of(2026, 12, 20, 9, 10), 0, true, false))
         .isEqualTo("요청한 12월 20일 오전 9:10 출발");
@@ -632,6 +673,14 @@ class ResultRankerTest {
         base.desiredSatisfaction(),
         base.accommodationPreferences(),
         base.assumptions());
+  }
+
+  /** 모든 구간의 운항 항공사 코드. 모르면 null. */
+  private static List<String> operators(FlightOffer offer) {
+    return offer.slices().stream()
+        .flatMap(slice -> slice.segments().stream())
+        .map(FlightSegment::operatingCarrierCode)
+        .toList();
   }
 
   private static String number(FlightPick pick) {
