@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +25,18 @@ public class PaymentMethodController {
 
   public PaymentMethodController(PaymentMethodService paymentMethodService) {
     this.paymentMethodService = paymentMethodService;
+  }
+
+  @GetMapping
+  @Operation(
+      summary = "결제수단 목록",
+      description =
+          "결제 권한 등록 화면의 [결제수단]과 [변경]에 쓴다. 등록한 카드를 최근 등록 순으로 주고, 삭제한 카드는 빠진다. 카드가 없으면 빈 배열이다. "
+              + "customerKey 는 PG 카드 등록창을 열 때 넘기는 고객 키이고, POST /payment-methods 에 다시 보낸다. 처음 조회할 때 만들어지고 "
+              + "이후에는 같은 값이다. 카드 번호는 끝 4자리만 주고 결제 토큰(billing key)은 주지 않는다. linkedToMandate 는 결제 권한 기능 "
+              + "전까지 false 다.")
+  public ApiResponse<PaymentMethodResDTO.PaymentMethods> list(@LoginUserId Long userId) {
+    return ApiResponse.onSuccess(paymentMethodService.list(userId));
   }
 
   @PostMapping
