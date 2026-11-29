@@ -1,0 +1,128 @@
+package com.trupass.core.domain.place.dto;
+
+import java.time.Instant;
+import java.util.List;
+
+public final class PlaceResDTO {
+  private PlaceResDTO() {}
+
+  /**
+   * 장소 검색 결과(로컬 확인용). FE {@code /places} 화면의 묶음(요청 맞춤 · 많이 찾는 명소 · 주변 음식점)에 쇼핑을 더한 모양이다.
+   *
+   * @param engine 이번에 쓴 웹 근거 엔진.
+   * @param availableEngines 키·주소가 설정돼 지금 고를 수 있는 엔진들.
+   * @param area 숙소 주변 동네 이름(가까운 장소 주소에서 뽑음, 예: 上野). 못 정하면 {@code null}.
+   * @param matchedKeywords 요청 문장에서 찾은 낱말(분류와 잇는 고정 표 기준).
+   * @param evidence 웹 근거 전체. 장소의 {@code evidenceNos}가 이 번호를 가리킨다.
+   * @param notices 웹 검색·후기 검색이 실패해 장소 데이터만으로 고른 경우 등의 안내.
+   * @param dataNotice 장소 데이터 출처 표기.
+   */
+  public record DevSearch(
+      String engine,
+      List<String> availableEngines,
+      String cityCode,
+      String area,
+      double latitude,
+      double longitude,
+      String request,
+      List<String> matchedKeywords,
+      List<QueryResult> queries,
+      List<Group> groups,
+      List<Evidence> evidence,
+      List<String> notices,
+      String dataNotice,
+      Timing timing) {}
+
+  /**
+   * 웹 검색어 하나의 결과.
+   *
+   * @param errorCode 실패했으면 에러 코드(예: {@code PLACE502_1}), 성공이면 {@code null}.
+   */
+  public record QueryResult(String text, String language, int documentCount, String errorCode) {}
+
+  /**
+   * 장소 묶음.
+   *
+   * @param key {@code fit}(요청 맞춤) | {@code sight} | {@code food} | {@code shopping}.
+   * @param sub 묶음 설명(예: "숙소 2km 이내", "도보 5분 이내"). 가까운 곳이 모자라 넓혀 찾았으면 넓힌 범위가 적힌다.
+   */
+  public record Group(String key, String title, String sub, int radiusMeters, List<Place> places) {}
+
+  /**
+   * 장소 하나.
+   *
+   * @param no 지도 번호(묶음을 이어서 1부터).
+   * @param walk "도보 6분"(직선거리 × 1.3, 분당 80m 어림값).
+   * @param distance "450m", "1.2km"(직선거리).
+   * @param mentions 이름이 나온 웹 근거 수.
+   * @param evidenceNos 이름이 나온 웹 근거 번호.
+   * @param matchedKeywords 이 장소와 맞은 요청 낱말(화면의 "요청: 미술관").
+   * @param reviews 표시 전용 후기(카카오 블로그 검색 등). 받은 그대로이고 순위 계산에 쓰지 않았다.
+   */
+  public record Place(
+      int no,
+      Long placeId,
+      String name,
+      String nameAlt,
+      String group,
+      String category,
+      double latitude,
+      double longitude,
+      int distanceMeters,
+      String distance,
+      int walkMinutes,
+      String walk,
+      String website,
+      String address,
+      double confidence,
+      int sourceCount,
+      int mentions,
+      List<Integer> evidenceNos,
+      List<String> matchedKeywords,
+      Score score,
+      List<Review> reviews) {}
+
+  /** 점수 항목. 합계로 순위를 정한다. */
+  public record Score(
+      double total,
+      double base,
+      double category,
+      double proximity,
+      double evidence,
+      double keyword) {}
+
+  /**
+   * 웹 근거 한 건.
+   *
+   * @param usage {@code AI_INPUT}(발췌를 요약 근거로 써도 됨) | {@code LINK_ONLY}(제목·링크만).
+   */
+  public record Evidence(
+      int no,
+      String url,
+      String title,
+      String snippet,
+      String siteName,
+      String imageUrl,
+      Instant publishedAt,
+      String engine,
+      String query,
+      String usage) {}
+
+  /**
+   * 표시 전용 후기 한 건.
+   *
+   * @param thumbnailSource {@code search}(검색 API가 준 썸네일) | {@code og:image}(원문 대표 이미지) | {@code
+   *     null}(없음, 화면은 사이트 마크로 대체).
+   */
+  public record Review(
+      String url,
+      String title,
+      String siteName,
+      String thumbnailUrl,
+      String thumbnailSource,
+      Instant postedAt) {}
+
+  /** 단계별 걸린 시간(밀리초). */
+  public record Timing(
+      long totalMs, long candidatesMs, long webSearchMs, long reviewsMs, long thumbnailsMs) {}
+}

@@ -1,0 +1,104 @@
+package com.trupass.core.domain.place.service;
+
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * 웹 근거(제목·발췌)에 후보 장소 이름이 나오는지 본다. LLM 없이 문자열로만 대조한다.
+ *
+ * <p>표기를 맞춘 뒤(NFKC, 소문자, 공백·문장부호 제거) 포함 여부를 본다. 짧은 이름은 엉뚱한 글에도 들어 있어서(예: "天正") 한자·가나가 섞인 이름은
+ * {@value #MIN_CJK}자, 영문 이름은 {@value #MIN_LATIN}자 이상만 쓴다. "공원·역·카페" 같은 일반 명사만으로 된 이름도 쓰지 않는다.
+ *
+ * <p>한계: Overture 이름은 일본어·영어라 한국어 글("오호리 공원")과는 맞지 않는다. 한국어 이름은 다음 단계(LLM)에서 붙인다.
+ */
+final class PlaceNameMatcher {
+  static final int MIN_CJK = 3;
+  static final int MIN_LATIN = 6;
+  private static final Pattern REMOVED =
+      Pattern.compile("[\\s\\p{Punct}・·･、。「」『』【】（）〈〉《》〔〕～〜’‘“”]+");
+  private static final Pattern CJK =
+      Pattern.compile("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]");
+  private static final Set<String> GENERIC =
+      Set.of(
+          "公園",
+          "駅",
+          "カフェ",
+          "ラーメン",
+          "居酒屋",
+          "食堂",
+          "寿司",
+          "焼肉",
+          "喫茶",
+          "神社",
+          "お寺",
+          "美術館",
+          "博物館",
+          "レストラン",
+          "ショッピング",
+          "商店街",
+          "市場",
+          "cafe",
+          "restaurant",
+          "park",
+          "station",
+          "shopping",
+          "コンビニ",
+          "ドラッグストア",
+          "スターバックス",
+          "starbucks");
+
+  private PlaceNameMatcher() {}
+
+  /** 표기 맞추기: NFKC → 소문자 → 공백·문장부호 제거. */
+  static String normalize(String text) {
+    if (text == null) {
+      return "";
+    }
+    String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+    return REMOVED.matcher(nfkc).replaceAll("");
+  }
+
+  /**
+   * 이 장소를 찾을 때 쓸 이름들(표기를 맞춘 값). 쓸 수 있는 이름이 없으면 빈 목록.
+   *
+   * <p>"一蘭 天神西通り店"처럼 끝 낱말이 지점명(…店)이면 지점명을 뗀 이름도 넣는다.
+   */
+  static List<String> keys(String name, String nameAlt) {
+    Set<String> keys = new LinkedHashSet<>();
+    addKey(keys, name);
+    if (name != null) {
+      String[] words = name.strip().split("[\\s　]+");
+      if (words.length > 1 && words[words.length - 1].endsWith("店")) {
+        addKey(keys, String.join("", java.util.Arrays.copyOf(words, words.length - 1)));
+      }
+    }
+    addKey(keys, nameAlt);
+    return new ArrayList<>(keys);
+  }
+
+  private static void addKey(Set<String> keys, String raw) {
+    String key = normalize(raw);
+    if (key.isEmpty() || GENERIC.contains(key)) {
+      return;
+    }
+    boolean cjk = CJK.matcher(key).find();
+    if (key.codePointCount(0, key.length()) >= (cjk ? MIN_CJK : MIN_LATIN)) {
+      keys.add(key);
+    }
+  }
+
+  /** 표기를 맞춘 글({@link #normalize})에 이름 중 하나가 들어 있으면 true. */
+  static boolean mentioned(List<String> keys, String normalizedText) {
+    for (String key : keys) {
+      if (normalizedText.contains(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
