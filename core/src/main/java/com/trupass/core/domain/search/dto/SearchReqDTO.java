@@ -37,8 +37,8 @@ public final class SearchReqDTO {
   /**
    * {@code PUT …/combination}. 검색 결과 후보 중 다른 항공·숙소로 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다).
    *
-   * @param flightOfferId {@code GET …/offers}의 {@code flights[].flightOfferId}.
-   * @param stayOfferId {@code GET …/offers}의 {@code flights[].stays[].stayOfferId}. 고른 항공의 숙소여야 한다.
+   * @param flightOfferId {@code GET …/offers}의 {@code flights[]}나 {@code moreFlights[]}에 있는 항공 id.
+   * @param stayOfferId 고른 항공의 {@code stays[]}나 {@code moreStays[]}에 있는 숙소 id.
    * @param addonIds 추가 선택. 아직 없어서 비우거나 빈 배열로 보낸다.
    */
   public record ChangeCombination(
