@@ -3,9 +3,43 @@ package com.trupass.core.domain.payment.client.mock;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** 인프로세스 Mock PG. 담당자가 타임아웃·실패 주입이 가능한 형태로 구현한다. */
+/**
+ * 인프로세스 Mock PG. 실제 PG 없이 결제 흐름과 실패 경로를 확인한다. 상태는 메모리에만 있어서 재시작하면 사라진다.
+ *
+ * <p>빌링키 발급은 authKey 접두어로 결과를 고른다.
+ *
+ * <ul>
+ *   <li>{@code fail_}: PG가 카드 등록을 거절한다(PAYMENT422_3).
+ *   <li>{@code timeout_}: PG 응답 시간 초과(PAYMENT504_1).
+ *   <li>{@code error_}: PG 서버 오류(PAYMENT502_1).
+ *   <li>{@code check_}: 체크카드로 발급한다. 그 밖에는 신용카드다.
+ * </ul>
+ *
+ * <p>토스처럼 authKey는 한 번만 쓸 수 있고, 다시 쓰면 거절한다.
+ */
 public class MockPgClient implements PaymentClient {
+  static final String BILLING_KEY_PREFIX = "mock_bk_";
+  static final String CARD_COMPANY = "목업카드";
+
+  private final Clock clock;
+  private final Set<String> usedAuthKeys = ConcurrentHashMap.newKeySet();
+  private final Set<String> activeBillingKeys = ConcurrentHashMap.newKeySet();
+
+  public MockPgClient() {
+    this(Clock.systemUTC());
+  }
+
+  public MockPgClient(Clock clock) {
+    this.clock = clock;
+  }
 
   @Override
   public PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request) {
@@ -20,5 +54,49 @@ public class MockPgClient implements PaymentClient {
   @Override
   public PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook) {
     throw new UnsupportedOperationException("담당자 구현(Mock PG): 웹훅 해석");
+  }
+
+  @Override
+  public PaymentClientResDTO.BillingKey issueBillingKey(
+      PaymentClientReqDTO.IssueBillingKey request) {
+    String authKey = request.authKey();
+    if (authKey.startsWith("fail_")) {
+      throw new GeneralException(PaymentErrorCode.BILLING_KEY_REJECTED);
+    }
+    if (authKey.startsWith("timeout_")) {
+      throw new GeneralException(PaymentErrorCode.PG_TIMEOUT);
+    }
+    if (authKey.startsWith("error_")) {
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
+    if (!usedAuthKeys.add(authKey)) {
+      throw new GeneralException(PaymentErrorCode.BILLING_KEY_REJECTED);
+    }
+
+    String billingKey = BILLING_KEY_PREFIX + UUID.randomUUID().toString().replace("-", "");
+    activeBillingKeys.add(billingKey);
+
+    var issuedAt = clock.instant();
+    PaymentClientResDTO.CardType cardType =
+        authKey.startsWith("check_")
+            ? PaymentClientResDTO.CardType.CHECK
+            : PaymentClientResDTO.CardType.CREDIT;
+    // 같은 authKey면 같은 카드처럼 보이도록 끝 4자리를 authKey에서 만든다.
+    String cardLast4 = String.format("%04d", Math.floorMod(authKey.hashCode(), 10_000));
+    int expiryYear = issuedAt.atZone(ZoneOffset.UTC).getYear() + 3;
+
+    return new PaymentClientResDTO.BillingKey(
+        billingKey, CARD_COMPANY, cardType, cardLast4, 12, expiryYear, issuedAt);
+  }
+
+  @Override
+  public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
+    // 없거나 이미 폐기한 키여도 성공으로 본다.
+    activeBillingKeys.remove(request.billingKey());
+  }
+
+  /** 테스트용: 폐기되지 않은 billing key인지. */
+  boolean isActive(String billingKey) {
+    return activeBillingKeys.contains(billingKey);
   }
 }

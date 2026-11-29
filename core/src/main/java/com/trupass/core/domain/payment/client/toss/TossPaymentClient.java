@@ -21,4 +21,15 @@ public class TossPaymentClient implements PaymentClient {
   public PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook) {
     throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 웹훅 해석");
   }
+
+  @Override
+  public PaymentClientResDTO.BillingKey issueBillingKey(
+      PaymentClientReqDTO.IssueBillingKey request) {
+    throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 빌링키 발급");
+  }
+
+  @Override
+  public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
+    throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 빌링키 폐기");
+  }
 }
