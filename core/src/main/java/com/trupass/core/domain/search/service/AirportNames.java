@@ -4,9 +4,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 공항 코드(IATA) → 화면에 쓰는 한국어 공항 이름. 결과 화면의 "인천 ICN → 나리타 NRT" 같은 줄에 쓴다.
+ * 공항 코드(IATA) → 화면에 쓰는 한국어 공항 이름. 요청 표의 "구간" 줄(예: "인천, 김포 → 오사카 (간사이, 이타미)")에 쓴다.
  *
- * <p>지원 도시({@link CityCatalog})의 공항만 둔다. 도시를 늘리면 여기도 같이 늘린다. 없는 코드는 null이라 화면이 코드를 그대로 보여 준다.
+ * <p>지원 도시({@link CityCatalog})의 공항만 둔다. 도시를 늘리면 여기도 같이 늘린다.
  */
 public final class AirportNames {
   private static final Map<String, String> NAMES =
@@ -53,10 +53,5 @@ public final class AirportNames {
   /** 그 도시에서 함께 찾는 공항의 한국어 이름(예: SEL → 인천, 김포). 모르는 도시면 빈 목록. */
   public static List<String> namesOfCity(String cityCode) {
     return CITY_AIRPORTS.getOrDefault(cityCode, List.of()).stream().map(NAMES::get).toList();
-  }
-
-  /** 모르는 코드나 null이면 null. */
-  public static String name(String iataCode) {
-    return iataCode == null ? null : NAMES.get(iataCode);
   }
 }

@@ -10,6 +10,7 @@ import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -78,26 +79,25 @@ public class SearchController {
     return ApiResponse.onSuccess(queryService.version(userId, searchId, versionNo));
   }
 
-  @GetMapping(VERSION_PATH + "/results")
+  @GetMapping("/{searchId}/versions")
   @Operation(
-      summary = "결과 화면",
+      summary = "검색 기록",
       description =
-          "결과 화면 한 장. flights 는 항공 1–3순위이고, 항공마다 stays 에 그 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 "
-              + "숙소 1–3순위가 있다. 기본 선택(selection)은 항공 1순위 + 그 항공의 숙소 1순위다. "
-              + "tag 는 RECOMMENDED(추천) · CHEAPEST(최저가) · null. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
-              + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 고른 조합은 PUT …/combination 으로 바꾼다. "
-              + "검색이 끝나기 전에는 flights 가 비어 있고 selection 이 null 이다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
-  public ApiResponse<SearchResDTO.Results> results(
-      @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
-    return ApiResponse.onSuccess(queryService.results(userId, searchId, versionNo));
+          "결과 화면 오른쪽 검색 기록. 이 검색의 버전 전체를 최신부터 준다. revisionRequest 는 그 버전을 만든 수정 요청이고, 첫 검색(v1)은 null 이다.")
+  public ApiResponse<List<SearchResDTO.VersionSummary>> versions(
+      @LoginUserId Long userId, @PathVariable Long searchId) {
+    return ApiResponse.onSuccess(queryService.versions(userId, searchId));
   }
 
   @GetMapping(VERSION_PATH + "/offers")
   @Operation(
-      summary = "추천 조합과 후보 목록",
+      summary = "결과 화면",
       description =
-          "결과 화면의 추천 조합(options, 1–3개)과 바꿀 수 있는 항공 · 숙소 후보 전체. 후보는 원화 가격이 싼 순서다. "
-              + "검색이 끝나기 전에는 목록이 비어 있다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
+          "결과 화면 한 장. flights 는 항공 1–3순위이고, 항공마다 stays 에 그 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 "
+              + "숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그 항공의 숙소 1순위이고 GET …/combination 으로 읽는다. "
+              + "tags 는 화면에 그대로 쓰는 문구(\"추천\" · \"최저가\")다. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
+              + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 수정 요청으로 만든 버전에서는 앞 버전에 없던 호텔의 isNew 가 true 다. "
+              + "검색이 끝나기 전에는 flights 가 비어 있다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
   public ApiResponse<SearchResDTO.Offers> offers(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.offers(userId, searchId, versionNo));
@@ -106,7 +106,8 @@ public class SearchController {
   @GetMapping(VERSION_PATH + "/combination")
   @Operation(
       summary = "선택한 조합",
-      description = "결제 전 화면의 조합. 검색이 끝나면 1순위 추천이 기본으로 선택돼 있다. 아직 없으면 COMBINATION404_1.")
+      description =
+          "지금 고른 조합. 검색이 끝나면 항공 1순위 + 그 항공의 숙소 1순위가 기본으로 선택돼 있다. 아직 없으면 COMBINATION404_1.")
   public ApiResponse<SearchResDTO.Combination> combination(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.combination(userId, searchId, versionNo));
@@ -116,7 +117,7 @@ public class SearchController {
   @Operation(
       summary = "조합 변경",
       description =
-          "GET …/results 의 flightOfferId · stayOfferId 로 조합을 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
+          "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
               + "같은 값을 다시 보내도 결과가 같다. 이 검색의 후보가 아니면 COMBINATION400_1(항공) · COMBINATION400_2(숙소), "
               + "숙소 날짜가 그 항공 일정과 다르면 COMBINATION400_4, "
               + "addonIds 를 보내면 COMBINATION400_3, 검색이 끝나지 않았으면 COMBINATION409_1.")

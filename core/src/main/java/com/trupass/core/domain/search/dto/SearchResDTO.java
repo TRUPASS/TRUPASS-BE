@@ -231,53 +231,66 @@ public final class SearchResDTO {
   public record CombinationStay(
       Long stayOfferId, String hotelName, String roomType, int nights, boolean breakfastIncluded) {}
 
-  /** 추가 선택(아직 없다). 자리만 잡아 둔다. */
-  public record Addon(Long addonId, String name, long amount) {}
+  /**
+   * 고른 추가 선택 하나(아직 고를 수 있는 추가 선택이 없어 늘 빈 목록이다). 자리만 잡아 둔다.
+   *
+   * @param kind {@code BAGGAGE}(위탁 수하물) · {@code BREAKFAST}(조식) · {@code OTHER}.
+   */
+  public record Addon(Long addonId, String kind, String name, long amount) {}
 
   /**
-   * {@code GET …/offers}. 결과 화면의 추천 조합과 바꿀 수 있는 항공·숙소 후보 전체. 검색이 끝나기 전에는 목록이 비어 있다.
+   * {@code GET /searches/{searchId}/versions}의 한 줄(결과 화면 오른쪽 검색 기록).
    *
+   * @param revisionRequest 이 버전을 만든 수정 요청 문장. 첫 검색(v1)은 null.
+   */
+  public record VersionSummary(
+      int versionNo,
+      String status,
+      String revisionRequest,
+      Instant startedAt,
+      Instant completedAt) {}
+
+  /**
+   * {@code GET …/offers}. 결과 화면 한 장. 항공 1–3순위가 있고, 항공마다 그 일정에 맞춘 숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그
+   * 항공의 숙소 1순위이고 {@code GET …/combination}으로 읽는다. 검색이 끝나기 전에는 {@code flights}가 비어 있다.
+   *
+   * @param adultCount 성인 수. 항공·숙소 금액은 모두 이 인원 기준이다.
+   * @param nights 요청한 숙박 수. 항공마다 실제 숙박 수는 {@code stays[].nights}를 본다(날짜를 넓혀 찾으면 다를 수 있다).
+   * @param budgetAmount 항공 + 숙소 예산(원). 없으면 null.
+   * @param priceCheckedAt 요금을 조회한 시각.
    * @param dataNotice 테스트 데이터라 실제 판매가가 아니라는 안내.
-   * @param notices BE가 조건을 채웠거나 넓혔을 때 그 안내.
+   * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
+   * @param flights 항공 1순위부터.
    */
   public record Offers(
       Long searchId,
       int versionNo,
       String status,
-      String summary,
+      Integer adultCount,
+      Integer nights,
       Long budgetAmount,
       String currency,
       Instant priceCheckedAt,
       String dataNotice,
       List<String> notices,
-      List<OfferOption> options,
-      List<FlightOffer> flights,
-      List<StayOffer> stays) {}
+      List<OfferFlight> flights) {}
 
   /**
-   * AI가 고른 추천 조합. {@code flightOfferId}·{@code stayOfferId}를 {@code PUT …/combination}에 그대로 보내면 이
-   * 조합이 선택된다.
+   * 결과 화면의 항공 한 줄. 금액은 전체 인원 왕복(원).
    *
-   * @param totalAmount 항공 + 숙소 원화 합계.
-   * @param withinBudget 예산 안인지. 예산이 없으면 null.
+   * @param rank 1부터. 1이 요청에 가장 가깝다.
+   * @param source 요금 조회처 이름(예: "Duffel").
+   * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
+   * @param baggage 위탁 수하물 한 줄(예: "위탁 수하물 1개 포함"). 모르면 null.
+   * @param fit 요청과 얼마나 맞는지 한 줄(예: "요청일보다 하루 이른 12월 17일 오전 7:25 출발").
+   * @param tags 항공사 이름 옆 표식. "추천"(1순위) · "최저가"(1순위가 아닌데 셋 중 가장 쌈).
+   * @param inbound 오는 편. 편도면 null.
+   * @param stayFromAmount {@code stays} 가운데 가장 낮은 숙소 요금. 숙소가 없으면 null.
+   * @param stays 이 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 숙소 1순위부터.
+   * @param addons 이 항공에 붙일 수 있는 추가 선택. 아직 없어서 빈 목록이다.
    */
-  public record OfferOption(
-      Long optionId,
+  public record OfferFlight(
       int rank,
-      String title,
-      String reason,
-      Long flightOfferId,
-      Long stayOfferId,
-      long totalAmount,
-      Boolean withinBudget) {}
-
-  /**
-   * 항공 후보 하나. 금액은 전체 인원 왕복.
-   *
-   * @param priceAmount 원화 금액(고정 환율로 바꾼 값). 합계·정렬에 쓴다.
-   * @param originalPrice 출처가 준 원래 금액(예: {@code "401.40"}).
-   */
-  public record FlightOffer(
       Long flightOfferId,
       String source,
       String airlineCode,
@@ -285,11 +298,14 @@ public final class SearchResDTO {
       String cabinClass,
       int passengerCount,
       long priceAmount,
-      String originalPrice,
-      String originalCurrency,
+      String baggage,
+      String fit,
+      List<String> tags,
       FlightLeg outbound,
       FlightLeg inbound,
-      Instant expiresAt) {}
+      Long stayFromAmount,
+      List<OfferStay> stays,
+      List<OfferAddon> addons) {}
 
   /** 편도 하나. 시각은 공항 현지 시각. */
   public record FlightLeg(
@@ -302,125 +318,26 @@ public final class SearchResDTO {
       String flightNo) {}
 
   /**
-   * 숙소 후보 하나. 금액은 전체 숙박 기간.
-   *
-   * @param reviewScore 10점 만점.
-   * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
-   */
-  public record StayOffer(
-      Long stayOfferId,
-      String source,
-      String hotelName,
-      Integer stars,
-      Double reviewScore,
-      Integer reviewCount,
-      String address,
-      Double latitude,
-      Double longitude,
-      String roomType,
-      String boardType,
-      String boardName,
-      boolean breakfastIncluded,
-      Boolean refundable,
-      int nights,
-      long priceAmount,
-      String originalPrice,
-      String originalCurrency) {}
-
-  /**
-   * {@code GET …/results}. 결과 화면 한 장. 항공 1–3순위가 있고, 항공마다 펼치면 그 일정에 맞춘 숙소 1–3순위가 있다. 기본 선택은 항공 1순위 +
-   * 그 항공의 숙소 1순위다. 검색이 끝나기 전에는 {@code flights}가 비어 있고 {@code selection}이 null이다.
-   *
-   * @param adultCount 성인 수. 항공·숙소 금액은 모두 이 인원 기준이다.
-   * @param budgetAmount 항공 + 숙소 예산(원). 없으면 null.
-   * @param priceCheckedAt 요금을 조회한 시각.
-   * @param dataNotice 테스트 데이터라 실제 판매가가 아니라는 안내.
-   * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
-   * @param flights 항공 1순위부터.
-   * @param selection 지금 고른 조합. 없으면 null.
-   */
-  public record Results(
-      Long searchId,
-      int versionNo,
-      String status,
-      String summary,
-      Integer adultCount,
-      Long budgetAmount,
-      String currency,
-      Instant priceCheckedAt,
-      String dataNotice,
-      List<String> notices,
-      List<ResultFlight> flights,
-      Selection selection) {}
-
-  /**
-   * 결과 화면의 항공 한 줄. 금액은 전체 인원 왕복.
-   *
-   * @param rank 1부터.
-   * @param tag {@code RECOMMENDED}(추천, 1순위) · {@code CHEAPEST}(최저가, 1순위가 아닌데 셋 중 가장 쌈). 없으면 null.
-   * @param fitText 요청과 얼마나 맞는지 한 줄(예: "요청일보다 하루 이른 12월 17일 오전 7:25 출발").
-   * @param checkedBags 1인당 위탁 수하물 개수. 0이면 별도, 모르면 null.
-   * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
-   * @param originalPrice 출처가 준 원래 금액(예: {@code "401.40"}).
-   * @param checkinDate 이 항공 일정의 숙소 체크인 날짜(가는 편 도착일).
-   * @param checkoutDate 숙소 체크아웃 날짜(오는 편 출발일).
-   * @param stays 이 일정에 맞춘 숙소 1순위부터.
-   */
-  public record ResultFlight(
-      Long flightOfferId,
-      int rank,
-      String tag,
-      String fitText,
-      String source,
-      String airlineCode,
-      String airlineName,
-      String cabinClass,
-      Integer checkedBags,
-      int passengerCount,
-      long priceAmount,
-      String originalPrice,
-      String originalCurrency,
-      ResultLeg outbound,
-      ResultLeg inbound,
-      LocalDate checkinDate,
-      LocalDate checkoutDate,
-      Integer nights,
-      List<ResultStay> stays) {}
-
-  /**
-   * 편도 하나. 시각은 공항 현지 시각.
-   *
-   * @param flightNo 예: {@code "KE 703"}. 경유면 쉼표로 이어 붙인다.
-   * @param originAirportName 한국어 공항 이름(예: "인천"). 모르는 공항이면 null.
-   */
-  public record ResultLeg(
-      String flightNo,
-      String originAirport,
-      String originAirportName,
-      String destinationAirport,
-      String destinationAirportName,
-      LocalDateTime departingAt,
-      LocalDateTime arrivingAt,
-      Integer durationMinutes,
-      int stops) {}
-
-  /**
-   * 항공 하나를 펼쳤을 때 보이는 숙소 한 줄. 금액은 전체 숙박 기간·전체 인원.
+   * 항공 하나를 펼쳤을 때 보이는 숙소 한 줄. 금액은 전체 숙박 기간·전체 인원(원).
    *
    * <p>같은 호텔이라도 항공 일정(날짜)이 다르면 {@code stayOfferId}와 금액이 다르다. 항공을 바꿀 때 같은 호텔을 유지하려면 {@code hotelId}로
    * 찾는다.
    *
-   * @param rank 1부터.
-   * @param tag {@code RECOMMENDED}(추천, 1순위) · {@code CHEAPEST}(최저가). 없으면 null.
+   * @param rank 이 항공 안에서의 순위. 1부터.
+   * @param source 요금 조회처 이름(예: "LiteAPI").
+   * @param hotelId 출처의 호텔 id. 날짜가 달라도 같은 호텔이면 같다.
    * @param reviewScore 10점 만점.
+   * @param area 짧은 위치 설명. 아직 없어서 null이다(FE는 address를 쓴다).
    * @param refundable 환불 가능 여부. 모르면 null.
-   * @param freeCancelUntil 이 시각까지 무료 취소. 없거나 모르면 null.
-   * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
+   * @param cancelPolicy 무료 취소 기한 한 줄(한국 시간, 예: "12월 18일 15:00까지 무료 취소"). 기한을 모르면 null.
+   * @param imageUrl 대표 사진(https). 없으면 null.
+   * @param isNew 수정 요청으로 다시 찾은 버전에서 앞 버전에 없던 호텔이면 true. 첫 검색은 null.
+   * @param tags 사진 위 표식. "추천"(1순위) · "최저가".
+   * @param addons 이 숙소에 붙일 수 있는 추가 선택. 아직 없어서 빈 목록이다.
    */
-  public record ResultStay(
-      Long stayOfferId,
+  public record OfferStay(
       int rank,
-      String tag,
+      Long stayOfferId,
       String source,
       String hotelId,
       String hotelName,
@@ -428,32 +345,25 @@ public final class SearchResDTO {
       Double reviewScore,
       Integer reviewCount,
       String address,
-      Double latitude,
-      Double longitude,
-      String photoUrl,
+      String area,
       String roomType,
-      String boardType,
-      String boardName,
       boolean breakfastIncluded,
       Boolean refundable,
-      Instant freeCancelUntil,
-      LocalDate checkinDate,
-      LocalDate checkoutDate,
+      String cancelPolicy,
+      LocalDate checkIn,
+      LocalDate checkOut,
       int nights,
       long priceAmount,
-      String originalPrice,
-      String originalCurrency) {}
+      String imageUrl,
+      Boolean isNew,
+      List<String> tags,
+      List<OfferAddon> addons) {}
 
   /**
-   * 지금 고른 조합. 바꾸려면 {@code PUT …/combination}.
+   * 추가 선택 하나(위탁 수하물 · 조식). 금액은 인원 · 기간 전체(원). 아직 만들지 않았다.
    *
-   * @param budgetGap 예산 − 합계(원). 음수면 예산 초과. 예산이 없으면 null.
+   * @param kind {@code BAGGAGE} · {@code BREAKFAST} · {@code OTHER}.
+   * @param detail 금액의 기준(예: "성인 2명 왕복").
    */
-  public record Selection(
-      Long flightOfferId,
-      Long stayOfferId,
-      long flightAmount,
-      long stayAmount,
-      long totalAmount,
-      Long budgetGap) {}
+  public record OfferAddon(Long addonId, String kind, String label, String detail, long amount) {}
 }

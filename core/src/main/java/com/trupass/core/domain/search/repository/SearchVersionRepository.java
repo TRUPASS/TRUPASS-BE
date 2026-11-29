@@ -13,6 +13,9 @@ import org.springframework.data.repository.query.Param;
 public interface SearchVersionRepository extends JpaRepository<SearchVersion, Long> {
   Optional<SearchVersion> findBySearchIdAndVersionNo(Long searchId, int versionNo);
 
+  /** 한 검색의 버전 전체. 최신부터(검색 기록). */
+  List<SearchVersion> findBySearchIdOrderByVersionNoDesc(Long searchId);
+
   boolean existsByUserIdAndStatus(Long userId, SearchStatus status);
 
   List<SearchVersion> findByStatus(SearchStatus status);
