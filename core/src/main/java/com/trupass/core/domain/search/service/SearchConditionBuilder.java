@@ -8,8 +8,13 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 확정한 검색 조건({@link SearchCriteria})을 결과 화면 요청 표("이렇게 찾았습니다")의 한 줄씩으로 바꾼다. 줄 이름과 값 모양은 FE 와이어프레임을
@@ -142,6 +147,42 @@ final class SearchConditionBuilder {
           "앞뒤 " + days + "일로 넓힘");
       return;
     }
+  }
+
+  /**
+   * 수정 요청으로 다시 찾은 버전의 요청 표를 앞 버전과 비교한다. 값이 바뀌었거나 새로 생긴 줄에 {@code changed}를 켜고, 바뀐 내용을 한 줄로 돌려준다(예:
+   * "바꾼 조건: 출발 12.20 (일) → 12.21 (월) · 예산 제한 없음 → 항공 + 숙소 1,000,000원 이하"). 줄은 구분과 이름으로 맞춘다. 바뀐 게
+   * 없으면 null.
+   */
+  static String markChanges(List<SearchCondition> previous, List<SearchCondition> current) {
+    Map<String, String> before = new LinkedHashMap<>();
+    for (SearchCondition condition : previous) {
+      before.putIfAbsent(key(condition), condition.getValue());
+    }
+    List<String> changes = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (SearchCondition condition : current) {
+      String key = key(condition);
+      seen.add(key);
+      String old = before.get(key);
+      if (Objects.equals(old, condition.getValue())) {
+        continue;
+      }
+      condition.markChanged();
+      changes.add(
+          condition.getLabel() + " " + (old == null ? "없음" : old) + " → " + condition.getValue());
+    }
+    for (SearchCondition condition : previous) {
+      if (!seen.contains(key(condition))) {
+        changes.add(condition.getLabel() + " " + condition.getValue() + " → 없음");
+        seen.add(key(condition));
+      }
+    }
+    return changes.isEmpty() ? null : "바꾼 조건: " + String.join(" · ", changes);
+  }
+
+  private static String key(SearchCondition condition) {
+    return condition.getCategory() + "/" + condition.getLabel();
   }
 
   /**

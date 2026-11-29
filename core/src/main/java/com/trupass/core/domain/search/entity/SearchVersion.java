@@ -157,6 +157,22 @@ public class SearchVersion {
     this.startedAt = now;
   }
 
+  /** 수정 요청으로 만든 다음 버전. 처음 문장 3개는 {@code base}에서 그대로 이어받는다. */
+  public static SearchVersion revision(
+      SearchVersion base, int versionNo, String revisionRequest, Instant now) {
+    SearchVersion next =
+        new SearchVersion(
+            base.searchId,
+            base.userId,
+            versionNo,
+            base.flightSentence,
+            base.staySentence,
+            base.experienceSentence,
+            now);
+    next.revisionRequest = revisionRequest;
+    return next;
+  }
+
   /** 문장 해석이 끝나 검색에 쓸 조건이 정해졌다. */
   public void applyCriteria(
       String originCityCode,
@@ -207,6 +223,11 @@ public class SearchVersion {
     List<String> all = new ArrayList<>(getNotices());
     all.addAll(more);
     this.notices = joinNotices(all);
+  }
+
+  /** 앞 버전과 비교해 바뀐 조건을 한 줄로 남긴다(예: "출발: 12.20 (일) → 12.21 (월)"). 바뀐 게 없으면 null. */
+  public void recordChangeSummary(String changeSummary) {
+    this.changeSummary = changeSummary;
   }
 
   public void complete(String summary, Instant priceCheckedAt, Instant now) {

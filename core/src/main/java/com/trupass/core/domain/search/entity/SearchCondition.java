@@ -93,6 +93,11 @@ public class SearchCondition {
     return sortOrder;
   }
 
+  /** 앞 버전과 값이 달라 결과 화면 요청 표에서 표시할 줄이다. */
+  public void markChanged() {
+    this.changed = true;
+  }
+
   /** 검색 중에 조건이 넓어졌을 때(예: 출발일을 앞뒤로 넓힘) 값과 설명을 바꾼다. */
   public void update(String value, String note) {
     this.value = value;

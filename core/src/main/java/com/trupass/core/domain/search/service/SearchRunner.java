@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.domain.search.service.CandidateSelector.Candidates;
@@ -16,6 +17,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +48,7 @@ public class SearchRunner implements DisposableBean {
 
   static final int MAX_CONCURRENT_SEARCHES = 20;
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final int MAX_REVISIONS = 4;
 
   private final SearchVersionRepository versionRepository;
   private final SearchStepWriter writer;
@@ -125,10 +128,11 @@ public class SearchRunner implements DisposableBean {
     Map<String, Long> timings = new LinkedHashMap<>();
 
     // 1. 문장 해석. 출발지는 문장에서만 찾는다(없으면 resolver가 서울로 채우고 안내를 남긴다).
+    // 수정 요청으로 만든 버전이면 지금까지 반영된 수정 요청을 항공 문장 뒤에 붙인다.
     AgentClientResDTO.Plan plan =
         agentClient.plan(
             new AgentClientReqDTO.Plan(
-                version.getFlightSentence(),
+                planPrompt(version.getFlightSentence(), revisions(version)),
                 blankToNull(version.getStaySentence()),
                 blankToNull(version.getExperienceSentence()),
                 null));
@@ -173,6 +177,42 @@ public class SearchRunner implements DisposableBean {
         ranked.widenedDays(),
         options.size(),
         timings);
+  }
+
+  /**
+   * 이 버전까지 쌓인 수정 요청. 앞의 끝난 버전들이 반영한 요청(오래된 것부터)과 이 버전의 요청이다. 실패·취소된 버전의 요청은 넣지 않는다. 첫 검색이면 빈 목록.
+   */
+  private List<String> revisions(SearchVersion version) {
+    if (version.getRevisionRequest() == null) {
+      return List.of();
+    }
+    List<String> revisions = new ArrayList<>();
+    versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId()).stream()
+        .filter(v -> v.getVersionNo() < version.getVersionNo())
+        .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
+        .map(SearchVersion::getRevisionRequest)
+        .filter(revision -> revision != null && !revision.isBlank())
+        .forEach(revisions::addFirst);
+    revisions.add(version.getRevisionRequest());
+    return revisions;
+  }
+
+  /**
+   * AI 문장 해석에 보낼 항공 문장. 수정 요청이 있으면 최근 {@value #MAX_REVISIONS}개를 번호를 붙여 덧붙이고, 나중 요청이 앞 요청과 처음 문장보다
+   * 우선한다고 적는다. 에이전트 입력 한도(3000자) 안에 들어가도록 개수를 자른다(문장 500자 + 요청 500자 × 4).
+   */
+  static String planPrompt(String flightSentence, List<String> revisions) {
+    if (revisions.isEmpty()) {
+      return flightSentence;
+    }
+    List<String> recent =
+        revisions.subList(Math.max(0, revisions.size() - MAX_REVISIONS), revisions.size());
+    StringBuilder prompt =
+        new StringBuilder(flightSentence).append("\n\n수정 요청(뒤의 요청이 앞 요청과 위 문장보다 우선한다):");
+    for (int i = 0; i < recent.size(); i++) {
+      prompt.append("\n").append(i + 1).append(". ").append(recent.get(i));
+    }
+    return prompt.toString();
   }
 
   /** 단계 저장이 false면 그 사이에 취소된 것이다. 남은 외부 호출을 하지 않고 멈춘다. */

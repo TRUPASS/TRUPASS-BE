@@ -6,12 +6,14 @@ import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSlice;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.StayOffer;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
+import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
@@ -33,6 +35,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -196,12 +199,17 @@ public class SearchStepWriter {
             Money.krw(0),
             now));
 
+    List<SearchCondition> conditions =
+        conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(versionId);
     if (ranked.widenedDays() > 0) {
-      SearchConditionBuilder.widen(
-          conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(versionId),
-          criteria,
-          ranked.widenedDays());
+      SearchConditionBuilder.widen(conditions, criteria, ranked.widenedDays());
     }
+    previousCompleted(version)
+        .ifPresent(previous ->
+            version.recordChangeSummary(
+                SearchConditionBuilder.markChanges(
+                    conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(previous.getId()),
+                    conditions)));
     version.addNotices(ranked.notes());
     version.complete(summary, priceCheckedAt, now);
     return true;
@@ -216,6 +224,17 @@ public class SearchStepWriter {
     }
     version.fail(truncate(failureCode, 32), truncate(failureReason, 500), clock.instant());
     return true;
+  }
+
+  /** 수정 요청으로 만든 버전이면 그 앞의 가장 가까운 끝난 버전. 첫 검색이면 없다. */
+  private Optional<SearchVersion> previousCompleted(SearchVersion version) {
+    if (version.getVersionNo() <= 1) {
+      return Optional.empty();
+    }
+    return versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId()).stream()
+        .filter(v -> v.getVersionNo() < version.getVersionNo())
+        .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
+        .findFirst();
   }
 
   private SearchVersion lockInProgress(Long versionId) {

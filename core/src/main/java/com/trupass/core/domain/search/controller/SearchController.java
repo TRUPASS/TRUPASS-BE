@@ -89,6 +89,21 @@ public class SearchController {
     return ApiResponse.onSuccess(queryService.versions(userId, searchId));
   }
 
+  @PostMapping("/{searchId}/versions")
+  @Operation(
+      summary = "수정 요청으로 다시 검색",
+      description =
+          "결과 화면 아래 입력창의 수정 요청으로 새 버전을 만들어 다시 찾는다. 처음 문장 3개는 그대로 두고 수정 요청을 덧붙인다. "
+              + "새 versionNo 로 GET …/progress 를 폴링한다. 끝나면 요청 표에서 바뀐 줄은 changed = true 이고, changeSummary 에 "
+              + "바뀐 내용이 한 줄로 들어간다. 비교 대상은 앞의 가장 가까운 끝난 버전이다(앞 버전이 실패했으면 그 앞). "
+              + "진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1, 없는 검색이면 SEARCH404_1.")
+  public ApiResponse<SearchResDTO.Started> revise(
+      @LoginUserId Long userId,
+      @PathVariable Long searchId,
+      @Valid @RequestBody SearchReqDTO.Revise request) {
+    return ApiResponse.onSuccess(commandService.revise(userId, searchId, request));
+  }
+
   @GetMapping(VERSION_PATH + "/offers")
   @Operation(
       summary = "결과 화면",

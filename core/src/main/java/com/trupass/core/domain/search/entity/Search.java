@@ -38,6 +38,13 @@ public class Search {
     this.updatedAt = now;
   }
 
+  /** 수정 요청으로 다음 버전을 만든다. 새 버전 번호를 돌려준다. */
+  public int nextVersion(Instant now) {
+    this.latestVersionNo++;
+    this.updatedAt = now;
+    return latestVersionNo;
+  }
+
   public Long getId() {
     return id;
   }
