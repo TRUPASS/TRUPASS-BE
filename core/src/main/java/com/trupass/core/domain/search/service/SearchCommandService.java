@@ -16,7 +16,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 검색 시작·취소. 검색 자체는 {@link SearchRunner}가 커밋 뒤에 돌린다. */
+/** 검색 시작·수정 요청·취소. 검색 자체는 {@link SearchRunner}가 커밋 뒤에 돌린다. */
 @Service
 public class SearchCommandService {
   private static final int FIRST_VERSION = 1;
@@ -74,6 +74,41 @@ public class SearchCommandService {
     events.publishEvent(new SearchStartedEvent(version.getId()));
     return new SearchResDTO.Started(
         search.getId(),
+        version.getVersionNo(),
+        version.getStatus().name(),
+        version.getProgressStep().name(),
+        version.getStartedAt());
+  }
+
+  /**
+   * 수정 요청으로 새 버전을 만들고 바로 돌려준다. 최신 버전의 문장 3개를 그대로 옮기고 수정 요청만 붙인다. 최신 버전이 실패·취소였어도 받는다(결과 비교는 앞의 끝난
+   * 버전과 한다). 진행 중인 검색이 있으면 {@code SEARCH409_1}, 하루 횟수를 넘으면 {@code SEARCH429_1}.
+   */
+  @Transactional
+  public SearchResDTO.Started revise(Long userId, Long searchId, SearchReqDTO.Revise request) {
+    Search search = finder.search(userId, searchId);
+    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
+    }
+    rateLimiter.acquire(userId);
+
+    Instant now = clock.instant();
+    SearchVersion latest =
+        versionRepository
+            .findBySearchIdAndVersionNo(searchId, search.getLatestVersionNo())
+            .orElseThrow(() -> new GeneralException(SearchErrorCode.VERSION_NOT_FOUND));
+    int next = search.nextVersion(now);
+    SearchVersion version;
+    try {
+      version =
+          versionRepository.saveAndFlush(
+              SearchVersion.revision(latest, next, request.revisionRequest().strip(), now));
+    } catch (DataIntegrityViolationException e) {
+      throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
+    }
+    events.publishEvent(new SearchStartedEvent(version.getId()));
+    return new SearchResDTO.Started(
+        searchId,
         version.getVersionNo(),
         version.getStatus().name(),
         version.getProgressStep().name(),

@@ -38,9 +38,17 @@ public final class SearchReqDTO {
    * {@code PUT …/combination}. 검색 결과 후보 중 다른 항공·숙소로 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다).
    *
    * @param flightOfferId {@code GET …/offers}의 {@code flights[].flightOfferId}.
-   * @param stayOfferId {@code GET …/offers}의 {@code stays[].stayOfferId}.
+   * @param stayOfferId {@code GET …/offers}의 {@code flights[].stays[].stayOfferId}. 고른 항공의 숙소여야 한다.
    * @param addonIds 추가 선택. 아직 없어서 비우거나 빈 배열로 보낸다.
    */
   public record ChangeCombination(
       @NotNull Long flightOfferId, @NotNull Long stayOfferId, List<Long> addonIds) {}
+
+  /**
+   * {@code POST /searches/{searchId}/versions}. 결과 화면 아래 입력창의 수정 요청. 처음 문장 3개는 그대로 두고 이 요청을 덧붙여 다시
+   * 찾는다.
+   *
+   * @param revisionRequest 예: "하루 늦게 출발하고 예산은 100만 원으로".
+   */
+  public record Revise(@NotBlank @Size(max = 500) String revisionRequest) {}
 }

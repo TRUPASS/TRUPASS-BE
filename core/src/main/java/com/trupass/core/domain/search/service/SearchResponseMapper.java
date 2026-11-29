@@ -1,13 +1,18 @@
 package com.trupass.core.domain.search.service;
 
+import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
-import com.trupass.core.domain.search.entity.SearchOption;
+import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.global.common.Money;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +23,12 @@ import java.util.stream.Collectors;
 final class SearchResponseMapper {
   /** LiteAPI 식사 코드 중 조식이 들어가는 것(BI 조식 포함, BB 조식, HB 반식, FB 전식, AI 올인클루시브). */
   private static final Set<String> BREAKFAST_BOARDS = Set.of("BI", "BB", "HB", "FB", "AI");
+
+  /** 무료 취소 기한은 사용자가 보는 한국 시간으로 쓴다. */
+  private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+
+  private static final DateTimeFormatter CANCEL_UNTIL =
+      DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN);
 
   private SearchResponseMapper() {}
 
@@ -79,54 +90,124 @@ final class SearchResponseMapper {
         combination.getUpdatedAt());
   }
 
-  static SearchResDTO.OfferOption option(SearchOption option) {
-    return new SearchResDTO.OfferOption(
-        option.getId(),
-        option.getRank(),
-        option.getTitle(),
-        option.getReason(),
-        option.getFlightOfferId(),
-        option.getStayOfferId(),
-        option.getTotalKrw(),
-        option.getWithinBudget());
+  /**
+   * 결과 화면의 항공 한 줄.
+   *
+   * @param stays 이 항공에 연결된 숙소. 순위 순서.
+   */
+  static SearchResDTO.OfferFlight offerFlight(
+      SearchFlightOffer flight, List<SearchResDTO.OfferStay> stays) {
+    SearchFlightOffer.Leg inbound = flight.getInbound();
+    Long stayFromAmount =
+        stays.isEmpty()
+            ? null
+            : stays.stream().mapToLong(SearchResDTO.OfferStay::priceAmount).min().getAsLong();
+    return new SearchResDTO.OfferFlight(
+        flight.getResultRank(),
+        flight.getId(),
+        sourceName(flight.getSource()),
+        flight.getAirlineCode(),
+        flight.getAirlineName(),
+        flight.getCabinClass(),
+        flight.getPassengerCount(),
+        flight.getPriceKrw(),
+        baggage(flight.getCheckedBags()),
+        flight.getFitText(),
+        tags(flight.getTag()),
+        leg(flight.getOutbound()),
+        inbound == null ? null : leg(inbound),
+        stayFromAmount,
+        stays,
+        List.of());
   }
 
-  static SearchResDTO.FlightOffer flight(SearchFlightOffer offer) {
-    return new SearchResDTO.FlightOffer(
-        offer.getId(),
-        offer.getSource(),
-        offer.getAirlineCode(),
-        offer.getAirlineName(),
-        offer.getCabinClass(),
-        offer.getPassengerCount(),
-        offer.getPriceKrw(),
-        originalPrice(offer.getPriceAmount(), offer.getPriceCurrency()),
-        offer.getPriceCurrency(),
-        leg(offer.getOutbound()),
-        offer.getInbound() == null ? null : leg(offer.getInbound()),
-        offer.getExpiresAt());
+  /**
+   * 항공 하나를 펼쳤을 때의 숙소 한 줄.
+   *
+   * @param previousHotelIds 앞 버전 결과에 있던 호텔 id. 첫 검색이면 null이고, 그때 {@code isNew}도 null이다.
+   */
+  static SearchResDTO.OfferStay offerStay(
+      SearchFlightStay link, SearchStayOffer stay, Set<String> previousHotelIds) {
+    return new SearchResDTO.OfferStay(
+        link.getStayRank(),
+        stay.getId(),
+        sourceName(stay.getSource()),
+        stay.getHotelId(),
+        stay.getHotelName(),
+        stay.getStars(),
+        stay.getReviewScore() == null ? null : stay.getReviewScore().doubleValue(),
+        stay.getReviewCount(),
+        stay.getAddress(),
+        null,
+        stay.getRoomType(),
+        breakfastIncluded(stay),
+        stay.getRefundable(),
+        cancelPolicy(stay.getRefundable(), stay.getFreeCancelUntil()),
+        stay.getCheckinDate(),
+        stay.getCheckoutDate(),
+        stay.getNights(),
+        stay.getPriceKrw(),
+        stay.getPhotoUrl(),
+        previousHotelIds == null ? null : !previousHotelIds.contains(stay.getHotelId()),
+        tags(link.getTag()),
+        List.of());
   }
 
-  static SearchResDTO.StayOffer stay(SearchStayOffer offer) {
-    return new SearchResDTO.StayOffer(
-        offer.getId(),
-        offer.getSource(),
-        offer.getHotelName(),
-        offer.getStars(),
-        offer.getReviewScore() == null ? null : offer.getReviewScore().doubleValue(),
-        offer.getReviewCount(),
-        offer.getAddress(),
-        offer.getLatitude(),
-        offer.getLongitude(),
-        offer.getRoomType(),
-        offer.getBoardType(),
-        offer.getBoardName(),
-        breakfastIncluded(offer),
-        offer.getRefundable(),
-        offer.getNights(),
-        offer.getPriceKrw(),
-        originalPrice(offer.getPriceAmount(), offer.getPriceCurrency()),
-        offer.getPriceCurrency());
+  /** 저장한 표식 코드를 화면 문구로 바꾼다. FE는 받은 문구를 그대로 보여 준다. 표식이 없으면 빈 목록. */
+  static List<String> tags(String tag) {
+    if (tag == null) {
+      return List.of();
+    }
+    return switch (tag) {
+      case ResultRanker.TAG_RECOMMENDED -> List.of("추천");
+      case ResultRanker.TAG_CHEAPEST -> List.of("최저가");
+      default -> List.of(tag);
+    };
+  }
+
+  /** 저장한 출처 코드를 화면에 쓰는 이름으로(예: {@code DUFFEL_TEST} → "Duffel"). 모르는 코드는 그대로 둔다. */
+  static String sourceName(String source) {
+    if (source == null) {
+      return null;
+    }
+    return switch (source) {
+      case DuffelFlightSearchClient.SOURCE -> "Duffel";
+      case LiteApiStaySearchClient.SOURCE -> "LiteAPI";
+      default -> source;
+    };
+  }
+
+  /** 1인 기준 위탁 수하물 개수를 한 줄로. 모르면 null. */
+  static String baggage(Integer checkedBags) {
+    if (checkedBags == null) {
+      return null;
+    }
+    return checkedBags > 0 ? "위탁 수하물 " + checkedBags + "개 포함" : "위탁 수하물 별도";
+  }
+
+  /**
+   * 무료 취소 기한을 한국 시간 한 줄로(예: "12월 18일 15:00까지 무료 취소"). 환불이 안 되거나 기한을 모르면 null이고, 그때 FE는 {@code
+   * refundable}로 "무료 취소 가능" · "환불 불가"를 보여 준다.
+   */
+  static String cancelPolicy(Boolean refundable, Instant freeCancelUntil) {
+    if (!Boolean.TRUE.equals(refundable) || freeCancelUntil == null) {
+      return null;
+    }
+    return CANCEL_UNTIL.format(freeCancelUntil.atZone(KOREA)) + "까지 무료 취소";
+  }
+
+  /**
+   * 이 항공 일정에 맞는 숙소 날짜. 가는 편이 도착한 날 체크인, 오는 편이 출발하는 날 체크아웃({@link ResultRanker}와 같은 규칙). 편도이거나 시각이
+   * 없으면 null.
+   */
+  static ResultRanker.StayDates stayDates(SearchFlightOffer flight) {
+    SearchFlightOffer.Leg outbound = flight.getOutbound();
+    SearchFlightOffer.Leg inbound = flight.getInbound();
+    if (outbound.arrivingAt() == null || inbound == null || inbound.departingAt() == null) {
+      return null;
+    }
+    return new ResultRanker.StayDates(
+        outbound.arrivingAt().toLocalDate(), inbound.departingAt().toLocalDate());
   }
 
   private static SearchResDTO.FlightLeg leg(SearchFlightOffer.Leg leg) {
@@ -138,11 +219,6 @@ final class SearchResponseMapper {
         leg.durationMinutes(),
         leg.stops(),
         flightNo(leg.flightNumbers()));
-  }
-
-  /** 저장한 최소 단위 금액을 출처 통화의 소수 문자열로(예: 40140 USD → "401.40"). */
-  private static String originalPrice(long amount, String currency) {
-    return new Money(amount, currency).toDecimal().toPlainString();
   }
 
   /**

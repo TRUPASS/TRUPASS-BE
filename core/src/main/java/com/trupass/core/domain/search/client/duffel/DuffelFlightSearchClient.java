@@ -173,7 +173,35 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
         offer.owner().name(),
         price,
         offer.expiresAt() == null ? null : Instant.parse(offer.expiresAt()),
-        slices);
+        slices,
+        checkedBags(offer.slices()));
+  }
+
+  /**
+   * 1인 위탁 수하물 개수. 구간·승객마다 {@code checked} 개수를 더하고 그중 가장 적은 값을 쓴다. 승객 정보가 없는 구간이 하나라도 있으면 모르는 것으로 보고
+   * {@code null}.
+   */
+  static Integer checkedBags(List<Slice> slices) {
+    Integer min = null;
+    for (Slice slice : slices) {
+      for (Segment segment : slice.segments()) {
+        if (segment.passengers() == null || segment.passengers().isEmpty()) {
+          return null;
+        }
+        for (SegmentPassenger passenger : segment.passengers()) {
+          if (passenger.baggages() == null) {
+            return null;
+          }
+          int checked =
+              passenger.baggages().stream()
+                  .filter(baggage -> "checked".equals(baggage.type()))
+                  .mapToInt(baggage -> baggage.quantity() == null ? 0 : baggage.quantity())
+                  .sum();
+          min = min == null ? checked : Math.min(min, checked);
+        }
+      }
+    }
+    return min;
   }
 
   private static SearchClientResDTO.FlightSlice toSlice(Slice slice) {
@@ -272,5 +300,14 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
       @JsonProperty("marketing_carrier") Airline marketingCarrier,
       @JsonProperty("marketing_carrier_flight_number") String marketingCarrierFlightNumber,
       Place origin,
-      Place destination) {}
+      Place destination,
+      List<SegmentPassenger> passengers) {}
+
+  /** 구간별 승객 한 명의 포함 수하물. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record SegmentPassenger(List<Baggage> baggages) {}
+
+  /** {@code type}은 {@code checked}(위탁) 또는 {@code carry_on}(기내). */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record Baggage(String type, Integer quantity) {}
 }

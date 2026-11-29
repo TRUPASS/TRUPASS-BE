@@ -16,6 +16,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -91,10 +92,18 @@ class LiteApiStaySearchClientTest {
     assertThat(citadines.price()).isEqualTo(Money.krw(388805));
     assertThat(citadines.offerId()).startsWith("AwJ2");
     assertThat(citadines.latitude()).isNotNull();
+    // 대표 사진(main_photo)이 없으면 썸네일을 쓴다.
+    assertThat(citadines.photoUrl()).endsWith("/thumbnail/lp65560402.jpg");
+    // 환불 불가 요금은 취소 기한이 있어도 무료 취소가 아니다.
+    assertThat(citadines.freeCancelUntil()).isNull();
 
     SearchClientResDTO.StayOffer keihan = offers.get(1);
     assertThat(keihan.refundable()).isTrue(); // RFN
     assertThat(keihan.price()).isEqualTo(Money.krw(153477));
+    assertThat(keihan.photoUrl()).endsWith("/hotels/lp65579fc2.jpg");
+    // 위약금이 붙는 시각 중 가장 이른 때까지 무료 취소. GMT는 UTC로 본다.
+    assertThat(keihan.freeCancelUntil()).isEqualTo(Instant.parse("2026-12-17T15:00:00Z"));
+    assertThat(offers.get(2).photoUrl()).isNull();
     assertThat(offers.get(2).stars()).isEqualTo(5);
   }
 

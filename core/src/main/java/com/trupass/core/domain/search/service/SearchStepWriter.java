@@ -6,20 +6,27 @@ import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSlice;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.StayOffer;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
+import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
+import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
+import com.trupass.core.domain.search.repository.SearchFlightStayRepository;
 import com.trupass.core.domain.search.repository.SearchOptionRepository;
 import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
-import com.trupass.core.domain.search.service.CandidateSelector.Candidates;
 import com.trupass.core.domain.search.service.CandidateSelector.FlightCandidate;
 import com.trupass.core.domain.search.service.CandidateSelector.StayCandidate;
+import com.trupass.core.domain.search.service.ResultRanker.RankedFlight;
+import com.trupass.core.domain.search.service.ResultRanker.RankedResults;
+import com.trupass.core.domain.search.service.ResultRanker.RankedStay;
+import com.trupass.core.domain.search.service.ResultRanker.StayDates;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -28,6 +35,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +57,7 @@ public class SearchStepWriter {
   private final SearchConditionRepository conditionRepository;
   private final SearchFlightOfferRepository flightOfferRepository;
   private final SearchStayOfferRepository stayOfferRepository;
+  private final SearchFlightStayRepository flightStayRepository;
   private final SearchOptionRepository optionRepository;
   private final SearchCombinationRepository combinationRepository;
   private final Clock clock;
@@ -58,6 +67,7 @@ public class SearchStepWriter {
       SearchConditionRepository conditionRepository,
       SearchFlightOfferRepository flightOfferRepository,
       SearchStayOfferRepository stayOfferRepository,
+      SearchFlightStayRepository flightStayRepository,
       SearchOptionRepository optionRepository,
       SearchCombinationRepository combinationRepository,
       Clock clock) {
@@ -65,6 +75,7 @@ public class SearchStepWriter {
     this.conditionRepository = conditionRepository;
     this.flightOfferRepository = flightOfferRepository;
     this.stayOfferRepository = stayOfferRepository;
+    this.flightStayRepository = flightStayRepository;
     this.optionRepository = optionRepository;
     this.combinationRepository = combinationRepository;
     this.clock = clock;
@@ -123,16 +134,17 @@ public class SearchStepWriter {
   }
 
   /**
-   * 후보, 추천 조합, 기본 선택 조합(1순위)을 저장하고 검색을 끝낸다.
+   * 결과 화면 순위(항공 1–3순위, 항공별 숙소 1–3순위), AI 추천 조합, 기본 선택 조합을 저장하고 검색을 끝낸다.
    *
-   * <p>{@code options}는 {@link TripRecommendationService#toOptions}가 후보 key로 다시 찾아 만든 것이라 key가 모두
-   * 후보에 있다. 기본 조합 금액은 저장한 후보 금액으로 {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
+   * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code options}는 {@link TripRecommendationService#toOptions}가
+   * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. 기본 조합 금액은 저장한 후보 금액으로
+   * {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean complete(
       Long versionId,
       SearchCriteria criteria,
-      Candidates candidates,
+      RankedResults ranked,
       List<SearchResDTO.Option> options,
       String summary,
       Instant priceCheckedAt) {
@@ -143,16 +155,25 @@ public class SearchStepWriter {
     Instant now = clock.instant();
 
     Map<String, SearchFlightOffer> flights = new HashMap<>();
-    for (FlightCandidate candidate : candidates.flights()) {
-      SearchFlightOffer saved =
-          flightOfferRepository.save(toFlightOffer(versionId, candidate, criteria, priceCheckedAt));
-      flights.put(candidate.key(), saved);
+    for (RankedFlight flight : ranked.flights()) {
+      SearchFlightOffer entity =
+          toFlightOffer(versionId, flight.candidate(), criteria, priceCheckedAt);
+      entity.rank(flight.rank(), flight.tag(), truncate(flight.fitText(), 200));
+      flights.put(flight.key(), flightOfferRepository.save(entity));
     }
     Map<String, SearchStayOffer> stays = new HashMap<>();
-    for (StayCandidate candidate : candidates.stays()) {
-      SearchStayOffer saved =
-          stayOfferRepository.save(toStayOffer(versionId, candidate, criteria, priceCheckedAt));
-      stays.put(candidate.key(), saved);
+    for (RankedStay stay : ranked.distinctStays()) {
+      SearchStayOffer entity =
+          toStayOffer(versionId, stay.candidate(), stay.dates(), priceCheckedAt);
+      stays.put(stay.key(), stayOfferRepository.save(entity));
+    }
+    for (RankedFlight flight : ranked.flights()) {
+      Long flightId = flights.get(flight.key()).getId();
+      for (RankedStay stay : flight.stays()) {
+        flightStayRepository.save(
+            new SearchFlightStay(
+                versionId, flightId, stays.get(stay.key()).getId(), stay.rank(), stay.tag()));
+      }
     }
 
     for (SearchResDTO.Option option : options) {
@@ -169,16 +190,27 @@ public class SearchStepWriter {
               now));
     }
 
-    SearchResDTO.Option best = options.getFirst();
+    RankedFlight top = ranked.flights().getFirst();
     combinationRepository.save(
         new SearchCombination(
             versionId,
-            flights.get(best.flight().key()),
-            stays.get(best.stay().key()),
+            flights.get(top.key()),
+            stays.get(top.stays().getFirst().key()),
             Money.krw(0),
             now));
 
-    version.addNotices(candidates.notes());
+    List<SearchCondition> conditions =
+        conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(versionId);
+    if (ranked.widenedDays() > 0) {
+      SearchConditionBuilder.widen(conditions, criteria, ranked.widenedDays());
+    }
+    previousCompleted(version)
+        .ifPresent(previous ->
+            version.recordChangeSummary(
+                SearchConditionBuilder.markChanges(
+                    conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(previous.getId()),
+                    conditions)));
+    version.addNotices(ranked.notes());
     version.complete(summary, priceCheckedAt, now);
     return true;
   }
@@ -192,6 +224,17 @@ public class SearchStepWriter {
     }
     version.fail(truncate(failureCode, 32), truncate(failureReason, 500), clock.instant());
     return true;
+  }
+
+  /** 수정 요청으로 만든 버전이면 그 앞의 가장 가까운 끝난 버전. 첫 검색이면 없다. */
+  private Optional<SearchVersion> previousCompleted(SearchVersion version) {
+    if (version.getVersionNo() <= 1) {
+      return Optional.empty();
+    }
+    return versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId()).stream()
+        .filter(v -> v.getVersionNo() < version.getVersionNo())
+        .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
+        .findFirst();
   }
 
   private SearchVersion lockInProgress(Long versionId) {
@@ -212,22 +255,25 @@ public class SearchStepWriter {
         offer.ownerName() != null && !offer.ownerName().isBlank()
             ? offer.ownerName()
             : (ownerCode == null ? "알 수 없음" : ownerCode);
-    return new SearchFlightOffer(
-        versionId,
-        candidate.key(),
-        offer.source(),
-        offer.offerId(),
-        ownerCode != null && ownerCode.length() <= 3 ? ownerCode : null,
-        truncate(airlineName, 100),
-        CABIN_ECONOMY,
-        criteria.adults(),
-        offer.price().amount(),
-        offer.price().currency(),
-        candidate.priceKrw().amount(),
-        toLeg(slices.getFirst()),
-        slices.size() > 1 ? toLeg(slices.get(1)) : null,
-        offer.expiresAt(),
-        fetchedAt);
+    SearchFlightOffer entity =
+        new SearchFlightOffer(
+            versionId,
+            candidate.key(),
+            offer.source(),
+            offer.offerId(),
+            ownerCode != null && ownerCode.length() <= 3 ? ownerCode : null,
+            truncate(airlineName, 100),
+            CABIN_ECONOMY,
+            criteria.adults(),
+            offer.price().amount(),
+            offer.price().currency(),
+            candidate.priceKrw().amount(),
+            toLeg(slices.getFirst()),
+            slices.size() > 1 ? toLeg(slices.get(1)) : null,
+            offer.expiresAt(),
+            fetchedAt);
+    entity.recordCheckedBags(offer.checkedBags());
+    return entity;
   }
 
   private static SearchFlightOffer.Leg toLeg(FlightSlice slice) {
@@ -244,32 +290,39 @@ public class SearchStepWriter {
   }
 
   private static SearchStayOffer toStayOffer(
-      Long versionId, StayCandidate candidate, SearchCriteria criteria, Instant fetchedAt) {
+      Long versionId, StayCandidate candidate, StayDates dates, Instant fetchedAt) {
     StayOffer offer = candidate.offer();
-    return new SearchStayOffer(
-        versionId,
-        candidate.key(),
-        offer.source(),
-        truncate(offer.hotelId(), 64),
-        offer.offerId(),
-        truncate(offer.name(), 200),
-        offer.stars(),
-        offer.reviewScore() == null
-            ? null
-            : BigDecimal.valueOf(offer.reviewScore()).setScale(1, RoundingMode.HALF_UP),
-        offer.reviewCount(),
-        truncate(offer.address(), 300),
-        offer.latitude(),
-        offer.longitude(),
-        truncate(offer.roomName(), 200),
-        truncate(offer.boardType(), 16),
-        truncate(offer.boardName(), 100),
-        offer.refundable(),
-        criteria.nights(),
-        offer.price().amount(),
-        offer.price().currency(),
-        candidate.priceKrw().amount(),
-        fetchedAt);
+    SearchStayOffer entity =
+        new SearchStayOffer(
+            versionId,
+            candidate.key(),
+            offer.source(),
+            truncate(offer.hotelId(), 64),
+            offer.offerId(),
+            truncate(offer.name(), 200),
+            offer.stars(),
+            offer.reviewScore() == null
+                ? null
+                : BigDecimal.valueOf(offer.reviewScore()).setScale(1, RoundingMode.HALF_UP),
+            offer.reviewCount(),
+            truncate(offer.address(), 300),
+            offer.latitude(),
+            offer.longitude(),
+            truncate(offer.roomName(), 200),
+            truncate(offer.boardType(), 16),
+            truncate(offer.boardName(), 100),
+            offer.refundable(),
+            dates.nights(),
+            offer.price().amount(),
+            offer.price().currency(),
+            candidate.priceKrw().amount(),
+            fetchedAt);
+    // 주소를 자르면 깨진 링크가 되므로 칸보다 길면 버린다.
+    String photoUrl =
+        offer.photoUrl() == null || offer.photoUrl().length() > 500 ? null : offer.photoUrl();
+    entity.recordDetails(photoUrl, offer.freeCancelUntil());
+    entity.schedule(dates.checkin(), dates.checkout());
+    return entity;
   }
 
   static String truncate(String value, int max) {

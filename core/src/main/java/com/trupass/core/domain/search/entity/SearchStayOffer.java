@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 
 /** 숙소 후보 하나. AI에게 넘긴 후보만 저장한다(S1, S2 …). 금액은 전체 숙박 기간·전체 인원 기준이다. */
 @Entity
@@ -76,6 +77,21 @@ public class SearchStayOffer {
 
   @Column(name = "fetched_at", nullable = false)
   private Instant fetchedAt;
+
+  /** 체크인 날짜(가는 편 도착일). V5로 저장된 후보는 null. */
+  @Column(name = "checkin_date")
+  private LocalDate checkinDate;
+
+  /** 체크아웃 날짜(오는 편 출발일). */
+  @Column(name = "checkout_date")
+  private LocalDate checkoutDate;
+
+  @Column(name = "photo_url", length = 500)
+  private String photoUrl;
+
+  /** 이 시각까지 취소하면 전액 환불. 환불 불가이거나 모르면 null. */
+  @Column(name = "free_cancel_until")
+  private Instant freeCancelUntil;
 
   protected SearchStayOffer() {}
 
@@ -215,5 +231,33 @@ public class SearchStayOffer {
 
   public Instant getFetchedAt() {
     return fetchedAt;
+  }
+
+  public LocalDate getCheckinDate() {
+    return checkinDate;
+  }
+
+  public LocalDate getCheckoutDate() {
+    return checkoutDate;
+  }
+
+  public String getPhotoUrl() {
+    return photoUrl;
+  }
+
+  public Instant getFreeCancelUntil() {
+    return freeCancelUntil;
+  }
+
+  /** 숙박 날짜를 적는다. 같은 호텔이라도 날짜가 다르면 다른 후보다. */
+  public void schedule(LocalDate checkinDate, LocalDate checkoutDate) {
+    this.checkinDate = checkinDate;
+    this.checkoutDate = checkoutDate;
+  }
+
+  /** 대표 사진과 무료 취소 기한. 출처가 주지 않으면 null. */
+  public void recordDetails(String photoUrl, Instant freeCancelUntil) {
+    this.photoUrl = photoUrl;
+    this.freeCancelUntil = freeCancelUntil;
   }
 }

@@ -104,6 +104,10 @@ class DuffelFlightSearchClientTest {
     assertThat(ana.price()).isEqualTo(new Money(40140, "USD"));
     assertThat(ana.expiresAt()).isEqualTo(Instant.parse("2026-11-28T08:16:13.231958Z"));
     assertThat(ana.slices()).hasSize(2);
+    // 구간마다 위탁 수하물이 1·1·1·2개면 1인 기준 가장 적은 1개다.
+    assertThat(ana.checkedBags()).isEqualTo(1);
+    // 수하물 정보가 없는 offer는 모르는 것으로 둔다.
+    assertThat(offers.get(1).checkedBags()).isNull();
 
     SearchClientResDTO.FlightSlice outbound = ana.slices().getFirst();
     assertThat(outbound.originAirport()).isEqualTo("GMP");

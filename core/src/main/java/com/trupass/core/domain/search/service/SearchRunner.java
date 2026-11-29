@@ -2,10 +2,12 @@ package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.domain.search.service.CandidateSelector.Candidates;
-import com.trupass.core.domain.search.service.TripRecommendationService.SearchResults;
+import com.trupass.core.domain.search.service.ResultRanker.RankedResults;
+import com.trupass.core.domain.search.service.ResultSearcher.SearchedResults;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
@@ -15,6 +17,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +33,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 /**
  * {@code POST /searches}가 저장한 검색을 뒤에서 돌린다.
  *
- * <p>흐름: 문장 해석(AI) → 조건 저장(FLIGHT) → 항공·숙소 동시 검색(항공이 끝나면 STAY) → 후보 고르기(SUMMARY) → AI 조합 추천 →
- * 후보·조합·기본 선택 조합 저장(COMPLETED). 어느 단계에서 실패해도 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
+ * <p>흐름: 문장 해석(AI) → 조건 저장(FLIGHT) → 항공·숙소 검색과 순위 정하기(항공이 끝나면 STAY, {@link ResultSearcher}) → AI 조합
+ * 추천(SUMMARY) → 항공 1–3순위·항공별 숙소 1–3순위·추천 조합·기본 선택(1순위 항공 + 그 1순위 숙소) 저장(COMPLETED). 어느 단계에서 실패해도
+ * 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
  *
  * <p>요청 스레드를 붙잡지 않도록 가상 스레드에서 돈다. 동시에 도는 검색 수는 {@value #MAX_CONCURRENT_SEARCHES}개로 묶는다(외부 API·AI 호출
  * 한도). 사용자마다 하나만 돌 수 있고(DB 부분 유니크 인덱스), 하루 횟수는 {@link SearchRateLimiter}가 막는다.
@@ -44,13 +48,14 @@ public class SearchRunner implements DisposableBean {
 
   static final int MAX_CONCURRENT_SEARCHES = 20;
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final int MAX_REVISIONS = 4;
 
   private final SearchVersionRepository versionRepository;
   private final SearchStepWriter writer;
   private final TripRecommendationService recommendationService;
   private final AgentClient agentClient;
   private final SearchCriteriaResolver resolver;
-  private final CandidateSelector selector;
+  private final ResultSearcher resultSearcher;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
 
@@ -60,14 +65,14 @@ public class SearchRunner implements DisposableBean {
       TripRecommendationService recommendationService,
       AgentClient agentClient,
       SearchCriteriaResolver resolver,
-      CandidateSelector selector,
+      ResultSearcher resultSearcher,
       Clock clock) {
     this.versionRepository = versionRepository;
     this.writer = writer;
     this.recommendationService = recommendationService;
     this.agentClient = agentClient;
     this.resolver = resolver;
-    this.selector = selector;
+    this.resultSearcher = resultSearcher;
     this.clock = clock;
     this.executor = new SimpleAsyncTaskExecutor("search-");
     this.executor.setVirtualThreads(true);
@@ -123,10 +128,11 @@ public class SearchRunner implements DisposableBean {
     Map<String, Long> timings = new LinkedHashMap<>();
 
     // 1. 문장 해석. 출발지는 문장에서만 찾는다(없으면 resolver가 서울로 채우고 안내를 남긴다).
+    // 수정 요청으로 만든 버전이면 지금까지 반영된 수정 요청을 항공 문장 뒤에 붙인다.
     AgentClientResDTO.Plan plan =
         agentClient.plan(
             new AgentClientReqDTO.Plan(
-                version.getFlightSentence(),
+                planPrompt(version.getFlightSentence(), revisions(version)),
                 blankToNull(version.getStaySentence()),
                 blankToNull(version.getExperienceSentence()),
                 null));
@@ -134,27 +140,16 @@ public class SearchRunner implements DisposableBean {
     SearchCriteria criteria = resolver.resolve(plan.requirements(), null, today);
     proceed(writer.saveCriteria(versionId, criteria));
 
-    // 2. 항공·숙소 동시 검색. 항공이 먼저 끝나면 진행 단계를 STAY로 넘긴다.
-    SearchResults results =
-        recommendationService.searchInParallel(
-            criteria, timings, flights -> proceed(writer.flightsDone(versionId, flights.size())));
+    // 2. 항공·숙소 검색 → 항공 1–3순위, 항공 일정마다 숙소 1–3순위. 항공이 끝나면 진행 단계를 STAY로 넘긴다.
+    SearchedResults searched =
+        resultSearcher.search(
+            criteria, timings, flightCount -> proceed(writer.flightsDone(versionId, flightCount)));
     Instant priceCheckedAt = clock.instant();
-    if (results.flights().isEmpty()) {
-      throw new GeneralException(SearchErrorCode.NO_FLIGHT_FOUND);
-    }
-    if (results.stays().isEmpty()) {
-      throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
-    }
-    proceed(writer.staysDone(versionId, results.stays().size()));
+    proceed(writer.staysDone(versionId, searched.stayOfferCount()));
+    RankedResults ranked = searched.ranked();
 
-    // 3. 후보 고르기 → AI 조합 추천 → 합계 계산(core).
-    Candidates candidates = selector.select(results.flights(), results.stays(), criteria);
-    if (candidates.flights().isEmpty()) {
-      throw new GeneralException(SearchErrorCode.NO_FLIGHT_FOUND);
-    }
-    if (candidates.stays().isEmpty()) {
-      throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
-    }
+    // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
+    Candidates candidates = ranked.forAgent();
     AgentClientResDTO.Recommend recommendation =
         agentClient.recommend(recommendationService.toRecommendRequest(criteria, candidates));
     List<SearchResDTO.Option> options =
@@ -166,21 +161,58 @@ public class SearchRunner implements DisposableBean {
     // 4. 저장하고 끝낸다.
     proceed(
         writer.complete(
-            versionId, criteria, candidates, options, recommendation.summary(), priceCheckedAt));
+            versionId, criteria, ranked, options, recommendation.summary(), priceCheckedAt));
     log.info(
-        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} options={} timings={}",
+        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} widened={}d options={} timings={}",
         versionId,
         criteria.origin().code(),
         criteria.destination().code(),
         criteria.departureDate(),
         criteria.returnDate(),
         criteria.adults(),
-        candidates.flights().size(),
-        results.flights().size(),
-        candidates.stays().size(),
-        results.stays().size(),
+        ranked.flights().size(),
+        searched.flightOfferCount(),
+        ranked.distinctStays().size(),
+        searched.stayOfferCount(),
+        ranked.widenedDays(),
         options.size(),
         timings);
+  }
+
+  /**
+   * 이 버전까지 쌓인 수정 요청. 앞의 끝난 버전들이 반영한 요청(오래된 것부터)과 이 버전의 요청이다. 실패·취소된 버전의 요청은 넣지 않는다. 첫 검색이면 빈 목록.
+   */
+  private List<String> revisions(SearchVersion version) {
+    if (version.getRevisionRequest() == null) {
+      return List.of();
+    }
+    List<String> revisions = new ArrayList<>();
+    versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId()).stream()
+        .filter(v -> v.getVersionNo() < version.getVersionNo())
+        .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
+        .map(SearchVersion::getRevisionRequest)
+        .filter(revision -> revision != null && !revision.isBlank())
+        .forEach(revisions::addFirst);
+    revisions.add(version.getRevisionRequest());
+    return revisions;
+  }
+
+  /**
+   * AI 문장 해석에 보낼 항공 문장. 수정 요청이 있으면 최근 {@value #MAX_REVISIONS}개를 번호를 붙여 덧붙이고, 나중 요청이 앞 요청과 처음 문장보다
+   * 우선한다고 적는다. 에이전트 입력 한도(3000자) 안에 들어가도록 개수를 자른다(문장 500자 + 요청 500자 × 4).
+   */
+  static String planPrompt(String flightSentence, List<String> revisions) {
+    if (revisions.isEmpty()) {
+      return flightSentence;
+    }
+    List<String> recent =
+        revisions.subList(Math.max(0, revisions.size() - MAX_REVISIONS), revisions.size());
+    StringBuilder prompt =
+        new StringBuilder(flightSentence).append("\n\n수정 요청(뒤의 요청이 앞 요청과 위 문장보다 우선한다):");
+    for (int i = 0; i < recent.size(); i++) {
+      prompt.append("\n").append(i + 1).append(". ").append(recent.get(i));
+    }
+    return prompt.toString();
   }
 
   /** 단계 저장이 false면 그 사이에 취소된 것이다. 남은 외부 호출을 하지 않고 멈춘다. */

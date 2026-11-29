@@ -39,7 +39,8 @@ final class SearchFixtures {
         null,
         List.of(
             slice("GMP", "KIX", flightNumber, out, Duration.ofMinutes(110)),
-            slice("KIX", "GMP", flightNumber + "R", back, Duration.ofMinutes(115))));
+            slice("KIX", "GMP", flightNumber + "R", back, Duration.ofMinutes(115))),
+        null);
   }
 
   static FlightSlice slice(
@@ -76,7 +77,9 @@ final class SearchFixtures {
         "Room Only",
         true,
         taxesIncluded,
-        Money.krw(krw));
+        Money.krw(krw),
+        null,
+        null);
   }
 
   static SearchCriteria criteria(
