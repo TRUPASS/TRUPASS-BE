@@ -1,5 +1,7 @@
 package com.trupass.core.domain.search.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -119,6 +121,7 @@ public final class SearchResDTO {
    * @param providerNames 지금 단계에서 조회 중인 출처 이름. 없으면 빈 배열.
    * @param failureCode FAILED일 때 에러 코드(예: {@code SEARCH422_1}).
    * @param failureReason FAILED일 때 사용자에게 보여 줄 한국어 문장.
+   * @param departTimeFrom 출발 시간대 시작, {@code "HH:mm"}(예: {@code "06:00"}). 시간대를 말하지 않으면 null.
    */
   public record Progress(
       Long searchId,
@@ -138,8 +141,10 @@ public final class SearchResDTO {
       LocalDate departDateFrom,
       LocalDate departDateTo,
       LocalDate returnDate,
-      LocalTime departTimeFrom,
-      LocalTime departTimeTo,
+      @JsonFormat(pattern = "HH:mm") @Schema(type = "string", example = "06:00")
+          LocalTime departTimeFrom,
+      @JsonFormat(pattern = "HH:mm") @Schema(type = "string", example = "12:00")
+          LocalTime departTimeTo,
       Integer adultCount,
       Integer nights,
       Integer flightOfferCount,

@@ -110,6 +110,9 @@ management:
       show-details: always
 
 trupass:
+  cors:
+    # allowed-origins와 합쳐서 연다. .env의 TRUPASS_CORS_ALLOWED_ORIGINS가 allowed-origins를 덮어도(비어 있거나 운영 주소만 있어도) 로컬 FE는 열린다.
+    local-origins: http://localhost:5173
   auth:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.
