@@ -19,4 +19,13 @@ public interface PaymentClient {
 
   /** PG 웹훅 서명을 검증하고 이벤트로 해석한다. 서명이 맞지 않으면 INVALID_WEBHOOK_SIGNATURE로 실패한다. */
   PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook);
+
+  /**
+   * 카드 등록창(빌링 인증)이 돌려준 authKey로 결제 토큰(billing key)을 발급한다. authKey는 한 번만 쓸 수 있다. PG가 거절하면
+   * BILLING_KEY_REJECTED, 응답이 늦으면 PG_TIMEOUT, PG 서버 오류면 PG_UNAVAILABLE로 실패한다.
+   */
+  PaymentClientResDTO.BillingKey issueBillingKey(PaymentClientReqDTO.IssueBillingKey request);
+
+  /** 결제 토큰을 폐기한다. 이미 폐기된 토큰이어도 성공으로 본다(여러 번 불러도 결과가 같다). */
+  void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request);
 }

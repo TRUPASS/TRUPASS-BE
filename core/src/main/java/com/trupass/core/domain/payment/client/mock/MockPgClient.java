@@ -21,4 +21,15 @@ public class MockPgClient implements PaymentClient {
   public PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook) {
     throw new UnsupportedOperationException("담당자 구현(Mock PG): 웹훅 해석");
   }
+
+  @Override
+  public PaymentClientResDTO.BillingKey issueBillingKey(
+      PaymentClientReqDTO.IssueBillingKey request) {
+    throw new UnsupportedOperationException("담당자 구현(Mock PG): 빌링키 발급");
+  }
+
+  @Override
+  public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
+    throw new UnsupportedOperationException("담당자 구현(Mock PG): 빌링키 폐기");
+  }
 }
