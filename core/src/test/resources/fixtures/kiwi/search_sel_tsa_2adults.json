@@ -1,0 +1,261 @@
+{
+ "jsonrpc": "2.0",
+ "id": 1,
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"query\": \"SEL → TSA on 20/01/2027, returning 23/01/2027, 2 adults [≤0 stops/sector]\",\n  \"currency\": \"KRW\",\n  \"passengers\": {\n    \"adults\": 2,\n    \"children\": 0,\n    \"infants\": 0\n  },\n  \"resultsCount\": 3,\n  \"itineraries\": [\n    {\n      \"id\": \"255b0ecd51660000aa8af734_0|0ecd255b51690000d9d62e21_0\",\n      \"tripType\": \"return\",\n      \"price\": 1497086.9996,\n      \"priceFormatted\": \"1497087 KRW\",\n      \"totalDurationSeconds\": 18900,\n      \"bookingUrl\": \"https://kiwi.com/u/j4287t6u92\",\n      \"imageId\": \"taipei_tw\",\n      \"baggage\": {\n        \"personalItem\": 2,\n        \"cabinBag\": 2,\n        \"checkedBag\": 0\n      },\n      \"outbound\": {\n        \"from\": \"GMP\",\n        \"to\": \"TSA\",\n        \"departureTime\": \"2027-01-20T11:10:00\",\n        \"arrivalTime\": \"2027-01-20T13:05:00\",\n        \"durationSeconds\": 10500,\n        \"stops\": 0,\n        \"route\": [\n          \"GMP\",\n          \"TSA\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"GMP\",\n            \"to\": \"TSA\",\n            \"fromCity\": \"서울\",\n            \"toCity\": \"타이베이\",\n            \"fromName\": \"김포국제공항\",\n            \"toName\": \"타이베이 쑹산 공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"대만\",\n            \"departureTime\": \"2027-01-20T11:10:00\",\n            \"arrivalTime\": \"2027-01-20T13:05:00\",\n            \"durationSeconds\": 10500,\n            \"carrier\": \"TW\",\n            \"carrierName\": \"Tway Airlines\",\n            \"flightNumber\": \"TW667\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      },\n      \"inbound\": {\n        \"from\": \"TSA\",\n        \"to\": \"GMP\",\n        \"departureTime\": \"2027-01-23T14:10:00\",\n        \"arrivalTime\": \"2027-01-23T17:30:00\",\n        \"durationSeconds\": 8400,\n        \"stops\": 0,\n        \"route\": [\n          \"TSA\",\n          \"GMP\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"TSA\",\n            \"to\": \"GMP\",\n            \"fromCity\": \"타이베이\",\n            \"toCity\": \"서울\",\n            \"fromName\": \"타이베이 쑹산 공항\",\n            \"toName\": \"김포국제공항\",\n            \"fromCountry\": \"대만\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T14:10:00\",\n            \"arrivalTime\": \"2027-01-23T17:30:00\",\n            \"durationSeconds\": 8400,\n            \"carrier\": \"ZE\",\n            \"carrierName\": \"Eastar Jet\",\n            \"flightNumber\": \"ZE888\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      }\n    },\n    {\n      \"id\": \"255b0ecd5166516919eb0cd7_0|255b0ecd5166516919eb0cd7_1\",\n      \"tripType\": \"return\",\n      \"price\": 1607597.9999,\n      \"priceFormatted\": \"1607598 KRW\",\n      \"totalDurationSeconds\": 18900,\n      \"bookingUrl\": \"https://kiwi.com/u/shsfp9966p\",\n      \"imageId\": \"taipei_tw\",\n      \"baggage\": {\n        \"personalItem\": 2,\n        \"cabinBag\": 2,\n        \"checkedBag\": 2\n      },\n      \"outbound\": {\n        \"from\": \"GMP\",\n        \"to\": \"TSA\",\n        \"departureTime\": \"2027-01-20T20:15:00\",\n        \"arrivalTime\": \"2027-01-20T22:00:00\",\n        \"durationSeconds\": 9900,\n        \"stops\": 0,\n        \"route\": [\n          \"GMP\",\n          \"TSA\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"GMP\",\n            \"to\": \"TSA\",\n            \"fromCity\": \"서울\",\n            \"toCity\": \"타이베이\",\n            \"fromName\": \"김포국제공항\",\n            \"toName\": \"타이베이 쑹산 공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"대만\",\n            \"departureTime\": \"2027-01-20T20:15:00\",\n            \"arrivalTime\": \"2027-01-20T22:00:00\",\n            \"durationSeconds\": 9900,\n            \"carrier\": \"BR\",\n            \"carrierName\": \"EVA Air\",\n            \"flightNumber\": \"BR155\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      },\n      \"inbound\": {\n        \"from\": \"TPE\",\n        \"to\": \"ICN\",\n        \"departureTime\": \"2027-01-23T15:15:00\",\n        \"arrivalTime\": \"2027-01-23T18:45:00\",\n        \"durationSeconds\": 9000,\n        \"stops\": 0,\n        \"route\": [\n          \"TPE\",\n          \"ICN\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"TPE\",\n            \"to\": \"ICN\",\n            \"fromCity\": \"타이베이\",\n            \"toCity\": \"서울\",\n            \"fromName\": \"타이완 타오위안 국제공항\",\n            \"toName\": \"인천국제공항\",\n            \"fromCountry\": \"대만\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T15:15:00\",\n            \"arrivalTime\": \"2027-01-23T18:45:00\",\n            \"durationSeconds\": 9000,\n            \"carrier\": \"BR\",\n            \"carrierName\": \"EVA Air\",\n            \"flightNumber\": \"BR160\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      }\n    },\n    {\n      \"id\": \"255b0ecd51665169c714d735_0|255b0ecd51665169c714d735_1\",\n      \"tripType\": \"return\",\n      \"price\": 1700223.0,\n      \"priceFormatted\": \"1700223 KRW\",\n      \"totalDurationSeconds\": 18900,\n      \"bookingUrl\": \"https://kiwi.com/u/4fzwmnht28\",\n      \"imageId\": \"taipei_tw\",\n      \"baggage\": {\n        \"personalItem\": 2,\n        \"cabinBag\": 2,\n        \"checkedBag\": 2\n      },\n      \"outbound\": {\n        \"from\": \"GMP\",\n        \"to\": \"TSA\",\n        \"departureTime\": \"2027-01-20T20:15:00\",\n        \"arrivalTime\": \"2027-01-20T22:00:00\",\n        \"durationSeconds\": 9900,\n        \"stops\": 0,\n        \"route\": [\n          \"GMP\",\n          \"TSA\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"GMP\",\n            \"to\": \"TSA\",\n            \"fromCity\": \"서울\",\n            \"toCity\": \"타이베이\",\n            \"fromName\": \"김포국제공항\",\n            \"toName\": \"타이베이 쑹산 공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"대만\",\n            \"departureTime\": \"2027-01-20T20:15:00\",\n            \"arrivalTime\": \"2027-01-20T22:00:00\",\n            \"durationSeconds\": 9900,\n            \"carrier\": \"BR\",\n            \"carrierName\": \"EVA Air\",\n            \"flightNumber\": \"BR155\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      },\n      \"inbound\": {\n        \"from\": \"TSA\",\n        \"to\": \"GMP\",\n        \"departureTime\": \"2027-01-23T09:20:00\",\n        \"arrivalTime\": \"2027-01-23T12:50:00\",\n        \"durationSeconds\": 9000,\n        \"stops\": 0,\n        \"route\": [\n          \"TSA\",\n          \"GMP\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"TSA\",\n            \"to\": \"GMP\",\n            \"fromCity\": \"타이베이\",\n            \"toCity\": \"서울\",\n            \"fromName\": \"타이베이 쑹산 공항\",\n            \"toName\": \"김포국제공항\",\n            \"fromCountry\": \"대만\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T09:20:00\",\n            \"arrivalTime\": \"2027-01-23T12:50:00\",\n            \"durationSeconds\": 9000,\n            \"carrier\": \"BR\",\n            \"carrierName\": \"EVA Air\",\n            \"flightNumber\": \"BR156\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      }\n    }\n  ],\n  \"searchTimeMs\": 2284,\n  \"error\": null\n}"
+   }
+  ],
+  "isError": false,
+  "structuredContent": {
+   "query": "SEL → TSA on 20/01/2027, returning 23/01/2027, 2 adults [≤0 stops/sector]",
+   "currency": "KRW",
+   "passengers": {
+    "adults": 2,
+    "children": 0,
+    "infants": 0
+   },
+   "resultsCount": 3,
+   "itineraries": [
+    {
+     "id": "255b0ecd51660000aa8af734_0|0ecd255b51690000d9d62e21_0",
+     "tripType": "return",
+     "price": 1497086.9996,
+     "priceFormatted": "1497087 KRW",
+     "totalDurationSeconds": 18900,
+     "bookingUrl": "https://kiwi.com/u/j4287t6u92",
+     "imageId": "taipei_tw",
+     "baggage": {
+      "personalItem": 2,
+      "cabinBag": 2,
+      "checkedBag": 0
+     },
+     "outbound": {
+      "from": "GMP",
+      "to": "TSA",
+      "departureTime": "2027-01-20T11:10:00",
+      "arrivalTime": "2027-01-20T13:05:00",
+      "durationSeconds": 10500,
+      "stops": 0,
+      "route": [
+       "GMP",
+       "TSA"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "GMP",
+        "to": "TSA",
+        "fromCity": "서울",
+        "toCity": "타이베이",
+        "fromName": "김포국제공항",
+        "toName": "타이베이 쑹산 공항",
+        "fromCountry": "대한민국",
+        "toCountry": "대만",
+        "departureTime": "2027-01-20T11:10:00",
+        "arrivalTime": "2027-01-20T13:05:00",
+        "durationSeconds": 10500,
+        "carrier": "TW",
+        "carrierName": "Tway Airlines",
+        "flightNumber": "TW667",
+        "cabinClass": "Economy"
+       }
+      ]
+     },
+     "inbound": {
+      "from": "TSA",
+      "to": "GMP",
+      "departureTime": "2027-01-23T14:10:00",
+      "arrivalTime": "2027-01-23T17:30:00",
+      "durationSeconds": 8400,
+      "stops": 0,
+      "route": [
+       "TSA",
+       "GMP"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "TSA",
+        "to": "GMP",
+        "fromCity": "타이베이",
+        "toCity": "서울",
+        "fromName": "타이베이 쑹산 공항",
+        "toName": "김포국제공항",
+        "fromCountry": "대만",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T14:10:00",
+        "arrivalTime": "2027-01-23T17:30:00",
+        "durationSeconds": 8400,
+        "carrier": "ZE",
+        "carrierName": "Eastar Jet",
+        "flightNumber": "ZE888",
+        "cabinClass": "Economy"
+       }
+      ]
+     }
+    },
+    {
+     "id": "255b0ecd5166516919eb0cd7_0|255b0ecd5166516919eb0cd7_1",
+     "tripType": "return",
+     "price": 1607597.9999,
+     "priceFormatted": "1607598 KRW",
+     "totalDurationSeconds": 18900,
+     "bookingUrl": "https://kiwi.com/u/shsfp9966p",
+     "imageId": "taipei_tw",
+     "baggage": {
+      "personalItem": 2,
+      "cabinBag": 2,
+      "checkedBag": 2
+     },
+     "outbound": {
+      "from": "GMP",
+      "to": "TSA",
+      "departureTime": "2027-01-20T20:15:00",
+      "arrivalTime": "2027-01-20T22:00:00",
+      "durationSeconds": 9900,
+      "stops": 0,
+      "route": [
+       "GMP",
+       "TSA"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "GMP",
+        "to": "TSA",
+        "fromCity": "서울",
+        "toCity": "타이베이",
+        "fromName": "김포국제공항",
+        "toName": "타이베이 쑹산 공항",
+        "fromCountry": "대한민국",
+        "toCountry": "대만",
+        "departureTime": "2027-01-20T20:15:00",
+        "arrivalTime": "2027-01-20T22:00:00",
+        "durationSeconds": 9900,
+        "carrier": "BR",
+        "carrierName": "EVA Air",
+        "flightNumber": "BR155",
+        "cabinClass": "Economy"
+       }
+      ]
+     },
+     "inbound": {
+      "from": "TPE",
+      "to": "ICN",
+      "departureTime": "2027-01-23T15:15:00",
+      "arrivalTime": "2027-01-23T18:45:00",
+      "durationSeconds": 9000,
+      "stops": 0,
+      "route": [
+       "TPE",
+       "ICN"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "TPE",
+        "to": "ICN",
+        "fromCity": "타이베이",
+        "toCity": "서울",
+        "fromName": "타이완 타오위안 국제공항",
+        "toName": "인천국제공항",
+        "fromCountry": "대만",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T15:15:00",
+        "arrivalTime": "2027-01-23T18:45:00",
+        "durationSeconds": 9000,
+        "carrier": "BR",
+        "carrierName": "EVA Air",
+        "flightNumber": "BR160",
+        "cabinClass": "Economy"
+       }
+      ]
+     }
+    },
+    {
+     "id": "255b0ecd51665169c714d735_0|255b0ecd51665169c714d735_1",
+     "tripType": "return",
+     "price": 1700223.0,
+     "priceFormatted": "1700223 KRW",
+     "totalDurationSeconds": 18900,
+     "bookingUrl": "https://kiwi.com/u/4fzwmnht28",
+     "imageId": "taipei_tw",
+     "baggage": {
+      "personalItem": 2,
+      "cabinBag": 2,
+      "checkedBag": 2
+     },
+     "outbound": {
+      "from": "GMP",
+      "to": "TSA",
+      "departureTime": "2027-01-20T20:15:00",
+      "arrivalTime": "2027-01-20T22:00:00",
+      "durationSeconds": 9900,
+      "stops": 0,
+      "route": [
+       "GMP",
+       "TSA"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "GMP",
+        "to": "TSA",
+        "fromCity": "서울",
+        "toCity": "타이베이",
+        "fromName": "김포국제공항",
+        "toName": "타이베이 쑹산 공항",
+        "fromCountry": "대한민국",
+        "toCountry": "대만",
+        "departureTime": "2027-01-20T20:15:00",
+        "arrivalTime": "2027-01-20T22:00:00",
+        "durationSeconds": 9900,
+        "carrier": "BR",
+        "carrierName": "EVA Air",
+        "flightNumber": "BR155",
+        "cabinClass": "Economy"
+       }
+      ]
+     },
+     "inbound": {
+      "from": "TSA",
+      "to": "GMP",
+      "departureTime": "2027-01-23T09:20:00",
+      "arrivalTime": "2027-01-23T12:50:00",
+      "durationSeconds": 9000,
+      "stops": 0,
+      "route": [
+       "TSA",
+       "GMP"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "TSA",
+        "to": "GMP",
+        "fromCity": "타이베이",
+        "toCity": "서울",
+        "fromName": "타이베이 쑹산 공항",
+        "toName": "김포국제공항",
+        "fromCountry": "대만",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T09:20:00",
+        "arrivalTime": "2027-01-23T12:50:00",
+        "durationSeconds": 9000,
+        "carrier": "BR",
+        "carrierName": "EVA Air",
+        "flightNumber": "BR156",
+        "cabinClass": "Economy"
+       }
+      ]
+     }
+    }
+   ],
+   "searchTimeMs": 2284,
+   "error": null
+  }
+ }
+}

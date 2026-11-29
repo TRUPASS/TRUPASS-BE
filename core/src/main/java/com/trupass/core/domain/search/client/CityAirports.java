@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * IATA 도시 코드의 공항 목록. 도시 코드를 받지 않고 공항 코드만 받는 공급사(Kiwi.com·마이리얼트립 MCP)가 쓴다. 앞에 있는 공항이 국제선 대표 공항이다.
- * 목록은 {@code CityCatalog}의 도시와 맞춘다.
+ * IATA 도시 코드의 공항 목록. 도시 코드를 받지 않고 공항 코드만 받는 공급사(마이리얼트립 MCP)가 쓴다. Kiwi.com은 도시 코드를 그대로 받아서 쓰지 않는다.
+ * 앞에 있는 공항이 국제선 대표 공항이다. 목록은 {@code CityCatalog}의 도시와 맞춘다.
  */
 public final class CityAirports {
 
