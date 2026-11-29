@@ -70,6 +70,7 @@ class JwtTokenProviderTest {
                     null,
                     null,
                     new TrupassProperties.Auth(null, jwt("short", null)),
+                    null,
                     null),
                 Clock.systemUTC(),
                 mock(AccessTokenRevocationStore.class)))

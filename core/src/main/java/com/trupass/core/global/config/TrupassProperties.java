@@ -21,7 +21,8 @@ public record TrupassProperties(
     @DefaultValue Cors cors,
     @DefaultValue Audit audit,
     @DefaultValue Auth auth,
-    @DefaultValue Search search) {
+    @DefaultValue Search search,
+    @DefaultValue Crypto crypto) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -143,4 +144,20 @@ public record TrupassProperties(
       @DefaultValue("trupass") String issuer,
       @DefaultValue("30m") Duration accessTokenTtl,
       @DefaultValue("14d") Duration refreshTokenTtl) {}
+
+  /**
+   * DB 필드 암호화(결제 토큰 등). {@code encryptionKey}는 base64로 인코딩한 32바이트 AES 키다.
+   *
+   * <p>{@code localDevEncryptionKey}는 local 프로필에만 있는 개발용 키다. {@code encryptionKey}가 없거나 빈 값이면 이 값을
+   * 쓴다. prod에는 개발용 키가 없어서 {@code TRUPASS_ENCRYPTION_KEY}가 없으면 뜨지 않는다.
+   */
+  public record Crypto(String encryptionKey, String localDevEncryptionKey) {
+
+    public String effectiveEncryptionKey() {
+      if (encryptionKey != null && !encryptionKey.isBlank()) {
+        return encryptionKey;
+      }
+      return localDevEncryptionKey;
+    }
+  }
 }

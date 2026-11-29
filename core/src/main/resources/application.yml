@@ -97,6 +97,9 @@ trupass:
       secret: ${TRUPASS_JWT_SECRET:}
       access-token-ttl: 30m
       refresh-token-ttl: 14d
+  # DB 필드 암호화(결제 토큰 등). base64 32바이트, 생성: openssl rand -base64 32
+  crypto:
+    encryption-key: ${TRUPASS_ENCRYPTION_KEY:}
 
 ---
 spring:
@@ -117,6 +120,9 @@ trupass:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.
       local-dev-secret: local-only-trupass-jwt-secret-change-me-0123456789
+  crypto:
+    # TRUPASS_ENCRYPTION_KEY가 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_ENCRYPTION_KEY가 없으면 뜨지 않는다.
+    local-dev-encryption-key: bG9jYWwtb25seS10cnVwYXNzLWVuY3J5cHRpb24ta2U=
 
 ---
 spring:
