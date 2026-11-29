@@ -72,6 +72,25 @@ class KakaoReviewLinkClientTest {
   }
 
   @Test
+  void 검색어의_중괄호와_더하기를_그대로_보낸다() throws IOException {
+    String query = "도쿄 {카페} C++";
+    server
+        .expect(requestTo(Matchers.startsWith(BASE + "/v2/search/blog?")))
+        .andExpect(request ->
+            assertThat(
+                    java.net.URLDecoder.decode(
+                        org.springframework.web.util.UriComponentsBuilder.fromUri(request.getURI())
+                            .build()
+                            .getQueryParams()
+                            .getFirst("query"),
+                        StandardCharsets.UTF_8))
+                .isEqualTo(query))
+        .andRespond(withSuccess(fixture(), MediaType.APPLICATION_JSON));
+
+    assertThat(client.search(new PlaceClientReqDTO.ReviewSearch(query, 3))).hasSize(2);
+  }
+
+  @Test
   void 쿼터_초과는_후기_검색_실패다() {
     server
         .expect(requestTo(Matchers.startsWith(BASE + "/v2/search/blog")))

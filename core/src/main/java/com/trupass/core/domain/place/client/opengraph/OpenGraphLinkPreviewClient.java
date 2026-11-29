@@ -197,10 +197,29 @@ public class OpenGraphLinkPreviewClient implements LinkPreviewClient {
           && !(first == 198 && (second == 18 || second == 19));
     }
     if (address instanceof Inet6Address) {
-      // fc00::/7(Unique Local)
-      return (bytes[0] & 0xfe) != 0xfc;
+      // fc00::/7(Unique Local), IPv4를 품은 주소: ::/96(IPv4-compatible), 64:ff9b::/96(NAT64),
+      // 2002::/16(6to4)
+      boolean uniqueLocal = (bytes[0] & 0xfe) == 0xfc;
+      boolean ipv4Compatible = allZero(bytes, 0, 12);
+      boolean nat64 =
+          (bytes[0] & 0xff) == 0x00
+              && (bytes[1] & 0xff) == 0x64
+              && (bytes[2] & 0xff) == 0xff
+              && (bytes[3] & 0xff) == 0x9b
+              && allZero(bytes, 4, 12);
+      boolean sixToFour = (bytes[0] & 0xff) == 0x20 && (bytes[1] & 0xff) == 0x02;
+      return !uniqueLocal && !ipv4Compatible && !nat64 && !sixToFour;
     }
     return false;
+  }
+
+  private static boolean allZero(byte[] bytes, int from, int to) {
+    for (int i = from; i < to; i++) {
+      if (bytes[i] != 0) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private record Page(String location, byte[] html) {}

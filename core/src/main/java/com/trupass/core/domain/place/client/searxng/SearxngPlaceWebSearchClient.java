@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.client.searxng;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.trupass.core.domain.place.client.PlaceClientErrors;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
@@ -10,11 +11,12 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -58,14 +60,21 @@ public class SearxngPlaceWebSearchClient implements PlaceWebSearchClient {
       response =
           restClient
               .get()
-              .uri(uri ->
-                  uri.path("/search")
-                      .queryParam("q", request.query())
-                      .queryParam("format", "json")
-                      .queryParam("language", request.language())
-                      .queryParam("categories", "general")
-                      .queryParam("safesearch", 1)
-                      .build())
+              .uri(
+                  // 값은 URI 변수로 넘긴다. 검색어의 {, }, +가 템플릿이나 공백으로 해석되지 않게 모두 인코딩된다.
+                  uri ->
+                      uri.path("/search")
+                          .queryParam("q", "{q}")
+                          .queryParam("format", "json")
+                          .queryParam("language", "{language}")
+                          .queryParam("categories", "general")
+                          .queryParam("safesearch", 1)
+                          .build(
+                              Map.of(
+                                  "q",
+                                  request.query(),
+                                  "language",
+                                  Objects.requireNonNullElse(request.language(), "ko"))))
               .accept(MediaType.APPLICATION_JSON)
               .retrieve()
               .body(SearchResponse.class);
@@ -73,10 +82,8 @@ public class SearxngPlaceWebSearchClient implements PlaceWebSearchClient {
       // 403이면 settings.yml에서 search.formats에 json을 넣지 않은 것이다.
       log.warn("searxng search failed: status={}", e.getStatusCode().value());
       throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
-    } catch (ResourceAccessException e) {
-      throw new GeneralException(PlaceErrorCode.SEARCH_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
+      throw PlaceClientErrors.toException(e, PlaceErrorCode.WEB_SEARCH_FAILED);
     }
     return toDocuments(response, request.limit());
   }

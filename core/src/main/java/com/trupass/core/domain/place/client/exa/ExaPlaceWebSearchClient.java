@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.client.exa;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.trupass.core.domain.place.client.PlaceClientErrors;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
@@ -12,7 +13,6 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -75,10 +75,8 @@ public class ExaPlaceWebSearchClient implements PlaceWebSearchClient {
     } catch (RestClientResponseException e) {
       log.warn("exa search failed: status={}", e.getStatusCode().value());
       throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
-    } catch (ResourceAccessException e) {
-      throw new GeneralException(PlaceErrorCode.SEARCH_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
+      throw PlaceClientErrors.toException(e, PlaceErrorCode.WEB_SEARCH_FAILED);
     }
     return toDocuments(response, request.limit());
   }

@@ -156,6 +156,12 @@ class OpenGraphLinkPreviewClientTest {
           .as(address)
           .isFalse();
     }
+    // IPv4를 품은 IPv6(IPv4-compatible, NAT64, 6to4)도 막는다
+    for (String address : new String[] {"::127.0.0.1", "64:ff9b::a00:5", "2002:7f00:1::"}) {
+      assertThat(OpenGraphLinkPreviewClient.isPublic(InetAddress.getByName(address)))
+          .as(address)
+          .isFalse();
+    }
     assertThat(OpenGraphLinkPreviewClient.isPublic(InetAddress.getByName("8.8.8.8"))).isTrue();
     assertThat(OpenGraphLinkPreviewClient.isPublic(InetAddress.getByName("2001:4860:4860::8888")))
         .isTrue();

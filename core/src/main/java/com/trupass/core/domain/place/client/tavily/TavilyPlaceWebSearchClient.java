@@ -3,6 +3,7 @@ package com.trupass.core.domain.place.client.tavily;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.trupass.core.domain.place.client.PlaceClientErrors;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
@@ -15,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -74,10 +74,8 @@ public class TavilyPlaceWebSearchClient implements PlaceWebSearchClient {
       // 401: 키 오류, 432·433: 월 한도 초과(Tavily 고유 코드), 429: 분당 한도
       log.warn("tavily search failed: status={}", e.getStatusCode().value());
       throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
-    } catch (ResourceAccessException e) {
-      throw new GeneralException(PlaceErrorCode.SEARCH_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PlaceErrorCode.WEB_SEARCH_FAILED, e);
+      throw PlaceClientErrors.toException(e, PlaceErrorCode.WEB_SEARCH_FAILED);
     }
     return toDocuments(response, request.limit());
   }

@@ -88,6 +88,26 @@ class SearxngPlaceWebSearchClientTest {
   }
 
   @Test
+  void 검색어의_중괄호와_더하기를_그대로_보낸다() throws IOException {
+    String query = "C++ {beta} 東京";
+    server
+        .expect(requestTo(org.hamcrest.Matchers.startsWith(BASE + "/search")))
+        .andExpect(request ->
+            assertThat(
+                    URLDecoder.decode(
+                        UriComponentsBuilder.fromUri(request.getURI())
+                            .build()
+                            .getQueryParams()
+                            .getFirst("q"),
+                        StandardCharsets.UTF_8))
+                .isEqualTo(query))
+        .andRespond(withSuccess(fixture(), MediaType.APPLICATION_JSON));
+
+    assertThat(client.search(new PlaceClientReqDTO.WebSearch(query, "ja", 10))).isNotEmpty();
+    server.verify();
+  }
+
+  @Test
   void 받을_건수까지만_돌려준다() throws IOException {
     server
         .expect(requestTo(org.hamcrest.Matchers.startsWith(BASE + "/search")))

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.place.client.kakao;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.trupass.core.domain.place.client.PlaceClientErrors;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
@@ -8,12 +9,12 @@ import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.jsoup.Jsoup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -54,12 +55,14 @@ public class KakaoReviewLinkClient implements ReviewLinkClient {
       response =
           restClient
               .get()
-              .uri(uri ->
-                  uri.path("/v2/search/blog")
-                      .queryParam("query", request.query())
-                      .queryParam("size", size)
-                      .queryParam("sort", "accuracy")
-                      .build())
+              .uri(
+                  // 검색어는 URI 변수로 넘겨 {, }, +까지 인코딩한다.
+                  uri ->
+                      uri.path("/v2/search/blog")
+                          .queryParam("query", "{query}")
+                          .queryParam("size", size)
+                          .queryParam("sort", "accuracy")
+                          .build(Map.of("query", request.query())))
               .accept(MediaType.APPLICATION_JSON)
               .retrieve()
               .body(BlogResponse.class);
@@ -67,10 +70,8 @@ public class KakaoReviewLinkClient implements ReviewLinkClient {
       // 401: 키 오류, 429: 쿼터 초과
       log.warn("kakao blog search failed: status={}", e.getStatusCode().value());
       throw new GeneralException(PlaceErrorCode.REVIEW_SEARCH_FAILED, e);
-    } catch (ResourceAccessException e) {
-      throw new GeneralException(PlaceErrorCode.SEARCH_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PlaceErrorCode.REVIEW_SEARCH_FAILED, e);
+      throw PlaceClientErrors.toException(e, PlaceErrorCode.REVIEW_SEARCH_FAILED);
     }
     return toLinks(response);
   }

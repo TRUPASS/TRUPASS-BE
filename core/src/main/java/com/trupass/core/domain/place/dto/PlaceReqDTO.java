@@ -33,7 +33,7 @@ public final class PlaceReqDTO {
       @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
       @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
       @Size(max = 300) String request,
-      @Size(max = 5) List<@Valid Query> queries,
+      @Size(max = 5) List<@NotNull @Valid Query> queries,
       @Size(max = 20) String engine,
       @Min(1) @Max(5) Integer perGroup,
       Boolean reviewLinks,
