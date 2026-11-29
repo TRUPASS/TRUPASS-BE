@@ -212,6 +212,9 @@ class SearchFlowTest {
             .andExpect(jsonPath("$.result.flights[0].stays[1].breakfastIncluded").value(true))
             .andExpect(
                 jsonPath("$.result.flights[1].stays[*].hotelId").value(contains("lp2", "lp1")))
+            // 후보가 추천 칸보다 적으면 더보기는 빈 배열이다
+            .andExpect(jsonPath("$.result.moreFlights").value(empty()))
+            .andExpect(jsonPath("$.result.flights[0].moreStays").value(empty()))
             .andReturn()
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
@@ -378,6 +381,106 @@ class SearchFlowTest {
   }
 
   @Test
+  void 후보가_많으면_추천_3건_뒤에_더보기_항공과_항공마다_다른_추천_숙소와_더보기_숙소를_준다() throws Exception {
+    // 요청일 항공 6편. 한국 출발이라 한국 항공사 3편이 추천이고 나머지 3편이 더보기(4–6번)다.
+    // 7C 편은 Hahn Air가 판 운임이지만 화면에는 실제로 타는 제주항공으로 보인다.
+    willReturn(
+            List.of(
+                soldBy("HR", "Hahn Air", "7C1302", "Jeju Air", 350_000),
+                flight("KE", "KE703", 380_000),
+                flight("OZ", "OZ112", 400_000),
+                flight("MM", "MM101", 330_000),
+                flight("NH", "NH862", 420_000),
+                flight("JL", "JL122", 450_000)))
+        .given(flightSearchClient)
+        .search(any());
+    // 평점이 모두 같아 숙소는 싼 순으로 고른다
+    willReturn(
+            List.of(
+                stay("lp1", 300_000, "RO", "Room Only"),
+                stay("lp2", 250_000, "RO", "Room Only"),
+                stay("lp3", 200_000, "RO", "Room Only"),
+                stay("lp4", 350_000, "RO", "Room Only"),
+                stay("lp5", 280_000, "RO", "Room Only"),
+                stay("lp6", 320_000, "RO", "Room Only"),
+                stay("lp7", 260_000, "RO", "Room Only"),
+                stay("lp8", 400_000, "RO", "Room Only")))
+        .given(staySearchClient)
+        .search(any());
+    String token = accessToken("sub-search-more");
+    long searchId = startedId(token);
+    DocumentContext progress = awaitFinished(token, searchId);
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.flightOfferCount", Integer.class)).isEqualTo(6);
+    assertThat(progress.read("$.result.stayOfferCount", Integer.class)).isEqualTo(8);
+
+    String results =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            // 테스트 · 샌드박스 요금뿐이면 안내 문구는 그대로다
+            .andExpect(
+                jsonPath("$.result.dataNotice")
+                    .value("항공은 Duffel 테스트 모드, 숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다."))
+            .andExpect(jsonPath("$.result.flights[*].rank").value(contains(1, 2, 3)))
+            .andExpect(
+                jsonPath("$.result.flights[*].outbound.flightNo")
+                    .value(contains("7C 1302", "KE 703", "OZ 112")))
+            .andExpect(
+                jsonPath("$.result.flights[*].priceAmount")
+                    .value(contains(350_000, 380_000, 400_000)))
+            .andExpect(jsonPath("$.result.flights[0].airlineCode").value("7C"))
+            .andExpect(jsonPath("$.result.flights[0].airlineName").value("Jeju Air"))
+            .andExpect(jsonPath("$.result.flights[0].tags").value(contains("추천")))
+            .andExpect(jsonPath("$.result.flights[2].tags").value(empty()))
+            // 더보기 항공: 추천 다음 번호, 태그 없음, 같은 순서 규칙(한국 항공사 다음 싼 순)
+            .andExpect(jsonPath("$.result.moreFlights[*].rank").value(contains(4, 5, 6)))
+            .andExpect(
+                jsonPath("$.result.moreFlights[*].outbound.flightNo")
+                    .value(contains("MM 101", "NH 862", "JL 122")))
+            .andExpect(
+                jsonPath("$.result.moreFlights[*].priceAmount")
+                    .value(contains(330_000, 420_000, 450_000)))
+            .andExpect(jsonPath("$.result.moreFlights[0].tags").value(empty()))
+            .andExpect(jsonPath("$.result.moreFlights[0].moreStays").value(hasSize(5)))
+            // 1순위 항공: 추천 3곳 + 나머지 5곳이 더보기. 숙소 최저가는 추천 3곳으로만 정한다.
+            .andExpect(
+                jsonPath("$.result.flights[0].stays[*].hotelId")
+                    .value(contains("lp3", "lp2", "lp7")))
+            .andExpect(jsonPath("$.result.flights[0].stayFromAmount").value(200_000))
+            .andExpect(
+                jsonPath("$.result.flights[0].moreStays[*].hotelId")
+                    .value(contains("lp5", "lp1", "lp6", "lp4", "lp8")))
+            .andExpect(
+                jsonPath("$.result.flights[0].moreStays[*].rank").value(contains(4, 5, 6, 7, 8)))
+            .andExpect(jsonPath("$.result.flights[0].moreStays[0].tags").value(empty()))
+            // 날짜가 같은 항공이라도 앞 항공이 추천한 숙소는 빼고 고른다. 모자라면 다시 넣는다.
+            .andExpect(
+                jsonPath("$.result.flights[1].stays[*].hotelId")
+                    .value(contains("lp5", "lp1", "lp6")))
+            .andExpect(
+                jsonPath("$.result.flights[2].stays[*].hotelId")
+                    .value(contains("lp4", "lp8", "lp3")))
+            .andExpect(jsonPath("$.result.flights[2].stays[2].tags").value(contains("최저가")))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    // 더보기 항공 · 더보기 숙소도 조합으로 고를 수 있다
+    long moreFlightId = id(results, "$.result.moreFlights[0].flightOfferId");
+    long moreStayId = id(results, "$.result.moreFlights[0].moreStays[0].stayOfferId");
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":" + moreFlightId + ",\"stayOfferId\":" + moreStayId + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.flight.flightOfferId").value(moreFlightId))
+        .andExpect(jsonPath("$.result.stay.stayOfferId").value(moreStayId))
+        .andExpect(jsonPath("$.result.flightAmount").value(330_000))
+        .andExpect(jsonPath("$.result.stayAmount").value(280_000))
+        .andExpect(jsonPath("$.result.totalAmount").value(610_000));
+  }
+
+  @Test
   void 남의_검색은_없는_검색처럼_404다() throws Exception {
     String owner = accessToken("sub-search-owner");
     long searchId = startedId(owner);
@@ -529,7 +632,7 @@ class SearchFlowTest {
     assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
         .isEqualTo("COMPLETED");
 
-    // 두 번째 검색: 예산이 80만 원으로 바뀌고, 숙소 하나(lp3)가 새로 나온다
+    // 두 번째 검색: 예산이 80만 원으로 바뀌고, 숙소 셋(lp3 · lp4 · lp5)이 새로 나온다. 가장 비싼 lp5는 더보기 숙소다.
     AgentClientResDTO.Plan base = plan();
     AgentClientResDTO.Requirements r = base.requirements();
     AgentClientResDTO.Plan revised =
@@ -561,7 +664,10 @@ class SearchFlowTest {
     given(staySearchClient.search(any()))
         .willReturn(
             List.of(
-                stay("lp2", 250_000, "RO", "Room Only"), stay("lp3", 200_000, "RO", "Room Only")));
+                stay("lp2", 250_000, "RO", "Room Only"),
+                stay("lp3", 200_000, "RO", "Room Only"),
+                stay("lp4", 270_000, "RO", "Room Only"),
+                stay("lp5", 290_000, "RO", "Room Only")));
 
     revise(token, searchId, "{\"revisionRequest\":\"  예산 80만 원으로  \"}")
         .andExpect(status().isOk())
@@ -614,7 +720,7 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.conditions[?(@.changed == true)]").value(hasSize(1)));
     version(token, searchId).andExpect(jsonPath("$.result.latest").value(false));
 
-    // 결과 화면: 앞 버전에 없던 호텔만 새로 찾음
+    // 결과 화면: 추천 자리에서는 앞 버전 추천에 없던 호텔만 새로 찾음. 더보기 숙소는 판단하지 않아 비어 있다.
     mockMvc
         .perform(
             get("/searches/" + searchId + "/versions/2/offers")
@@ -622,8 +728,12 @@ class SearchFlowTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.versionNo").value(2))
         .andExpect(jsonPath("$.result.budgetAmount").value(800_000))
-        .andExpect(jsonPath("$.result.flights[0].stays[*].hotelId").value(contains("lp3", "lp2")))
-        .andExpect(jsonPath("$.result.flights[0].stays[*].isNew").value(contains(true, false)));
+        .andExpect(
+            jsonPath("$.result.flights[0].stays[*].hotelId").value(contains("lp3", "lp2", "lp4")))
+        .andExpect(
+            jsonPath("$.result.flights[0].stays[*].isNew").value(contains(true, false, true)))
+        .andExpect(jsonPath("$.result.flights[0].moreStays[*].hotelId").value(contains("lp5")))
+        .andExpect(jsonPath("$.result.flights[0].moreStays[0].isNew").isEmpty());
 
     versions(token, searchId).andExpect(jsonPath("$.result[0].status").value("COMPLETED"));
     revise(token, searchId, "{\"revisionRequest\":\" \"}")
@@ -683,6 +793,42 @@ class SearchFlowTest {
         null,
         List.of(slice("GMP", "KIX", number, out), slice("KIX", "GMP", number + "R", back)),
         1);
+  }
+
+  /**
+   * 운항 항공사가 아닌 회사가 판 운임(예: Hahn Air가 판 제주항공 편). {@code number} 앞 두 글자가 편명 · 운항 항공사다. 일정은 {@link
+   * #flight(String, String, long)}와 같다.
+   */
+  private static SearchClientResDTO.FlightOffer soldBy(
+      String owner, String ownerName, String number, String carrierName, long krw) {
+    LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30).atTime(9, 0);
+    LocalDateTime back = out.plusDays(2).withHour(18);
+    return new SearchClientResDTO.FlightOffer(
+        "DUFFEL_TEST",
+        "off_" + number,
+        owner,
+        ownerName,
+        Money.krw(krw),
+        null,
+        List.of(
+            operatedSlice("GMP", "KIX", number, carrierName, out),
+            operatedSlice("KIX", "GMP", number + "R", carrierName, back)),
+        1);
+  }
+
+  private static SearchClientResDTO.FlightSlice operatedSlice(
+      String from, String to, String number, String carrierName, LocalDateTime departs) {
+    LocalDateTime arrives = departs.plusMinutes(110);
+    String carrier = number.substring(0, 2);
+    return new SearchClientResDTO.FlightSlice(
+        from,
+        to,
+        departs,
+        arrives,
+        Duration.ofMinutes(110),
+        List.of(
+            new SearchClientResDTO.FlightSegment(
+                number, carrier, carrierName, carrier, carrierName, from, to, departs, arrives)));
   }
 
   private static SearchClientResDTO.FlightSlice slice(
