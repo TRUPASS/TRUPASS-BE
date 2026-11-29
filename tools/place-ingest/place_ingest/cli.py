@@ -11,6 +11,8 @@ import sys
 import time
 from collections.abc import Iterator
 
+from psycopg.conninfo import make_conninfo
+
 from .cities import CITIES, City
 from .classify import PlaceRow, to_place_row
 from .overture import latest_release, read_places
@@ -22,7 +24,8 @@ def _dsn_from_env() -> str:
     db = os.environ.get("POSTGRES_DB", "trupass")
     user = os.environ.get("POSTGRES_USER", "trupass")
     password = os.environ.get("POSTGRES_PASSWORD", "")
-    return f"host={host} port={port} dbname={db} user={user} password={password}"
+    # 비밀번호에 공백·따옴표·백슬래시가 있어도 그대로 전달되게 인용한다.
+    return make_conninfo(host=host, port=port, dbname=db, user=user, password=password)
 
 
 def _rows(city: City, release: str, min_confidence: float, stats: collections.Counter[str]) -> Iterator[PlaceRow]:

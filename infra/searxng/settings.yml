@@ -1,6 +1,7 @@
 # 로컬 전용 SearXNG 설정. 장소 추천의 웹 근거 검색(trupass.clients.place-web-search=searxng)이 JSON으로 부른다.
 #   docker compose -f infra/docker-compose.yml --profile search up -d searxng
-#   .env: SEARXNG_BASE_URL=http://localhost:8888, TRUPASS_CLIENTS_PLACE_WEB_SEARCH=searxng
+#   .env: TRUPASS_CLIENTS_PLACE_WEB_SEARCH=searxng
+#         SEARXNG_BASE_URL=http://localhost:8888 (core를 호스트에서 bootRun) | http://searxng:8080 (core도 compose)
 #
 # SearXNG는 여러 검색엔진의 결과 화면을 모아 오는 메타검색이다. 상위 엔진이 막으면 결과가 비거나 줄어든다.
 # 시연·개발용으로만 쓰고, 운영 기본값은 공식 검색 API(Tavily·Exa)로 둔다.
@@ -20,7 +21,7 @@ search:
     - json
 
 server:
-  # 로컬 전용 값. 다른 곳에 띄우면 SEARXNG_SECRET 환경 변수로 바꾼다.
+  # 로컬 전용 값. 포트는 compose에서 127.0.0.1에만 연다. 다른 곳에 띄우면 SEARXNG_SECRET 환경 변수로 바꾼다.
   secret_key: "trupass-local-only-searxng-secret-change-me"
   limiter: false
   public_instance: false

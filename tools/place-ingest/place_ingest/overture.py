@@ -7,7 +7,6 @@ HTTPS 프록시 환경 변수(HTTPS_PROXY)가 있으면 그 프록시를 거친�
 import os
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import urlparse
 
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
@@ -34,9 +33,10 @@ def _filesystem() -> pafs.S3FileSystem:
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
     if not proxy:
         return pafs.S3FileSystem(anonymous=True, region=REGION)
-    parsed = urlparse(proxy)
-    options = {"scheme": parsed.scheme or "http", "host": parsed.hostname, "port": parsed.port or 80}
-    return pafs.S3FileSystem(anonymous=True, region=REGION, proxy_options=options)
+    # 주소 문자열을 그대로 넘기면 pyarrow가 스킴·포트·사용자 정보를 직접 읽는다. 스킴이 없으면 http로 본다.
+    if "://" not in proxy:
+        proxy = "http://" + proxy
+    return pafs.S3FileSystem(anonymous=True, region=REGION, proxy_options=proxy)
 
 
 def latest_release() -> str:

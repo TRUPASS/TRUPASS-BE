@@ -142,7 +142,14 @@ uv run place-ingest --city TYO --city OSA --city FUK
 docker compose -f infra/docker-compose.yml --profile search up -d searxng
 ```
 
-`.env`에 `TRUPASS_CLIENTS_PLACE_WEB_SEARCH=searxng`와 `SEARXNG_BASE_URL=http://localhost:8888`을 넣는다. Tavily·Exa는 `TAVILY_API_KEY`·`EXA_API_KEY`(둘 다 카드 없는 무료 플랜)를 넣으면 고를 수 있다. 후기는 `TRUPASS_CLIENTS_REVIEW_LINK=kakao`와 `KAKAO_REST_API_KEY`.
+`.env`에 `TRUPASS_CLIENTS_PLACE_WEB_SEARCH=searxng`와 SearXNG 주소를 넣는다. 주소는 core를 어디서 띄우는지에 따라 다르다.
+
+| core 실행 | `SEARXNG_BASE_URL` |
+| --- | --- |
+| 호스트에서 `./gradlew :core:bootRun` | `http://localhost:8888` (같은 셸에서 `set -a; source .env; set +a`) |
+| compose(`docker compose … up core`) | `http://searxng:8080` (`.env`를 바꾸면 core 컨테이너를 다시 만든다) |
+
+ Tavily·Exa는 `TAVILY_API_KEY`·`EXA_API_KEY`(둘 다 카드 없는 무료 플랜)를 넣으면 고를 수 있다. 후기는 `TRUPASS_CLIENTS_REVIEW_LINK=kakao`와 `KAKAO_REST_API_KEY`.
 
 3. local 프로필로 core를 띄우고 Swagger의 `dev-place`에서 부른다. `engine`만 바꿔 같은 입력으로 엔진을 비교할 수 있다(키·주소가 있는 엔진만).
 

@@ -1,6 +1,10 @@
 from typing import Any
 
+import pytest
+from psycopg.conninfo import conninfo_to_dict
+
 from place_ingest.classify import FOOD, SHOPPING, SIGHT, place_group, split_name, to_place_row
+from place_ingest.cli import _dsn_from_env
 
 
 def overture_row(**overrides: Any) -> dict[str, Any]:
@@ -91,3 +95,13 @@ def test_출처가_Overture뿐이어도_출처_수는_1이다() -> None:
     assert row.source_count == 1
     assert row.website is None
     assert row.address is None
+
+
+def test_DSN은_비밀번호의_공백과_따옴표를_인용한다(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "a b'c\\d")
+    monkeypatch.setenv("POSTGRES_HOST", "db")
+
+    parsed = conninfo_to_dict(_dsn_from_env())
+
+    assert parsed["password"] == "a b'c\\d"
+    assert parsed["host"] == "db"

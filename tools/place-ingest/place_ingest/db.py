@@ -38,6 +38,11 @@ def replace_city(dsn: str, city_code: str, release: str, rows: Iterable[PlaceRow
         with cur.copy(f"COPY places_load ({_COLUMN_LIST}) FROM STDIN") as copy:
             for row in rows:
                 copy.write_row(tuple(getattr(row, f) for f in _FIELDS))
+        cur.execute("SELECT count(*) FROM places_load")
+        loaded = cur.fetchone()[0]
+        if loaded == 0:
+            # 읽은 장소가 0곳이면(범위·릴리스·스키마 문제) 기존 데이터를 지우지 않고 멈춘다. 트랜잭션은 롤백된다.
+            raise RuntimeError(f"{city_code}: 넣을 장소가 0곳이라 기존 데이터를 지우지 않고 멈춥니다")
         cur.execute(
             f"""
             INSERT INTO places ({_COLUMN_LIST}, data_release, updated_at)
