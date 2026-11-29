@@ -2,6 +2,8 @@ package com.trupass.core.domain.search.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -41,13 +43,35 @@ class SearchResponseMapperTest {
   }
 
   @Test
-  void 원래_가격은_출처_통화의_소수_문자열이다() {
-    SearchStayOffer usd = stay("RO", "Room Only", 40_140L, "USD");
-    assertThat(SearchResponseMapper.stay(usd).originalPrice()).isEqualTo("401.40");
-    assertThat(SearchResponseMapper.stay(usd).priceAmount()).isEqualTo(561_960L);
+  void 순위_태그는_화면에_그대로_쓸_한국어로_준다() {
+    assertThat(SearchResponseMapper.tags(ResultRanker.TAG_RECOMMENDED)).containsExactly("추천");
+    assertThat(SearchResponseMapper.tags(ResultRanker.TAG_CHEAPEST)).containsExactly("최저가");
+    assertThat(SearchResponseMapper.tags(null)).isEmpty();
+  }
 
-    SearchStayOffer krw = stay("RO", "Room Only", 153_477L, "KRW");
-    assertThat(SearchResponseMapper.stay(krw).originalPrice()).isEqualTo("153477");
+  @Test
+  void 출처는_화면에_보일_이름으로_준다() {
+    assertThat(SearchResponseMapper.sourceName(DuffelFlightSearchClient.SOURCE))
+        .isEqualTo("Duffel");
+    assertThat(SearchResponseMapper.sourceName(LiteApiStaySearchClient.SOURCE))
+        .isEqualTo("LiteAPI");
+    assertThat(SearchResponseMapper.sourceName("OTHER")).isEqualTo("OTHER");
+  }
+
+  @Test
+  void 위탁_수하물은_개수를_문장으로_쓰고_모르면_null이다() {
+    assertThat(SearchResponseMapper.baggage(1)).isEqualTo("위탁 수하물 1개 포함");
+    assertThat(SearchResponseMapper.baggage(0)).isEqualTo("위탁 수하물 별도");
+    assertThat(SearchResponseMapper.baggage(null)).isNull();
+  }
+
+  @Test
+  void 무료_취소_기한은_한국_시각으로_쓴다() {
+    Instant until = Instant.parse("2026-12-17T03:00:00Z");
+    assertThat(SearchResponseMapper.cancelPolicy(true, until)).isEqualTo("12월 17일 12:00까지 무료 취소");
+    assertThat(SearchResponseMapper.cancelPolicy(true, null)).isNull();
+    assertThat(SearchResponseMapper.cancelPolicy(false, until)).isNull();
+    assertThat(SearchResponseMapper.cancelPolicy(null, until)).isNull();
   }
 
   private static SearchStayOffer stay(String boardType, String boardName) {

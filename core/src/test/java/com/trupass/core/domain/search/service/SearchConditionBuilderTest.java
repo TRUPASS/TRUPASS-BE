@@ -126,6 +126,49 @@ class SearchConditionBuilderTest {
         .containsExactly("12.20 (일) ~ 12.22 (화), 2박 3일");
   }
 
+  @Test
+  void 수정_요청_뒤_요청_표에서_바뀐_줄과_새_줄을_표시하고_한_줄로_요약한다() {
+    List<SearchCondition> previous =
+        List.of(
+            row(ConditionCategory.FLIGHT, "구간", "인천, 김포 → 오사카 (간사이, 이타미)", 1),
+            row(ConditionCategory.FLIGHT, "출발", "12.20 (일)", 2),
+            row(ConditionCategory.STAY, "예산", "제한 없음", 3),
+            row(ConditionCategory.STAY, "리뷰", "8점 이상 (10점 만점)", 4));
+    List<SearchCondition> current =
+        List.of(
+            row(ConditionCategory.FLIGHT, "구간", "인천, 김포 → 오사카 (간사이, 이타미)", 1),
+            row(ConditionCategory.FLIGHT, "출발", "12.21 (월)", 2),
+            row(ConditionCategory.STAY, "예산", "항공 + 숙소 1,000,000원 이하", 3),
+            row(ConditionCategory.EXPERIENCE, "여행 목적", "휴식", 4));
+
+    String summary = SearchConditionBuilder.markChanges(previous, current);
+
+    assertThat(current)
+        .extracting(SearchCondition::getLabel, SearchCondition::isChanged)
+        .containsExactly(
+            tuple("구간", false), tuple("출발", true), tuple("예산", true), tuple("여행 목적", true));
+    assertThat(summary)
+        .isEqualTo(
+            "바꾼 조건: 출발 12.20 (일) → 12.21 (월) · 예산 제한 없음 → 항공 + 숙소 1,000,000원 이하"
+                + " · 여행 목적 없음 → 휴식 · 리뷰 8점 이상 (10점 만점) → 없음");
+  }
+
+  @Test
+  void 바뀐_줄이_없으면_요약이_없다() {
+    List<SearchCondition> current = List.of(row(ConditionCategory.FLIGHT, "인원", "성인 2명", 1));
+
+    assertThat(
+            SearchConditionBuilder.markChanges(
+                List.of(row(ConditionCategory.FLIGHT, "인원", "성인 2명", 1)), current))
+        .isNull();
+    assertThat(current.getFirst().isChanged()).isFalse();
+  }
+
+  private static SearchCondition row(
+      ConditionCategory category, String label, String value, int sortOrder) {
+    return new SearchCondition(7L, category, label, value, null, false, sortOrder);
+  }
+
   private SearchCriteria criteria(String origin, String destination, List<String> assumptions) {
     return new SearchCriteria(
         city(origin),
