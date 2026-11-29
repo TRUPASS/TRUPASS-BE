@@ -110,8 +110,12 @@ public class SearchController {
       description =
           "결과 화면 한 장. flights 는 항공 1–3순위이고, 항공마다 stays 에 그 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 "
               + "숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그 항공의 숙소 1순위이고 GET …/combination 으로 읽는다. "
+              + "더 둘러볼 후보는 moreFlights(항공 4순위부터 최대 10건)와 항공마다 moreStays(숙소 4순위부터 최대 7곳)에 있다. "
+              + "더보기는 태그가 없고 요청 조건에 가까운 순서이며, 후보가 모자라면 빈 배열이다. 더보기 항공·숙소도 PUT …/combination 으로 고를 수 있다. "
+              + "airlineName 은 판매 항공사가 아니라 실제로 운항하는 항공사다. "
               + "tags 는 화면에 그대로 쓰는 문구(\"추천\" · \"최저가\")다. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
-              + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 수정 요청으로 만든 버전에서는 앞 버전에 없던 호텔의 isNew 가 true 다. "
+              + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 수정 요청으로 만든 버전에서는 앞 버전 추천(항공 1–3순위의 숙소 1–3순위)에 없던 호텔의 isNew 가 true 다. "
+              + "isNew 는 추천 자리에서만 판단해서 더보기(moreFlights 의 숙소 · moreStays)는 null 이다. "
               + "검색이 끝나기 전에는 flights 가 비어 있다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
   public ApiResponse<SearchResDTO.Offers> offers(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
@@ -132,7 +136,8 @@ public class SearchController {
   @Operation(
       summary = "조합 변경",
       description =
-          "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
+          "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 더보기(moreFlights · moreStays)의 id 도 된다. "
+              + "금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
               + "같은 값을 다시 보내도 결과가 같다. 이 검색의 후보가 아니면 COMBINATION400_1(항공) · COMBINATION400_2(숙소), "
               + "숙소 날짜가 그 항공 일정과 다르면 COMBINATION400_4, "
               + "addonIds 를 보내면 COMBINATION400_3, 검색이 끝나지 않았으면 COMBINATION409_1.")

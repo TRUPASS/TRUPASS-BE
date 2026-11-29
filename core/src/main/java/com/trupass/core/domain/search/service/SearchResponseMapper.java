@@ -1,7 +1,9 @@
 package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
@@ -16,8 +18,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** 검색 엔티티를 공개 API 응답으로 바꾼다. 상태를 바꾸지 않는다. */
 final class SearchResponseMapper {
@@ -29,6 +34,17 @@ final class SearchResponseMapper {
 
   private static final DateTimeFormatter CANCEL_UNTIL =
       DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN);
+
+  /** 테스트·샌드박스 요금 출처(화면 이름). 결과가 이 출처뿐이면 데이터 안내에 참고 가격 문장을 붙이지 않는다. */
+  private static final Set<String> SANDBOX_SOURCE_NAMES =
+      Set.of(
+          sourceName(DuffelFlightSearchClient.SOURCE), sourceName(LiteApiStaySearchClient.SOURCE));
+
+  /** 테스트 요금이 항공(Duffel)에만 있을 때의 안내. 숙소는 다른 출처 요금이다. */
+  private static final String DUFFEL_ONLY_NOTICE = "항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다.";
+
+  /** 샌드박스 요금이 숙소(LiteAPI)에만 있을 때의 안내. 항공은 다른 출처 요금이다. */
+  private static final String LITEAPI_ONLY_NOTICE = "숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다.";
 
   private SearchResponseMapper() {}
 
@@ -93,10 +109,13 @@ final class SearchResponseMapper {
   /**
    * 결과 화면의 항공 한 줄.
    *
-   * @param stays 이 항공에 연결된 숙소. 순위 순서.
+   * @param stays 이 항공의 추천 숙소(1–3순위). 순위 순서. 숙소 최저가({@code stayFromAmount})는 이 목록으로만 정한다.
+   * @param moreStays 이 항공의 더보기 숙소(4순위부터). 순위 순서.
    */
   static SearchResDTO.OfferFlight offerFlight(
-      SearchFlightOffer flight, List<SearchResDTO.OfferStay> stays) {
+      SearchFlightOffer flight,
+      List<SearchResDTO.OfferStay> stays,
+      List<SearchResDTO.OfferStay> moreStays) {
     SearchFlightOffer.Leg inbound = flight.getInbound();
     Long stayFromAmount =
         stays.isEmpty()
@@ -118,16 +137,23 @@ final class SearchResponseMapper {
         inbound == null ? null : leg(inbound),
         stayFromAmount,
         stays,
-        List.of());
+        List.of(),
+        moreStays);
   }
 
   /**
    * 항공 하나를 펼쳤을 때의 숙소 한 줄.
    *
-   * @param previousHotelIds 앞 버전 결과에 있던 호텔 id. 첫 검색이면 null이고, 그때 {@code isNew}도 null이다.
+   * <p>{@code isNew}는 추천 자리(항공 1–3순위의 숙소 1–3순위)에서만 판단한다. 첫 검색이거나 더보기(항공 4순위부터 · 숙소 4순위부터)면 null이다.
+   * 앞 버전도 추천 자리의 호텔만 모아 비교해서, 더보기까지 판단하면 앞 버전에서 이미 본 호텔도 거의 다 새 호텔이 된다.
+   *
+   * @param flightRank 이 숙소를 붙인 항공의 순위.
+   * @param previousHotelIds 앞 버전 추천 자리에 있던 호텔 id. 첫 검색이면 null.
    */
   static SearchResDTO.OfferStay offerStay(
-      SearchFlightStay link, SearchStayOffer stay, Set<String> previousHotelIds) {
+      int flightRank, SearchFlightStay link, SearchStayOffer stay, Set<String> previousHotelIds) {
+    boolean recommended =
+        flightRank <= ResultRanker.FLIGHT_RANKS && link.getStayRank() <= ResultRanker.STAY_RANKS;
     return new SearchResDTO.OfferStay(
         link.getStayRank(),
         stay.getId(),
@@ -148,9 +174,62 @@ final class SearchResponseMapper {
         stay.getNights(),
         stay.getPriceKrw(),
         stay.getPhotoUrl(),
-        previousHotelIds == null ? null : !previousHotelIds.contains(stay.getHotelId()),
+        previousHotelIds == null || !recommended
+            ? null
+            : !previousHotelIds.contains(stay.getHotelId()),
         tags(link.getTag()),
         List.of());
+  }
+
+  /**
+   * 결과 화면의 데이터 안내. 결과에 실제로 들어간 요금 출처만 말한다.
+   *
+   * <ul>
+   *   <li>Duffel 테스트 모드와 LiteAPI 샌드박스 요금이 둘 다 있거나 결과가 없으면 {@link
+   *       TripRecommendationService#DATA_NOTICE} 그대로다.
+   *   <li>둘 중 하나만 있으면 그쪽만 테스트 데이터라고 말한다(예: Duffel이 실패해 항공은 모두 Kiwi.com 요금이고 숙소는 LiteAPI 요금).
+   *   <li>다른 출처(예: Kiwi.com·마이리얼트립) 요금이 섞이면 그 이름과 함께 조회 시점의 참고 가격이라는 문장을 덧붙인다.
+   * </ul>
+   *
+   * @param flights 화면에 보여 주는 항공 전부(더보기 포함). 항공마다 붙은 숙소의 출처도 본다.
+   */
+  static String dataNotice(List<SearchResDTO.OfferFlight> flights) {
+    return dataNotice(
+        flights.stream()
+            .flatMap(flight ->
+                Stream.concat(
+                    Stream.of(flight.source()),
+                    Stream.concat(flight.stays().stream(), flight.moreStays().stream())
+                        .map(SearchResDTO.OfferStay::source))));
+  }
+
+  /**
+   * @param sourceNames 결과에 들어간 요금 출처의 화면 이름({@link #sourceName}). 겹쳐도 된다.
+   */
+  static String dataNotice(Stream<String> sourceNames) {
+    Set<String> names =
+        sourceNames.filter(Objects::nonNull).collect(Collectors.toCollection(TreeSet::new));
+    boolean duffel = names.contains(sourceName(DuffelFlightSearchClient.SOURCE));
+    boolean liteApi = names.contains(sourceName(LiteApiStaySearchClient.SOURCE));
+    String sandbox;
+    if (names.isEmpty() || (duffel && liteApi)) {
+      sandbox = TripRecommendationService.DATA_NOTICE;
+    } else if (duffel) {
+      sandbox = DUFFEL_ONLY_NOTICE;
+    } else if (liteApi) {
+      sandbox = LITEAPI_ONLY_NOTICE;
+    } else {
+      sandbox = null;
+    }
+    // 이름순(TreeSet)으로 한 번씩
+    List<String> others =
+        names.stream().filter(name -> !SANDBOX_SOURCE_NAMES.contains(name)).toList();
+    if (others.isEmpty()) {
+      // 결과가 없거나 테스트·샌드박스 출처뿐이라 sandbox 가 비지 않는다
+      return sandbox;
+    }
+    String reference = String.join("·", others) + " 요금은 조회 시점의 참고 가격입니다.";
+    return sandbox == null ? reference : sandbox + " " + reference;
   }
 
   /** 저장한 표식 코드를 화면 문구로 바꾼다. FE는 받은 문구를 그대로 보여 준다. 표식이 없으면 빈 목록. */
@@ -173,6 +252,9 @@ final class SearchResponseMapper {
     return switch (source) {
       case DuffelFlightSearchClient.SOURCE -> "Duffel";
       case LiteApiStaySearchClient.SOURCE -> "LiteAPI";
+      case KiwiFlightSearchClient.SOURCE -> "Kiwi.com";
+      // 항공과 숙소가 같은 코드를 쓴다(MyRealTripStaySearchClient.SOURCE).
+      case MyRealTripFlightSearchClient.SOURCE -> "마이리얼트립";
       default -> source;
     };
   }

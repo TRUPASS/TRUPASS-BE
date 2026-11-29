@@ -259,13 +259,18 @@ public final class SearchResDTO {
    * {@code GET …/offers}. 결과 화면 한 장. 항공 1–3순위가 있고, 항공마다 그 일정에 맞춘 숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그
    * 항공의 숙소 1순위이고 {@code GET …/combination}으로 읽는다. 검색이 끝나기 전에는 {@code flights}가 비어 있다.
    *
+   * <p>추천 3건 말고 더 둘러볼 항공은 {@code moreFlights}에 최대 10건 있다. 더보기 항공도 추천 항공과 같은 모양이라 그대로 골라 조합을 바꿀 수
+   * 있다.
+   *
    * @param adultCount 성인 수. 항공·숙소 금액은 모두 이 인원 기준이다.
    * @param nights 요청한 숙박 수. 항공마다 실제 숙박 수는 {@code stays[].nights}를 본다(날짜를 넓혀 찾으면 다를 수 있다).
    * @param budgetAmount 항공 + 숙소 예산(원). 없으면 null.
    * @param priceCheckedAt 요금을 조회한 시각.
-   * @param dataNotice 테스트 데이터라 실제 판매가가 아니라는 안내.
+   * @param dataNotice 요금 안내. 결과에 실제로 들어간 출처만 말한다: Duffel 테스트 모드·LiteAPI 샌드박스 요금은 실제 판매가가 아니라고, 그 밖의
+   *     출처(예: Kiwi.com·마이리얼트립) 요금은 조회 시점의 참고 가격이라고 쓴다.
    * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
-   * @param flights 항공 1순위부터.
+   * @param flights 추천 항공. 1순위부터 최대 3건.
+   * @param moreFlights 더보기 항공. 4순위부터 최대 10건이고 요청 조건에 가까운 순서다. 태그가 없다. 후보가 모자라면 비어 있다.
    */
   public record Offers(
       Long searchId,
@@ -278,21 +283,26 @@ public final class SearchResDTO {
       Instant priceCheckedAt,
       String dataNotice,
       List<String> notices,
-      List<OfferFlight> flights) {}
+      List<OfferFlight> flights,
+      List<OfferFlight> moreFlights) {}
 
   /**
    * 결과 화면의 항공 한 줄. 금액은 전체 인원 왕복(원).
    *
-   * @param rank 1부터. 1이 요청에 가장 가깝다.
+   * @param rank 1부터. 1이 요청에 가장 가깝다. 추천은 1–3, 더보기는 4부터.
    * @param source 요금 조회처 이름(예: "Duffel").
+   * @param airlineCode 화면에 보여 줄 항공사 코드. 판매 항공사가 아니라 실제로 운항하는 항공사다(예: Hahn Air가 판 제주항공 편은 "7C"). 모르면
+   *     null.
+   * @param airlineName 화면에 보여 줄 항공사 이름. {@code airlineCode}와 같은 항공사다.
    * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
    * @param baggage 위탁 수하물 한 줄(예: "위탁 수하물 1개 포함"). 모르면 null.
    * @param fit 요청과 얼마나 맞는지 한 줄(예: "요청일보다 하루 이른 12월 17일 오전 7:25 출발").
-   * @param tags 항공사 이름 옆 표식. "추천"(1순위) · "최저가"(1순위가 아닌데 셋 중 가장 쌈).
+   * @param tags 항공사 이름 옆 표식. "추천"(1순위) · "최저가"(1순위가 아닌데 셋 중 가장 쌈). 더보기 항공은 빈 목록.
    * @param inbound 오는 편. 편도면 null.
    * @param stayFromAmount {@code stays} 가운데 가장 낮은 숙소 요금. 숙소가 없으면 null.
-   * @param stays 이 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 숙소 1순위부터.
+   * @param stays 이 일정(체크인 = 가는 편 도착일, 체크아웃 = 오는 편 출발일)에 맞춘 숙소 1순위부터. 최대 3곳.
    * @param addons 이 항공에 붙일 수 있는 추가 선택. 아직 없어서 빈 목록이다.
+   * @param moreStays 같은 일정의 더보기 숙소. 4순위부터 최대 7곳이고 {@code stays}와 겹치지 않는다. 태그가 없다. 후보가 모자라면 비어 있다.
    */
   public record OfferFlight(
       int rank,
@@ -310,7 +320,8 @@ public final class SearchResDTO {
       FlightLeg inbound,
       Long stayFromAmount,
       List<OfferStay> stays,
-      List<OfferAddon> addons) {}
+      List<OfferAddon> addons,
+      List<OfferStay> moreStays) {}
 
   /** 편도 하나. 시각은 공항 현지 시각. */
   public record FlightLeg(
@@ -328,7 +339,7 @@ public final class SearchResDTO {
    * <p>같은 호텔이라도 항공 일정(날짜)이 다르면 {@code stayOfferId}와 금액이 다르다. 항공을 바꿀 때 같은 호텔을 유지하려면 {@code hotelId}로
    * 찾는다.
    *
-   * @param rank 이 항공 안에서의 순위. 1부터.
+   * @param rank 이 항공 안에서의 순위. 1부터. 추천은 1–3, 더보기는 4부터.
    * @param source 요금 조회처 이름(예: "LiteAPI").
    * @param hotelId 출처의 호텔 id. 날짜가 달라도 같은 호텔이면 같다.
    * @param reviewScore 10점 만점.
@@ -336,8 +347,9 @@ public final class SearchResDTO {
    * @param refundable 환불 가능 여부. 모르면 null.
    * @param cancelPolicy 무료 취소 기한 한 줄(한국 시간, 예: "12월 18일 15:00까지 무료 취소"). 기한을 모르면 null.
    * @param imageUrl 대표 사진(https). 없으면 null.
-   * @param isNew 수정 요청으로 다시 찾은 버전에서 앞 버전에 없던 호텔이면 true. 첫 검색은 null.
-   * @param tags 사진 위 표식. "추천"(1순위) · "최저가".
+   * @param isNew 수정 요청으로 다시 찾은 버전에서 앞 버전 추천(항공 1–3순위의 숙소 1–3순위)에 없던 호텔이면 true. 추천 자리에서만 판단해서 첫
+   *     검색이거나 더보기(항공 4순위부터 · 숙소 4순위부터)면 null.
+   * @param tags 사진 위 표식. "추천"(1순위) · "최저가". 더보기 숙소는 빈 목록.
    * @param addons 이 숙소에 붙일 수 있는 추가 선택. 아직 없어서 빈 목록이다.
    */
   public record OfferStay(

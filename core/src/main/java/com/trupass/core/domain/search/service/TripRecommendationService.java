@@ -39,6 +39,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -56,7 +57,13 @@ public class TripRecommendationService {
 
   static final int MAX_OPTIONS = 3;
   static final int MAX_CONNECTIONS = 1;
-  static final int STAY_LIMIT = 20;
+
+  /**
+   * 숙소 검색 한 번에 받아 올 호텔 수. 항공권마다 다른 숙소를 추천하고 더보기까지 채우려면 후보가 넉넉해야 한다. LiteAPI 샌드박스에서 도쿄 7박이 119곳, 약
+   * 5초였다.
+   */
+  static final int STAY_LIMIT = 200;
+
   static final String DATA_NOTICE = "항공은 Duffel 테스트 모드, 숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다.";
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final DateTimeFormatter LOCAL_MINUTES =
@@ -159,7 +166,11 @@ public class TripRecommendationService {
             sum(plan.promptTokens(), recommendation.promptTokens()),
             sum(plan.outputTokens(), recommendation.outputTokens())),
         timings,
-        DATA_NOTICE);
+        SearchResponseMapper.dataNotice(
+            Stream.concat(
+                    candidates.flights().stream().map(c -> c.offer().source()),
+                    candidates.stays().stream().map(c -> c.offer().source()))
+                .map(SearchResponseMapper::sourceName)));
   }
 
   // ---- 검색 ----
@@ -269,7 +280,7 @@ public class TripRecommendationService {
             .map(c ->
                 new AgentClientReqDTO.FlightCandidate(
                     c.key(),
-                    c.offer().ownerName(),
+                    c.offer().displayCarrier().name(),
                     c.priceKrw().amount(),
                     toLeg(c.offer().slices().getFirst()),
                     c.offer().slices().size() > 1 ? toLeg(c.offer().slices().get(1)) : null))
@@ -372,7 +383,7 @@ public class TripRecommendationService {
     return new SearchResDTO.Flight(
         candidate.key(),
         offer.source(),
-        offer.ownerName(),
+        offer.displayCarrier().name(),
         offer.price().toDecimal().toPlainString(),
         offer.price().currency(),
         candidate.priceKrw().amount(),
