@@ -37,6 +37,9 @@ import org.springframework.web.client.RestClientResponseException;
  *
  * <p>"빈 방 없음"은 HTTP 200에 {@code {"error":{"code":2001}}} 본문으로 온다. 상태 코드만 보면 성공으로 착각하므로 본문을 확인한다.
  * 샌드박스 키({@code sand_})만 받는다.
+ *
+ * <p>평점({@code rating})·성급({@code stars})이 없는 호텔도 {@code 0}으로 온다. 0점·0성으로 보여 주지 않도록 모르는 값({@code
+ * null})으로 바꾼다.
  */
 public class LiteApiStaySearchClient implements StaySearchClient {
   public static final String SOURCE = "LITEAPI_SANDBOX";
@@ -57,6 +60,11 @@ public class LiteApiStaySearchClient implements StaySearchClient {
     }
     this.restClient =
         configured ? restClient.mutate().defaultHeader("X-API-Key", apiKey).build() : restClient;
+  }
+
+  @Override
+  public List<String> providerNames() {
+    return List.of("LiteAPI(샌드박스)");
   }
 
   @Override
@@ -168,8 +176,8 @@ public class LiteApiStaySearchClient implements StaySearchClient {
         hotel.id(),
         room.offerId(),
         hotel.name(),
-        hotel.stars(),
-        hotel.rating(),
+        positive(hotel.stars()),
+        positive(hotel.rating()),
         hotel.reviewCount(),
         hotel.address(),
         hotel.latitude(),
@@ -182,6 +190,11 @@ public class LiteApiStaySearchClient implements StaySearchClient {
         price,
         photoUrl(hotel),
         refundable ? freeCancelUntil(rate.cancellationPolicies()) : null);
+  }
+
+  /** LiteAPI는 값이 없으면 0을 준다. 0 이하는 모르는 값으로 본다. */
+  private static <T extends Number> T positive(T value) {
+    return value == null || value.doubleValue() <= 0 ? null : value;
   }
 
   private static String photoUrl(Hotel hotel) {

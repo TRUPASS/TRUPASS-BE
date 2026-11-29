@@ -108,6 +108,33 @@ class LiteApiStaySearchClientTest {
   }
 
   @Test
+  void 평점과_성급이_0이면_모르는_값으로_둔다() throws IOException {
+    // Swissotel의 평점·성급을 0으로 바꾼다. LiteAPI는 값이 없는 호텔을 0으로 준다.
+    String unrated =
+        fixture("rates_osaka.json")
+            .replace("\"rating\": 8.6", "\"rating\": 0")
+            .replace("\"stars\": 5", "\"stars\": 0");
+    server
+        .expect(requestTo(BASE + "/hotels/rates"))
+        .andRespond(withSuccess(unrated, MediaType.APPLICATION_JSON));
+
+    List<SearchClientResDTO.StayOffer> offers = client.search(request(null));
+
+    SearchClientResDTO.StayOffer swissotel = offers.get(2);
+    assertThat(swissotel.hotelId()).isEqualTo("lp1ffdc");
+    assertThat(swissotel.reviewScore()).isNull();
+    assertThat(swissotel.stars()).isNull();
+    // 값이 있는 호텔은 그대로다.
+    assertThat(offers.getFirst().reviewScore()).isEqualTo(9.2);
+    assertThat(offers.getFirst().stars()).isEqualTo(4);
+  }
+
+  @Test
+  void 진행_화면에_보여_줄_공급사_이름은_LiteAPI_샌드박스다() {
+    assertThat(client.providerNames()).containsExactly("LiteAPI(샌드박스)");
+  }
+
+  @Test
   void 리뷰_점수_조건이_없으면_보내지_않는다() {
     server
         .expect(requestTo(BASE + "/hotels/rates"))
