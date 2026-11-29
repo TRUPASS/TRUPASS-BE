@@ -23,11 +23,17 @@ final class PlaceAreaNames {
   /** 동네 이름이 이만큼은 나와야 그 동네로 본다 */
   static final int MIN_COUNT = 3;
 
-  private static final Pattern PREFECTURE = Pattern.compile("^[^0-9\\s]{2,3}?[都道府県]");
-  private static final Pattern CITY = Pattern.compile("^[^0-9\\s]{2,4}?市(?=.)");
+  // 都·道·府는 이름이 정해져 있다. 県 앞에는 区·市가 오지 않는다("渋谷区道玄坂"의 道를 도도부현으로 보지 않게).
+  private static final Pattern PREFECTURE =
+      Pattern.compile("^(?:東京都|北海道|大阪府|京都府|[^0-9\\s区市]{2,3}?県)");
+  // 시 이름 앞에 区가 끼지 않는다("新宿区市谷田町"의 市를 시로 보지 않게).
+  private static final Pattern CITY = Pattern.compile("^[^0-9\\s区]{2,4}?市(?=.)");
   private static final Pattern WARD = Pattern.compile("^[^0-9\\s]{1,4}?区(?=.)");
+  // 숫자·丁目·한자 숫자 丁目(上野三丁目) 앞까지가 동네 이름이다.
   private static final Pattern TOWN =
-      Pattern.compile("^([\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー々ヶ]+?)(?:[0-9]|丁目|\\s|,|$)");
+      Pattern.compile(
+          "^([\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー々ヶ]+?)"
+              + "(?:[0-9]|[一二三四五六七八九十]+丁目|丁目|\\s|,|$)");
   private static final Pattern STARTS_CJK =
       Pattern.compile("^[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}]");
 

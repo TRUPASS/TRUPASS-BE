@@ -19,6 +19,21 @@ class PlaceAreaNamesTest {
   }
 
   @Test
+  void 구부터_적힌_주소에서_동네_첫_글자를_도도부현이나_시로_보지_않는다() {
+    assertThat(PlaceAreaNames.townOf("渋谷区道玄坂2丁目29-1")).contains("道玄坂");
+    assertThat(PlaceAreaNames.townOf("中央区道修町2丁目")).contains("道修町");
+    assertThat(PlaceAreaNames.townOf("新宿区市谷田町1-1")).contains("市谷田町");
+    assertThat(PlaceAreaNames.townOf("東京都新宿区市谷加賀町1-1")).contains("市谷加賀町");
+    assertThat(PlaceAreaNames.townOf("福岡県福岡市中央区天神2丁目")).contains("天神");
+  }
+
+  @Test
+  void 한자_숫자_丁目_앞에서_자른다() {
+    assertThat(PlaceAreaNames.townOf("台東区上野三丁目")).contains("上野");
+    assertThat(PlaceAreaNames.townOf("中央区八丁堀3丁目")).contains("八丁堀");
+  }
+
+  @Test
   void 영문_주소나_빈_주소는_쓰지_않는다() {
     assertThat(PlaceAreaNames.townOf("1 Chome-12-13 Higashiueno")).isEmpty();
     assertThat(PlaceAreaNames.townOf("Kego, 2 Chome−14−1")).isEmpty();

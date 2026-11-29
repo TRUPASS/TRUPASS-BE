@@ -2,9 +2,12 @@ package com.trupass.core.domain.place.service;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -90,6 +93,32 @@ final class PlaceNameMatcher {
     if (key.codePointCount(0, key.length()) >= (cjk ? MIN_CJK : MIN_LATIN)) {
       keys.add(key);
     }
+  }
+
+  /**
+   * 서로 다른 장소(300m보다 떨어진 곳)가 함께 쓰는 이름. 체인점 이름("スターバックス コーヒー 上野恩賜公園店"과 "… アトレ上野店"의 지점명을 뗀 이름, 지점명 없는
+   * "ドトールコーヒーショップ" 여러 곳)이 여기에 든다. 이런 이름만 나온 글은 어느 지점을 말하는지 알 수 없어서 대조에 쓰지 않는다. 300m 안의 같은 이름은 출처마다
+   * 따로 들어온 같은 장소라 그대로 쓴다.
+   */
+  static Set<String> ambiguousKeys(List<PlaceCandidate> candidates) {
+    Map<String, List<PlaceCandidate>> byKey = new HashMap<>();
+    for (PlaceCandidate candidate : candidates) {
+      for (String key : keys(candidate.name(), candidate.nameAlt())) {
+        byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(candidate);
+      }
+    }
+    Set<String> ambiguous = new HashSet<>();
+    byKey.forEach((key, places) -> {
+      for (int i = 0; i < places.size() && !ambiguous.contains(key); i++) {
+        for (int j = i + 1; j < places.size(); j++) {
+          if (PlaceRanker.meters(places.get(i), places.get(j)) > PlaceRanker.DUPLICATE_METERS) {
+            ambiguous.add(key);
+            break;
+          }
+        }
+      }
+    });
+    return ambiguous;
   }
 
   /** 표기를 맞춘 글({@link #normalize})에 이름 중 하나가 들어 있으면 true. */

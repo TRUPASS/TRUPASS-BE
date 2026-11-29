@@ -121,6 +121,46 @@ class PlaceRankerTest {
   }
 
   @Test
+  void 쇼핑몰은_역_안에_서로_붙어_있어도_이름이_다르면_둘_다_남긴다() {
+    RankedPlace ecute =
+        PlaceRanker.rank(
+            place(
+                1,
+                "エキュート上野",
+                PlaceGroup.SHOPPING,
+                "shopping_mall",
+                35.7138,
+                139.7770,
+                256,
+                0.9,
+                1,
+                true),
+            2000,
+            List.of(),
+            false,
+            List.of());
+    RankedPlace atre =
+        PlaceRanker.rank(
+            place(
+                2,
+                "アトレ上野",
+                PlaceGroup.SHOPPING,
+                "shopping_mall",
+                35.7140,
+                139.7768,
+                285,
+                0.9,
+                1,
+                false),
+            2000,
+            List.of(),
+            false,
+            List.of());
+
+    assertThat(PlaceRanker.sortAndDedupe(List.of(ecute, atre))).hasSize(2);
+  }
+
+  @Test
   void 음식점은_같은_건물에_여러_가게가_있어서_이름이_다르면_둘_다_남긴다() {
     RankedPlace first =
         PlaceRanker.rank(

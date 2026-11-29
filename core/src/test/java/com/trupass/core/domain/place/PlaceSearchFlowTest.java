@@ -252,6 +252,31 @@ class PlaceSearchFlowTest {
         1,
         null,
         null);
+    // 쇼핑 1.5km 밖, 2km 안: 기본 범위에 2곳뿐이라 넓힌 범위에서 한 곳을 더 채운다(점수가 더 높아도 기본 범위 2곳을 버리지 않는다)
+    insert(
+        "s-shop-3",
+        "遠いデパート",
+        null,
+        "SHOPPING",
+        "department_store",
+        35.7288,
+        139.7792,
+        1.0,
+        3,
+        "https://dept.test",
+        null);
+    insert(
+        "s-shop-4",
+        "遠いモール",
+        null,
+        "SHOPPING",
+        "shopping_mall",
+        35.7297,
+        139.7792,
+        1.0,
+        3,
+        "https://mall.test",
+        null);
     // 다른 도시
     insert("s-fuk-1", "福岡市美術館", null, "SIGHT", "art_museum", 33.5869, 130.3792, 1.0, 2, null, null);
 
@@ -319,6 +344,11 @@ class PlaceSearchFlowTest {
                 "$.result.groups[2].places[*].name",
                 contains("博多ラーメン長浜や 上野店", "養老乃瀧", "ドトールコーヒーショップ")))
         .andExpect(jsonPath("$.result.groups[3].key").value("shopping"))
+        .andExpect(jsonPath("$.result.groups[3].sub").value("숙소 2km 이내"))
+        .andExpect(
+            jsonPath(
+                "$.result.groups[3].places[*].name",
+                org.hamcrest.Matchers.containsInAnyOrder("エキュート上野", "アトレ上野", "遠いデパート")))
         .andExpect(jsonPath("$.result.groups[*].places[*].name", not(hasItem("福岡市美術館"))))
         .andExpect(jsonPath("$.result.groups[*].places[*].name", not(hasItem("遠い食堂"))))
         // 근거: 타베로그는 링크만
@@ -377,6 +407,15 @@ class PlaceSearchFlowTest {
   }
 
   @Test
+  void 요청_낱말이_여럿이면_낱말마다_한_곳씩_먼저_넣는다() throws Exception {
+    search(REQUEST.replace("미술관과 건축물 탐방, 저녁은 조용한 식당", "미술관이랑 라멘"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.matchedKeywords", contains("미술관", "라멘")))
+        .andExpect(jsonPath("$.result.groups[0].places[*].name", hasItem("国立西洋美術館")))
+        .andExpect(jsonPath("$.result.groups[0].places[*].name", hasItem("博多ラーメン長浜や 上野店")));
+  }
+
+  @Test
   void 후기_검색이_실패한_장소는_후기_없이_두고_안내한다() throws Exception {
     willThrow(new GeneralException(PlaceErrorCode.REVIEW_SEARCH_FAILED))
         .given(reviewLinkClient)
@@ -417,6 +456,9 @@ class PlaceSearchFlowTest {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("PLACE400_1"));
     search(REQUEST.replace("35.7126", "91"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON400_1"));
+    search(REQUEST.replace("\"request\"", "\"queries\":[null],\"request\""))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("COMMON400_1"));
   }

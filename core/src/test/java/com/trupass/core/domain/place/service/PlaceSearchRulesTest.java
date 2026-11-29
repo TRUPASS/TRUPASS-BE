@@ -37,6 +37,40 @@ class PlaceSearchRulesTest {
   }
 
   @Test
+  void 긴_낱말을_먼저_찾고_찾은_구간은_다시_보지_않는다() {
+    assertThat(PlaceRequestKeywords.match("놀이공원 가고 싶어"))
+        .extracting(PlaceRequestKeywords.Keyword::word)
+        .containsExactly("놀이공원");
+    // 지명 속 낱말(신사이바시의 신사)은 잡지 않는다
+    assertThat(PlaceRequestKeywords.match("신사이바시에서 쇼핑"))
+        .extracting(PlaceRequestKeywords.Keyword::word)
+        .containsExactly("쇼핑");
+    // 뜻이 여럿인 "양식"은 표에 없다(건축 양식)
+    assertThat(PlaceRequestKeywords.match("일본 전통 건축 양식"))
+        .extracting(PlaceRequestKeywords.Keyword::word)
+        .containsExactly("건축");
+  }
+
+  @Test
+  void 분류는_밑줄로_나뉜_조각_단위로_맞춘다() {
+    var bar = PlaceRequestKeywords.match("술집").getFirst();
+    assertThat(bar.matches("sake_bar")).isTrue();
+    assertThat(bar.matches("bar")).isTrue();
+    assertThat(bar.matches("barbecue_restaurant")).isFalse();
+
+    var izakaya = PlaceRequestKeywords.match("이자카야").getFirst();
+    assertThat(izakaya.matches("sake_bar")).isTrue();
+    assertThat(izakaya.matches("pub")).isTrue();
+    assertThat(izakaya.matches("irish_pub")).isFalse();
+
+    var park = PlaceRequestKeywords.match("공원").getFirst();
+    assertThat(park.matches("park")).isTrue();
+    assertThat(park.matches("botanical_garden")).isTrue();
+    assertThat(park.matches("amusement_park")).isFalse();
+    assertThat(park.matches("beer_garden")).isFalse();
+  }
+
+  @Test
   void 타베로그_레딧_네이버_SNS_근거는_링크만_쓴다() {
     assertThat(PlaceSourcePolicy.usageOf("tabelog.com")).isEqualTo("LINK_ONLY");
     assertThat(PlaceSourcePolicy.usageOf("s.tabelog.com")).isEqualTo("LINK_ONLY");

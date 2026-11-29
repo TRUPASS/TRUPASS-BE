@@ -18,6 +18,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -319,10 +320,15 @@ public class PlaceSearchService {
       Map<GroupSpec, List<PlaceCandidate>> candidates,
       List<NumberedEvidence> evidence,
       List<Keyword> keywords) {
+    Set<String> ambiguous =
+        PlaceNameMatcher.ambiguousKeys(candidates.values().stream().flatMap(List::stream).toList());
     List<RankedPlace> ranked = new ArrayList<>();
     candidates.forEach((spec, places) -> {
       for (PlaceCandidate place : places) {
-        List<String> keys = PlaceNameMatcher.keys(place.name(), place.nameAlt());
+        List<String> keys =
+            PlaceNameMatcher.keys(place.name(), place.nameAlt()).stream()
+                .filter(key -> !ambiguous.contains(key))
+                .toList();
         List<Integer> evidenceNos = new ArrayList<>();
         boolean fromRequest = false;
         if (!keys.isEmpty()) {
@@ -350,12 +356,12 @@ public class PlaceSearchService {
     Set<Long> used = new HashSet<>();
     if (!requestText.isEmpty()) {
       // 요청에서 분류 낱말을 찾았으면 그 분류와 맞는 곳만, 못 찾았으면 요청 검색어 근거에 나온 곳을 넣는다.
-      List<RankedPlace> fit =
+      List<RankedPlace> matching =
           ranked.stream()
               .filter(
                   r -> keywords.isEmpty() ? r.requestEvidence() : !r.matchedKeywords().isEmpty())
-              .limit(perGroup)
               .toList();
+      List<RankedPlace> fit = fitPicks(matching, keywords, perGroup);
       fit.forEach(r -> used.add(r.place().id()));
       String sub =
           keywords.isEmpty()
@@ -379,7 +385,7 @@ public class PlaceSearchService {
               .limit(perGroup)
               .toList();
       if (picked.size() < perGroup) {
-        picked = within(pool, spec.widerRadius(), perGroup);
+        picked = fill(pool, picked, spec.widerRadius(), perGroup);
       }
       int radius =
           picked.stream().anyMatch(r -> r.place().distanceMeters() > spec.radius())
@@ -392,8 +398,42 @@ public class PlaceSearchService {
     return drafts;
   }
 
-  private static List<RankedPlace> within(List<RankedPlace> pool, int radius, int limit) {
-    return pool.stream().filter(r -> r.place().distanceMeters() <= radius).limit(limit).toList();
+  /**
+   * 요청 맞춤은 낱말마다 가장 점수 높은 곳을 한 곳씩 먼저 넣고, 남는 자리를 점수 순으로 채운다. "쇼핑하고 이자카야"에 쇼핑몰만 세 곳 나오지 않게 한다. 결과는 점수
+   * 순이다.
+   */
+  private static List<RankedPlace> fitPicks(
+      List<RankedPlace> matching, List<Keyword> keywords, int perGroup) {
+    Set<RankedPlace> picked = new LinkedHashSet<>();
+    for (Keyword keyword : keywords) {
+      if (picked.size() >= perGroup) {
+        break;
+      }
+      matching.stream()
+          .filter(r -> r.matchedKeywords().contains(keyword.word()) && !picked.contains(r))
+          .findFirst()
+          .ifPresent(picked::add);
+    }
+    for (RankedPlace r : matching) {
+      if (picked.size() >= perGroup) {
+        break;
+      }
+      picked.add(r);
+    }
+    return matching.stream().filter(picked::contains).toList();
+  }
+
+  /** 이미 고른 곳은 그대로 두고, 넓힌 범위 안에서 아직 고르지 않은 곳을 점수 순으로 모자란 만큼만 더한다. */
+  private static List<RankedPlace> fill(
+      List<RankedPlace> pool, List<RankedPlace> picked, int widerRadius, int limit) {
+    Set<Long> chosen = new HashSet<>();
+    picked.forEach(r -> chosen.add(r.place().id()));
+    pool.stream()
+        .filter(r -> !chosen.contains(r.place().id()))
+        .filter(r -> r.place().distanceMeters() <= widerRadius)
+        .limit(limit - picked.size())
+        .forEach(r -> chosen.add(r.place().id()));
+    return pool.stream().filter(r -> chosen.contains(r.place().id())).toList();
   }
 
   /** 고른 장소마다 "도시 장소 이름"으로 후기를 찾는다. 실패한 장소는 후기 없이 둔다. */

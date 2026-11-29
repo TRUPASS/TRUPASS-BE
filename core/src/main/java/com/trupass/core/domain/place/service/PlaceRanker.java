@@ -26,8 +26,9 @@ final class PlaceRanker {
   static final double DUPLICATE_METERS = 300;
 
   /**
-   * 명소·쇼핑은 이름이 달라도(일본어 "上野の森美術館"과 영어 "The Ueno Royal Museum") 같은 분류가 이 거리 안에 붙어 있으면 같은 장소로 본다. 미술관
-   * 안 조각(地獄の門)처럼 큰 장소 안의 작은 항목도 이렇게 빠진다. 음식점은 한 건물에 여러 가게가 있어 이 규칙을 쓰지 않는다.
+   * 명소는 이름이 달라도(일본어 "上野の森美術館"과 영어 "The Ueno Royal Museum") 같은 분류가 이 거리 안에 붙어 있으면 같은 장소로 본다. 미술관 안
+   * 조각(地獄の門)처럼 큰 장소 안의 작은 항목도 이렇게 빠진다. 음식점·쇼핑은 한 건물·한 역에 서로 다른 가게·쇼핑몰이 붙어 있어서(エキュート上野와 アトレ上野) 이 규칙을
+   * 쓰지 않는다.
    */
   static final double SAME_CATEGORY_METERS = 60;
 
@@ -118,8 +119,8 @@ final class PlaceRanker {
   private static boolean nextDoor(RankedPlace kept, RankedPlace candidate) {
     PlaceCandidate a = kept.place();
     PlaceCandidate b = candidate.place();
-    return a.group() == b.group()
-        && a.group() != PlaceGroup.FOOD
+    return a.group() == PlaceGroup.SIGHT
+        && b.group() == PlaceGroup.SIGHT
         && a.category() != null
         && a.category().equals(b.category())
         && meters(a, b) <= SAME_CATEGORY_METERS;

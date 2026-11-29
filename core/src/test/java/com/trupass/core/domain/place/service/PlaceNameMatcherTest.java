@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.trupass.core.domain.place.entity.enums.PlaceGroup;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -39,5 +40,38 @@ class PlaceNameMatcherTest {
                 keys, PlaceNameMatcher.normalize("The National Museum of Western Art, Tokyo")))
         .isTrue();
     assertThat(PlaceNameMatcher.mentioned(keys, PlaceNameMatcher.normalize("東京都美術館"))).isFalse();
+  }
+
+  @Test
+  void 멀리_떨어진_여러_지점이_함께_쓰는_체인_이름은_대조에_쓰지_않는다() {
+    PlaceCandidate park = candidate("スターバックス コーヒー 上野恩賜公園店", 35.7150, 139.7730);
+    PlaceCandidate atre = candidate("スターバックス コーヒー アトレ上野店", 35.7139, 139.7770);
+    PlaceCandidate okachimachi = candidate("スターバックス コーヒー 御徒町店", 35.7075, 139.7745);
+    // 같은 장소가 출처마다 따로 들어온 것(300m 안)은 그대로 쓴다
+    PlaceCandidate museumA = candidate("国立西洋美術館", 35.71540, 139.77580);
+    PlaceCandidate museumB = candidate("国立西洋美術館", 35.71545, 139.77585);
+
+    var ambiguous =
+        PlaceNameMatcher.ambiguousKeys(List.of(park, atre, okachimachi, museumA, museumB));
+
+    assertThat(ambiguous).contains("スターバックスコーヒー").doesNotContain("国立西洋美術館");
+    // 지점명까지 든 이름은 지점마다 달라서 그대로 쓴다
+    assertThat(ambiguous).doesNotContain("スターバックスコーヒー上野恩賜公園店");
+  }
+
+  private static PlaceCandidate candidate(String name, double lat, double lon) {
+    return new PlaceCandidate(
+        (long) name.hashCode(),
+        name,
+        null,
+        PlaceGroup.FOOD,
+        "coffee_shop",
+        lat,
+        lon,
+        100,
+        0.9,
+        1,
+        null,
+        null);
   }
 }
