@@ -73,7 +73,8 @@ public record TrupassProperties(
   /**
    * FE 주소. 둘을 합쳐서 연다.
    *
-   * @param allowedOrigins 운영 FE 주소({@code TRUPASS_CORS_ALLOWED_ORIGINS}). 환경 변수가 있으면 설정 파일 값을 통째로 덮는다.
+   * @param allowedOrigins 운영 FE 주소({@code TRUPASS_CORS_ALLOWED_ORIGINS}). 환경 변수가 있으면 설정 파일 값을 통째로
+   *     덮는다.
    * @param localOrigins local 프로필에서만 채운다. 이름이 달라서 {@code .env}의 {@code
    *     TRUPASS_CORS_ALLOWED_ORIGINS}가 비어 있거나 운영 주소만 있어도 로컬 FE(5173)가 막히지 않는다.
    */
