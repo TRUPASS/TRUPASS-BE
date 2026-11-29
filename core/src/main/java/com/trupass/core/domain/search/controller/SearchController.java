@@ -112,11 +112,14 @@ public class SearchController {
               + "숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그 항공의 숙소 1순위이고 GET …/combination 으로 읽는다. "
               + "더 둘러볼 후보는 moreFlights(항공 4순위부터 최대 10건)와 항공마다 moreStays(숙소 4순위부터 최대 7곳)에 있다. "
               + "더보기는 태그가 없고 요청 조건에 가까운 순서이며, 후보가 모자라면 빈 배열이다. 더보기 항공·숙소도 PUT …/combination 으로 고를 수 있다. "
-              + "airlineName 은 판매 항공사가 아니라 실제로 운항하는 항공사다. "
+              + "airlineCode · airlineName 은 판매 항공사가 아니라 실제로 운항하는 항공사다. "
+              + "공급사가 운항 항공사를 주지 않으면 편명 항공사, 편명 항공사도 모르면 판매 항공사다. "
               + "tags 는 화면에 그대로 쓰는 문구(\"추천\" · \"최저가\")다. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
               + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 수정 요청으로 만든 버전에서는 앞 버전 추천(항공 1–3순위의 숙소 1–3순위)에 없던 호텔의 isNew 가 true 다. "
               + "isNew 는 추천 자리에서만 판단해서 더보기(moreFlights 의 숙소 · moreStays)는 null 이다. "
-              + "검색이 끝나기 전에는 flights 가 비어 있다. 금액은 모두 원 단위 정수다(테스트 데이터라 실제 판매가가 아니다).")
+              + "검색이 끝나기 전에는 flights 가 비어 있다. 금액은 모두 원 단위 정수다. "
+              + "출처마다 요금 성격이 달라서(Duffel · LiteAPI 는 테스트 요금이라 실제 판매가가 아니고, "
+              + "Kiwi.com · 마이리얼트립은 조회 시점의 참고 가격) 결과에 들어간 출처의 안내를 dataNotice 에 준다.")
   public ApiResponse<SearchResDTO.Offers> offers(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.offers(userId, searchId, versionNo));

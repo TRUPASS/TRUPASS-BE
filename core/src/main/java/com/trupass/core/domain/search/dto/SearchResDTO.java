@@ -291,8 +291,8 @@ public final class SearchResDTO {
    *
    * @param rank 1부터. 1이 요청에 가장 가깝다. 추천은 1–3, 더보기는 4부터.
    * @param source 요금 조회처 이름(예: "Duffel").
-   * @param airlineCode 화면에 보여 줄 항공사 코드. 판매 항공사가 아니라 실제로 운항하는 항공사다(예: Hahn Air가 판 제주항공 편은 "7C"). 모르면
-   *     null.
+   * @param airlineCode 화면에 보여 줄 항공사 코드. 판매 항공사가 아니라 실제로 운항하는 항공사다(예: Hahn Air가 판 제주항공 편은 "7C").
+   *     공급사가 운항 항공사를 주지 않으면 편명 항공사, 편명 항공사도 모르면 판매 항공사다. 그것도 모르면 null.
    * @param airlineName 화면에 보여 줄 항공사 이름. {@code airlineCode}와 같은 항공사다.
    * @param priceAmount 원화 금액(고정 환율로 바꾼 값).
    * @param baggage 위탁 수하물 한 줄(예: "위탁 수하물 1개 포함"). 모르면 null.

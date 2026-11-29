@@ -9,7 +9,8 @@ import java.util.List;
 /**
  * 검색 client가 돌려주는 offer. 소스와 상관없는 모양이다. 금액은 소스가 준 통화 그대로 두고, 원화 환산은 service가 한다.
  *
- * <p>테스트·샌드박스 데이터라 가격은 실제 판매가가 아니다.
+ * <p>가격으로 바로 예약할 수는 없다. Duffel 테스트 모드·LiteAPI 샌드박스는 테스트 요금이라 실제 판매가가 아니고, Kiwi.com·마이리얼트립은 조회 시점의
+ * 참고 가격이다.
  */
 public final class SearchClientResDTO {
   private SearchClientResDTO() {}
