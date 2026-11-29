@@ -8,6 +8,7 @@ import com.trupass.core.domain.payment.dto.PaymentMethodResDTO;
 import com.trupass.core.domain.payment.entity.PaymentCustomer;
 import com.trupass.core.domain.payment.entity.PaymentMethod;
 import com.trupass.core.domain.payment.entity.enums.CardType;
+import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
 import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
@@ -60,6 +61,19 @@ public class PaymentMethodService {
               .map(PaymentCustomer::getCustomerKey)
               .orElseThrow();
         });
+  }
+
+  /** 내 카드 목록과 고객 키. 삭제한 카드는 빼고 최근 등록 순으로 준다. 고객 키가 아직 없으면 이때 만든다(여러 번 불러도 같은 값이다). */
+  public PaymentMethodResDTO.PaymentMethods list(Long userId) {
+    String customerKey = customerKey(userId);
+    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다.
+    var paymentMethods =
+        paymentMethodRepository
+            .findAllByUserIdAndStatusOrderByIdDesc(userId, PaymentMethodStatus.ACTIVE)
+            .stream()
+            .map(paymentMethod -> PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false))
+            .toList();
+    return new PaymentMethodResDTO.PaymentMethods(customerKey, paymentMethods);
   }
 
   /**

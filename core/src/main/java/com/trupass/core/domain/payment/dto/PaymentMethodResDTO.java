@@ -5,6 +5,7 @@ import com.trupass.core.domain.payment.entity.enums.CardType;
 import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
+import java.util.List;
 
 public final class PaymentMethodResDTO {
   private PaymentMethodResDTO() {}
@@ -34,4 +35,13 @@ public final class PaymentMethodResDTO {
           paymentMethod.getCreatedAt());
     }
   }
+
+  /**
+   * {@code GET /payment-methods}. 등록한 카드 목록과 카드 등록창을 열 때 쓰는 고객 키.
+   *
+   * @param paymentMethods 삭제한 카드는 빼고 최근 등록 순. 없으면 빈 배열.
+   */
+  public record PaymentMethods(
+      @Schema(description = "PG 카드 등록창에 넘기는 고객 키. 등록 요청에 다시 보낸다") String customerKey,
+      List<PaymentMethodInfo> paymentMethods) {}
 }
