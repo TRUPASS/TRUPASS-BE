@@ -31,7 +31,42 @@ public final class SearchClientResDTO {
       Money price,
       Instant expiresAt,
       List<FlightSlice> slices,
-      Integer checkedBags) {}
+      Integer checkedBags) {
+
+    /**
+     * 화면에 보여 줄 항공사. 가는 편 첫 구간의 운항 항공사 → 편명 항공사 → 판매 항공사({@code owner}) 순으로 고른다.
+     *
+     * <p>판매 항공사는 표 값을 받는 회사라 실제로 타는 비행기와 다를 수 있다(예: Hahn Air가 파는 제주항공 편). Duffel 표시 규칙도 운항·편명 항공사를
+     * 보여 주라고 한다. 코드가 판매 항공사와 같으면 이름은 판매 항공사 이름을 쓴다.
+     */
+    public Carrier displayCarrier() {
+      FlightSegment first =
+          slices == null || slices.isEmpty() || slices.get(0).segments().isEmpty()
+              ? null
+              : slices.get(0).segments().get(0);
+      if (first != null && hasText(first.operatingCarrierCode())) {
+        return carrier(first.operatingCarrierCode(), first.operatingCarrierName());
+      }
+      if (first != null && hasText(first.carrierCode())) {
+        return carrier(first.carrierCode(), first.carrierName());
+      }
+      return new Carrier(ownerCode, ownerName);
+    }
+
+    private Carrier carrier(String code, String name) {
+      if (code.equals(ownerCode) && hasText(ownerName)) {
+        return new Carrier(code, ownerName);
+      }
+      return new Carrier(code, hasText(name) ? name : code);
+    }
+
+    private static boolean hasText(String value) {
+      return value != null && !value.isBlank();
+    }
+  }
+
+  /** 항공사 코드(IATA 2자)와 이름. */
+  public record Carrier(String code, String name) {}
 
   /**
    * 편도 하나.
@@ -55,15 +90,50 @@ public final class SearchClientResDTO {
   /**
    * 실제로 타는 비행기 하나.
    *
-   * @param flightNumber 판매 항공사 코드 + 편명(예: {@code NH862}).
+   * @param flightNumber 편명 항공사 코드 + 편명(예: {@code NH862}).
+   * @param carrierCode 편명 항공사(marketing carrier) 코드.
+   * @param carrierName 편명 항공사 이름.
+   * @param operatingCarrierCode 운항 항공사 코드. 소스가 주지 않으면 {@code null}이고, 그때는 편명 항공사가 운항한다고 본다.
+   * @param operatingCarrierName 운항 항공사 이름. 모르면 {@code null}.
    */
   public record FlightSegment(
       String flightNumber,
+      String carrierCode,
       String carrierName,
+      String operatingCarrierCode,
+      String operatingCarrierName,
       String originAirport,
       String destinationAirport,
       LocalDateTime departingAt,
-      LocalDateTime arrivingAt) {}
+      LocalDateTime arrivingAt) {
+
+    /** 운항 항공사를 모를 때. 편명 항공사 코드는 편명 앞 두 글자로 둔다. */
+    public FlightSegment(
+        String flightNumber,
+        String carrierName,
+        String originAirport,
+        String destinationAirport,
+        LocalDateTime departingAt,
+        LocalDateTime arrivingAt) {
+      this(
+          flightNumber,
+          flightNumber != null && flightNumber.length() > 2 ? flightNumber.substring(0, 2) : null,
+          carrierName,
+          null,
+          null,
+          originAirport,
+          destinationAirport,
+          departingAt,
+          arrivingAt);
+    }
+
+    /** 실제로 비행기를 띄우는 항공사 코드. 운항 항공사를 모르면 편명 항공사 코드다. */
+    public String operatorCode() {
+      return operatingCarrierCode != null && !operatingCarrierCode.isBlank()
+          ? operatingCarrierCode
+          : carrierCode;
+    }
+  }
 
   /**
    * 숙소 offer 하나(호텔 + 가장 싼 객실).

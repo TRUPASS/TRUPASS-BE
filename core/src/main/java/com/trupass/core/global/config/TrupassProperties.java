@@ -101,13 +101,17 @@ public record TrupassProperties(
    *
    * @param krwRates 통화별 1단위의 원화 값(예: {@code USD: 1400}). MVP는 설정 파일의 고정 환율을 쓴다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 외부 API·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
+   * @param kiwi Duffel과 함께 부르는 항공 공급사. 기본은 꺼짐.
+   * @param myrealtrip Duffel·LiteAPI와 함께 부르는 항공·숙소 공급사. 기본은 꺼짐.
    */
   public record Search(
       @DefaultValue Duffel duffel,
       @DefaultValue LiteApi liteapi,
       @DefaultValue("20s") Duration readTimeout,
       Map<String, BigDecimal> krwRates,
-      @DefaultValue("30") int dailyLimit) {
+      @DefaultValue("30") int dailyLimit,
+      @DefaultValue Kiwi kiwi,
+      @DefaultValue MyRealTrip myrealtrip) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
@@ -121,6 +125,28 @@ public record TrupassProperties(
   public record LiteApi(
       @DefaultValue("https://api.liteapi.travel/v3.0") String baseUrl,
       @DefaultValue("") String apiKey) {}
+
+  /**
+   * Kiwi.com 항공 검색 MCP 서버. 키 없이 쓸 수 있지만 약관상 서면 허가 없이 상업적으로 쓸 수 없어서 개발·데모에서만 켠다.
+   *
+   * @param timeout 응답 대기 시간. 실측 p95가 8초 안팎이다.
+   */
+  public record Kiwi(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://mcp.kiwi.com") String baseUrl,
+      @DefaultValue("10s") Duration timeout) {}
+
+  /**
+   * 마이리얼트립 MCP 서버(항공·숙소, 원화). 키 없이 쓸 수 있지만 약관상 서면 허가가 필요해서 개발·데모에서만 켠다.
+   *
+   * @param requestsPerMinute 도구 하나를 1분에 부르는 최대 횟수. 서버 한도(도구별 분당 5회)를 모든 사용자가 나눠 쓰므로 그보다 작게 둔다. 넘으면
+   *     그 공급사만 건너뛴다.
+   */
+  public record MyRealTrip(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://mcp-servers.myrealtrip.com") String baseUrl,
+      @DefaultValue("10s") Duration timeout,
+      @DefaultValue("4") int requestsPerMinute) {}
 
   /** 로그인·토큰 설정. */
   public record Auth(@DefaultValue Google google, @DefaultValue Jwt jwt) {}
