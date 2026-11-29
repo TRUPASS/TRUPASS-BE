@@ -64,6 +64,8 @@ trupass:
     audit: localfile # localfile | s3
     flight-search: duffel # duffel
     stay-search: liteapi # liteapi
+    place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
+    review-link: mock # mock | kakao (장소 추천 화면의 표시 전용 후기)
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
     agent-base-url: ${AGENT_BASE_URL:http://localhost:8001}
@@ -82,6 +84,18 @@ trupass:
       USD: 1400
     # 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 0이면 제한 없음.
     daily-limit: ${TRUPASS_SEARCH_DAILY_LIMIT:30}
+  # 장소 추천 검색 (domain/place). 키·주소가 비어 있으면 그 엔진만 못 쓰고, 장소 데이터만으로 결과를 낸다.
+  places:
+    read-timeout: 8s
+    searxng:
+      # 로컬: docker compose -f infra/docker-compose.yml --profile search up -d searxng
+      base-url: ${SEARXNG_BASE_URL:}
+    tavily:
+      api-key: ${TAVILY_API_KEY:}
+    exa:
+      api-key: ${EXA_API_KEY:}
+    kakao:
+      rest-api-key: ${KAKAO_REST_API_KEY:}
   http:
     connect-timeout: 2s
     read-timeout: 5s

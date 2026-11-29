@@ -7,6 +7,7 @@ springdoc = "3.2.0"
 archunit = "1.5.1"
 spotless = "8.11.0"
 google-java-format = "2.0.0"
+jsoup = "1.24.1"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -23,6 +24,8 @@ spring-boot-starter-data-redis = { module = "org.springframework.boot:spring-boo
 flyway-database-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql = { module = "org.postgresql:postgresql" }
 springdoc-openapi-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
+# 후기 썸네일(원문 og:image)과 검색 결과의 HTML 태그 정리
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
