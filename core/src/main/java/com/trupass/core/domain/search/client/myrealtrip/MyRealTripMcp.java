@@ -82,7 +82,7 @@ public class MyRealTripMcp {
   public Optional<JsonNode> callTool(
       String tool, Map<String, Object> arguments, BaseErrorCode failure) {
     ToolWindow window = windows.computeIfAbsent(tool, name -> new ToolWindow());
-    String skipReason = window.acquire(clock.instant(), requestsPerMinute);
+    String skipReason = window.acquire(clock, requestsPerMinute);
     if (skipReason != null) {
       log.warn("myrealtrip {} skipped: {}", tool, skipReason);
       return Optional.empty();
@@ -293,8 +293,12 @@ public class MyRealTripMcp {
     private final Deque<Instant> calls = new ArrayDeque<>();
     private Instant blockedUntil = Instant.MIN;
 
-    /** 불러도 되면 호출 시각을 남기고 {@code null}, 아니면 건너뛰는 이유. */
-    synchronized String acquire(Instant now, int limit) {
+    /**
+     * 불러도 되면 호출 시각을 남기고 {@code null}, 아니면 건너뛰는 이유. 시각은 잠금 안에서 읽는다. 잠금을 기다리는 동안 시각이 지나도 실제로 허락한 시각이
+     * 남고, 남긴 시각이 순서대로 쌓인다.
+     */
+    synchronized String acquire(Clock clock, int limit) {
+      Instant now = clock.instant();
       if (now.isBefore(blockedUntil)) {
         return "server rate limit until " + blockedUntil;
       }
