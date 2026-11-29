@@ -319,8 +319,9 @@ class ResultRankerTest {
 
     StayRanking most =
         ranker.rankStays(offers, flight, null, null, Set.of("H1", "H2", "H3", "H4"), notes);
-    assertThat(most.top()).extracting(c -> c.offer().hotelId()).containsExactly("H5", "H1", "H2");
-    assertThat(most.more()).extracting(c -> c.offer().hotelId()).containsExactly("H3", "H4");
+    // 평점 자리 2곳 중 하나는 새 숙소 H5가 썼다. 다시 넣는 숙소에서는 평점 1위 H1, 그다음은 가장 싼 H4다.
+    assertThat(most.top()).extracting(c -> c.offer().hotelId()).containsExactly("H5", "H1", "H4");
+    assertThat(most.more()).extracting(c -> c.offer().hotelId()).containsExactly("H2", "H3");
     assertThat(notes).isEmpty();
   }
 
@@ -340,6 +341,25 @@ class ResultRankerTest {
         .extracting(c -> c.offer().hotelId())
         .containsExactly("H4", "H2", "H3");
     assertThat(ranking.more()).extracting(c -> c.offer().hotelId()).containsExactly("H1");
+  }
+
+  @Test
+  void 예산을_말하지_않아도_겹치지_않으려고_지나치게_비싼_숙소를_추천하지는_않는다() {
+    List<StayOffer> offers =
+        List.of(
+            stay("H1", 100_000, 9.0, 100),
+            stay("H2", 110_000, 8.5, 100),
+            stay("H3", 120_000, 8.0, 100),
+            stay("H4", 1_000_000, 9.5, 100)); // 중앙값(115,000원)의 2배가 넘음
+
+    StayRanking ranking =
+        ranker.rankStays(offers, Money.krw(140_000), null, null, Set.of("H1", "H2", "H3"), notes);
+
+    // 앞 항공과 모두 겹쳐도 먼저 볼 곳에서 고른다. 비싼 곳은 더보기에서 볼 수 있다.
+    assertThat(ranking.top())
+        .extracting(c -> c.offer().hotelId())
+        .containsExactly("H1", "H2", "H3");
+    assertThat(ranking.more()).extracting(c -> c.offer().hotelId()).containsExactly("H4");
   }
 
   @Test

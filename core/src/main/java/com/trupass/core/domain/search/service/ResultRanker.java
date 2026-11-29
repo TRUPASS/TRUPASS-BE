@@ -625,7 +625,12 @@ public class ResultRanker {
    *
    * <p>추천 1–{@value #STAY_RANKS}순위는 평점 1위, 평점 2위, 남은 곳 중 가장 싼 곳이다. 먼저 볼 곳(항공 포함 예산 안, 예산이 없으면 가격이
    * 중앙값의 {@value #NO_BUDGET_PRICE_FACTOR}배 이하)에서 고르고 모자라면 나머지에서 싼 순으로 채운다. 어느 쪽이든 {@code
-   * excludedHotels}(앞 항공들이 추천한 숙소)를 빼고 먼저 고르고, 그래도 모자라면 다시 넣는다. 예산은 다양성보다 앞선다.
+   * excludedHotels}(앞 항공들이 추천한 숙소)를 빼고 먼저 고르고, 그래도 모자라면 다시 넣는다. 평점 자리 {@value #RATED_STAYS}곳은 추천 목록
+   * 전체에서 센다. 새 숙소에서 평점 자리를 쓴 만큼, 다시 넣는 숙소에서는 싼 곳을 고른다.
+   *
+   * <p>먼저 볼 곳이 다양성보다 앞선다. 예산을 말했든 안 했든, 앞 항공과 겹치지 않으려고 예산을 넘거나 지나치게 비싼 곳을 추천하지는 않는다. 그러면 사용자가 말한
+   * 예산이나 가성비를 어기게 되기 때문이다. 겹친 숙소 대신 들어갈 수 있었던 곳은 더보기에 남는다. 숙소는 일정마다 최대 200곳을 찾아서(도쿄는 120곳 안팎), 먼저 볼
+   * 곳 안에서도 보통은 겹치지 않게 고를 수 있다.
    *
    * <p>더보기는 추천 3곳을 뺀 나머지 최대 {@value #MORE_STAYS}곳이다. 먼저 볼 곳은 평점 순, 나머지는 싼 순이다.
    *
@@ -679,8 +684,12 @@ public class ResultRanker {
 
     Predicate<StayChoice> fresh = c -> !excludedHotels.contains(c.offer().hotelId());
     List<StayChoice> top = new ArrayList<>();
-    top.addAll(ratedThenCheapest(filter(preferred, fresh), STAY_RANKS));
-    top.addAll(ratedThenCheapest(filter(preferred, fresh.negate()), STAY_RANKS - top.size()));
+    List<StayChoice> freshPreferred =
+        ratedThenCheapest(filter(preferred, fresh), STAY_RANKS, RATED_STAYS);
+    top.addAll(freshPreferred);
+    int ratedLeft = RATED_STAYS - Math.min(RATED_STAYS, freshPreferred.size());
+    top.addAll(
+        ratedThenCheapest(filter(preferred, fresh.negate()), STAY_RANKS - top.size(), ratedLeft));
     top.addAll(cheapest(filter(rest, fresh), STAY_RANKS - top.size()));
     top.addAll(cheapest(filter(rest, fresh.negate()), STAY_RANKS - top.size()));
 
@@ -723,13 +732,17 @@ public class ResultRanker {
     return prices.length % 2 == 1 ? prices[middle] : (prices[middle - 1] + prices[middle]) / 2;
   }
 
-  /** 평점 1·2위, 남은 곳 중 가장 싼 곳 순으로 최대 {@code limit}곳. */
-  private static List<StayChoice> ratedThenCheapest(List<StayChoice> choices, int limit) {
+  /**
+   * 평점 높은 곳 최대 {@code ratedSlots}곳, 남은 곳 중 싼 곳 순으로 최대 {@code limit}곳. 평점으로 고른 곳이 앞에 오므로, 고른 곳 중 평점
+   * 자리를 쓴 곳은 {@code min(ratedSlots, 결과 수)}곳이다.
+   */
+  private static List<StayChoice> ratedThenCheapest(
+      List<StayChoice> choices, int limit, int ratedSlots) {
     if (limit <= 0) {
       return List.of();
     }
     Set<StayChoice> picked = new LinkedHashSet<>();
-    choices.stream().sorted(BY_RATING).limit(Math.min(RATED_STAYS, limit)).forEach(picked::add);
+    choices.stream().sorted(BY_RATING).limit(Math.min(ratedSlots, limit)).forEach(picked::add);
     choices.stream()
         .sorted(BY_PRICE)
         .filter(c -> !picked.contains(c))
