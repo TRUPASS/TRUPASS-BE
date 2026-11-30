@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -242,34 +243,65 @@ public class PlaceSearchService {
     }
   }
 
+  /**
+   * 묶음마다 기본 범위 안과, 넓힌 범위의 바깥 고리를 따로 읽어 합친다. 한 번에 넓힌 범위로 읽으면 바깥 고리의 점수 높은 장소가 {@code loadLimit}을 채워
+   * 가까운 곳이 빠질 수 있다.
+   */
   private Map<GroupSpec, List<PlaceCandidate>> loadCandidates(
       String cityCode, PlaceReqDTO.DevSearch request) {
     double lat = request.latitude();
     double lon = request.longitude();
     Map<GroupSpec, List<PlaceCandidate>> candidates = new LinkedHashMap<>();
     for (GroupSpec spec : SPECS) {
-      double radius = spec.widerRadius();
-      double latDelta = radius / 111_320.0;
-      double lonDelta = radius / (111_320.0 * Math.max(0.01, Math.cos(Math.toRadians(lat))));
-      candidates.put(
-          spec,
-          placeRepository
-              .findNearby(
-                  cityCode,
-                  spec.group().name(),
-                  lat,
-                  lon,
-                  lat - latDelta,
-                  lat + latDelta,
-                  lon - lonDelta,
-                  lon + lonDelta,
-                  radius,
-                  spec.loadLimit())
-              .stream()
-              .map(PlaceCandidate::of)
-              .toList());
+      List<PlaceCandidate> places = new ArrayList<>();
+      places.addAll(nearby(cityCode, spec, lat, lon, -1, spec.radius()));
+      places.addAll(nearby(cityCode, spec, lat, lon, spec.radius(), spec.widerRadius()));
+      candidates.put(spec, places);
     }
     return candidates;
+  }
+
+  private List<PlaceCandidate> nearby(
+      String cityCode, GroupSpec spec, double lat, double lon, double minRadius, double radius) {
+    double latDelta = radius / 111_320.0;
+    double lonDelta = radius / (111_320.0 * Math.max(0.01, Math.cos(Math.toRadians(lat))));
+    return placeRepository
+        .findNearby(
+            cityCode,
+            spec.group().name(),
+            lat,
+            lon,
+            lat - latDelta,
+            lat + latDelta,
+            lon - lonDelta,
+            lon + lonDelta,
+            minRadius,
+            radius,
+            spec.loadLimit())
+        .stream()
+        .map(PlaceCandidate::of)
+        .toList();
+  }
+
+  /**
+   * 응답에 넣을 근거. {@code LINK_ONLY}(타베로그·레딧·네이버·SNS)는 제목과 링크만 내보내고 발췌와 이미지는 비운다. 이름 대조에는 원래 발췌를 그대로
+   * 쓴다({@link #numberEvidence}).
+   */
+  private static PlaceResDTO.Evidence evidence(
+      int no, PlaceClientResDTO.WebDocument document, String query) {
+    String usage = PlaceSourcePolicy.usageOf(document.siteName());
+    boolean linkOnly = PlaceSourcePolicy.LINK_ONLY.equals(usage);
+    return new PlaceResDTO.Evidence(
+        no,
+        document.url(),
+        document.title(),
+        linkOnly ? null : document.snippet(),
+        document.siteName(),
+        linkOnly ? null : document.imageUrl(),
+        document.publishedAt(),
+        document.engine(),
+        query,
+        usage);
   }
 
   /** 근거에 번호를 붙인다(1부터). 같은 주소는 처음 나온 것만 남긴다. */
@@ -283,17 +315,7 @@ public class PlaceSearchService {
         }
         numbered.add(
             new NumberedEvidence(
-                new PlaceResDTO.Evidence(
-                    numbered.size() + 1,
-                    document.url(),
-                    document.title(),
-                    document.snippet(),
-                    document.siteName(),
-                    document.imageUrl(),
-                    document.publishedAt(),
-                    document.engine(),
-                    outcome.query().text(),
-                    PlaceSourcePolicy.usageOf(document.siteName())),
+                evidence(numbered.size() + 1, document, outcome.query().text()),
                 PlaceNameMatcher.normalize(
                     nullToEmpty(document.title()) + " " + nullToEmpty(document.snippet())),
                 outcome.query().fromRequest()));
@@ -557,7 +579,9 @@ public class PlaceSearchService {
     if (meters < 1000) {
       return meters + "m";
     }
-    return meters % 1000 == 0 ? meters / 1000 + "km" : String.format("%.1fkm", meters / 1000.0);
+    return meters % 1000 == 0
+        ? meters / 1000 + "km"
+        : String.format(Locale.ROOT, "%.1fkm", meters / 1000.0);
   }
 
   private static String shorten(String text) {

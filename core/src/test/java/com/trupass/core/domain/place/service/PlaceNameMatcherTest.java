@@ -12,6 +12,8 @@ class PlaceNameMatcherTest {
   void 전각_반각과_공백_문장부호를_맞춘다() {
     assertThat(PlaceNameMatcher.normalize("ＡＢＣ　Museum・東京")).isEqualTo("abcmuseum東京");
     assertThat(PlaceNameMatcher.normalize("「国立西洋美術館」へ")).isEqualTo("国立西洋美術館へ");
+    assertThat(PlaceNameMatcher.normalize("Ueno—Royal Museum")).isEqualTo("uenoroyalmuseum");
+    assertThat(PlaceNameMatcher.normalize("“上野”〜公園｜Ueno")).isEqualTo("上野公園ueno");
     assertThat(PlaceNameMatcher.normalize(null)).isEmpty();
   }
 

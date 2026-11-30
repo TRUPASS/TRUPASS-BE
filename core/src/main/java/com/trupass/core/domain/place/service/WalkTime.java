@@ -1,5 +1,7 @@
 package com.trupass.core.domain.place.service;
 
+import java.util.Locale;
+
 /**
  * 직선거리로 도보 시간을 어림한다. 실제 길은 직선보다 길어서 1.3배로 보고, 걷는 속도는 분당 80m로 잡는다(부동산 표기 기준).
  *
@@ -27,7 +29,7 @@ public final class WalkTime {
     if (rounded < 1000) {
       return rounded + "m";
     }
-    return String.format("%.1fkm", rounded / 1000.0);
+    return String.format(Locale.ROOT, "%.1fkm", rounded / 1000.0);
   }
 
   /** "도보 6분" */

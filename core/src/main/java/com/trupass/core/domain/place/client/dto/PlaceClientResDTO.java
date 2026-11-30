@@ -13,7 +13,7 @@ import java.util.Locale;
 public final class PlaceClientResDTO {
   private PlaceClientResDTO() {}
 
-  /** 주소의 호스트({@code www.} 제외). 잘못된 주소면 {@code null}. */
+  /** 주소의 호스트({@code www.}와 끝의 점 제외). 잘못된 주소면 {@code null}. */
   public static String hostOf(String url) {
     if (url == null || url.isBlank()) {
       return null;
@@ -24,6 +24,10 @@ public final class PlaceClientResDTO {
         return null;
       }
       host = host.toLowerCase(Locale.ROOT);
+      // 끝의 점(FQDN 표기, tabelog.com.)을 뗀다. 남겨 두면 도메인 비교에서 다른 호스트로 보인다.
+      while (host.endsWith(".")) {
+        host = host.substring(0, host.length() - 1);
+      }
       return host.startsWith("www.") ? host.substring(4) : host;
     } catch (IllegalArgumentException e) {
       return null;

@@ -131,9 +131,9 @@ controller가 repository·client를 직접 부르거나, client 구현체를 다
 1. core를 한 번 띄워 Flyway V8(`places`)을 적용한 뒤, 장소 데이터를 넣는다(키 없음, 세 도시 합쳐 30초 안팎).
 
 ```bash
-cd tools/place-ingest && uv sync
-set -a; source ../../.env; set +a
-uv run place-ingest --city TYO --city OSA --city FUK
+# 괄호(서브셸) 안에서 실행해 끝나도 레포 루트에 남는다
+(cd tools/place-ingest && uv sync && set -a && source ../../.env && set +a \
+  && uv run place-ingest --city TYO --city OSA --city FUK)
 ```
 
 2. 웹 근거 엔진을 고른다. 키 없이 쓰려면 SearXNG를 띄운다.

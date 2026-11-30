@@ -33,6 +33,9 @@ _UPDATE_LIST = ", ".join(f"{f} = EXCLUDED.{f}" for f in _FIELDS if f != "source_
 def replace_city(dsn: str, city_code: str, release: str, rows: Iterable[PlaceRow]) -> tuple[int, int]:
     """(넣거나 바꾼 행 수, 지운 행 수)를 돌려준다."""
     with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        # 같은 도시를 동시에 적재하면 서로의 미커밋 행을 못 봐서 두 릴리스가 섞인다.
+        # 도시마다 트랜잭션 잠금으로 줄 세운다(커밋·롤백 때 풀림).
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"places:{city_code}",))
         # CREATE TABLE AS는 제약(NOT NULL, identity)을 가져오지 않아 넣을 칸만 가진 빈 임시 테이블이 된다.
         cur.execute(f"CREATE TEMP TABLE places_load ON COMMIT DROP AS SELECT {_COLUMN_LIST} FROM places WITH NO DATA")
         with cur.copy(f"COPY places_load ({_COLUMN_LIST}) FROM STDIN") as copy:

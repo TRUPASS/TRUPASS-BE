@@ -32,9 +32,13 @@ final class PlaceSourcePolicy {
 
   private PlaceSourcePolicy() {}
 
-  static String usageOf(String host) {
-    if (host == null) {
+  static String usageOf(String rawHost) {
+    if (rawHost == null) {
       return LINK_ONLY;
+    }
+    String host = rawHost.toLowerCase(java.util.Locale.ROOT);
+    while (host.endsWith(".")) {
+      host = host.substring(0, host.length() - 1);
     }
     for (String domain : LINK_ONLY_DOMAINS) {
       if (host.equals(domain) || host.endsWith("." + domain)) {

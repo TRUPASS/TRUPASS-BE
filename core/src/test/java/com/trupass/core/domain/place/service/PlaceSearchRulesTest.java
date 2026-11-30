@@ -21,6 +21,18 @@ class PlaceSearchRulesTest {
   }
 
   @Test
+  void 거리_표기는_JVM_로캘과_상관없이_점을_쓴다() {
+    java.util.Locale original = java.util.Locale.getDefault();
+    try {
+      java.util.Locale.setDefault(java.util.Locale.FRANCE);
+      assertThat(WalkTime.distanceText(1234)).isEqualTo("1.2km");
+      assertThat(PlaceSearchService.km(1500)).isEqualTo("1.5km");
+    } finally {
+      java.util.Locale.setDefault(original);
+    }
+  }
+
+  @Test
   void 요청_문장에서_분류_낱말과_일본어_검색어를_찾는다() {
     var keywords = PlaceRequestKeywords.match("미술관과 건축물 탐방, 저녁은 조용한 라멘집");
 
@@ -63,6 +75,10 @@ class PlaceSearchRulesTest {
     assertThat(izakaya.matches("pub")).isTrue();
     assertThat(izakaya.matches("irish_pub")).isFalse();
 
+    var shrine = PlaceRequestKeywords.match("신사 추천").getFirst();
+    assertThat(shrine.matches("shinto_shrine")).isTrue();
+    assertThat(shrine.matches("christian_place_of_worship")).isFalse();
+
     var park = PlaceRequestKeywords.match("공원").getFirst();
     assertThat(park.matches("park")).isTrue();
     assertThat(park.matches("botanical_garden")).isTrue();
@@ -78,6 +94,12 @@ class PlaceSearchRulesTest {
     assertThat(PlaceSourcePolicy.usageOf("reddit.com")).isEqualTo("LINK_ONLY");
     assertThat(PlaceSourcePolicy.usageOf("instagram.com")).isEqualTo("LINK_ONLY");
     assertThat(PlaceSourcePolicy.usageOf(null)).isEqualTo("LINK_ONLY");
+    // 끝에 점이 붙은 호스트(FQDN 표기)도 같은 도메인으로 본다
+    assertThat(PlaceSourcePolicy.usageOf("tabelog.com.")).isEqualTo("LINK_ONLY");
+    assertThat(
+            com.trupass.core.domain.place.client.dto.PlaceClientResDTO.hostOf(
+                "https://www.tabelog.com./tokyo/x"))
+        .isEqualTo("tabelog.com");
     assertThat(PlaceSourcePolicy.usageOf("japan-guide.com")).isEqualTo("AI_INPUT");
     // 이름에 같은 글자가 들어 있을 뿐인 다른 도메인은 막지 않는다.
     assertThat(PlaceSourcePolicy.usageOf("nottabelog.com")).isEqualTo("AI_INPUT");

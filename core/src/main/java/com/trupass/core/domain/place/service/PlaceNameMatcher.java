@@ -22,8 +22,8 @@ import java.util.regex.Pattern;
 final class PlaceNameMatcher {
   static final int MIN_CJK = 3;
   static final int MIN_LATIN = 6;
-  private static final Pattern REMOVED =
-      Pattern.compile("[\\s\\p{Punct}・·･、。「」『』【】（）〈〉《》〔〕～〜’‘“”]+");
+  // 공백, 유니코드 문장부호(\p{P}: — ・ 「」 【】 등), 그리고 문장부호 범주가 아닌 물결표·전각 기호를 지운다.
+  private static final Pattern REMOVED = Pattern.compile("[\\s\\p{P}\\p{Punct}～〜｜|]+");
   private static final Pattern CJK =
       Pattern.compile("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]");
   private static final Set<String> GENERIC =

@@ -62,7 +62,7 @@ final class PlaceRequestKeywords {
     put("건축", "建築", "historic", "monument", "landmark", "museum", "castle");
     put("유적", "史跡", "historic", "monument", "castle");
     put("역사", "歴史", "historic", "history_museum", "monument", "castle");
-    put("신사", "神社", "shinto", "shrine", "place_of_worship");
+    put("신사", "神社", "shinto", "shrine");
     put("사찰", "寺", "buddhist_place_of_worship", "temple");
     put("공원", "公園", "=park", "botanical_garden", "japanese_garden", "=garden");
     put("정원", "庭園", "botanical_garden", "japanese_garden", "=garden");

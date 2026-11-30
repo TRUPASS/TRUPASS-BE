@@ -356,6 +356,10 @@ class PlaceSearchFlowTest {
             jsonPath(
                 "$.result.evidence[?(@.siteName == 'tabelog.com')].usage", contains("LINK_ONLY")))
         .andExpect(
+            jsonPath(
+                "$.result.evidence[?(@.siteName == 'tabelog.com')].snippet",
+                contains((Object) null)))
+        .andExpect(
             jsonPath("$.result.evidence[?(@.siteName == 'a.test')].usage", contains("AI_INPUT")))
         // 후기: 검색 썸네일이 없으면 원문 og:image
         .andExpect(
@@ -413,6 +417,43 @@ class PlaceSearchFlowTest {
         .andExpect(jsonPath("$.result.matchedKeywords", contains("미술관", "라멘")))
         .andExpect(jsonPath("$.result.groups[0].places[*].name", hasItem("国立西洋美術館")))
         .andExpect(jsonPath("$.result.groups[0].places[*].name", hasItem("博多ラーメン長浜や 上野店")));
+  }
+
+  @Test
+  void 넓힌_범위에_점수_높은_장소가_많아도_가까운_장소를_후보에서_잃지_않는다() throws Exception {
+    // 도보 5분(307m) 밖, 10분(615m) 안에 기본 점수가 높은 음식점을 한 번에 읽는 개수(300)보다 많이 넣는다.
+    List<Object[]> ring = new java.util.ArrayList<>();
+    for (int i = 0; i < 310; i++) {
+      ring.add(
+          new Object[] {
+            "s-ring-" + i,
+            "TYO",
+            "リング食堂" + i + "号店",
+            "FOOD",
+            "japanese_restaurant",
+            35.7166,
+            139.7792 + (i % 20 - 10) * 0.00002,
+            1.0,
+            3,
+            "https://ring.test/" + i
+          });
+    }
+    jdbc.batchUpdate(
+        """
+        INSERT INTO places (source_id, city_code, name, place_group, category, latitude, longitude,
+                            confidence, source_count, website, data_release, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-11-18.0', now())
+        """,
+        ring);
+
+    search(
+            """
+            {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,
+             "queries":[{"text":"関係ない検索","language":"ja"}],"reviewLinks":false}
+            """)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[?(@.key == 'food')].sub", contains("도보 5분 이내")))
+        .andExpect(jsonPath("$.result.groups[?(@.key == 'food')].places[*].name", hasItem("養老乃瀧")));
   }
 
   @Test
