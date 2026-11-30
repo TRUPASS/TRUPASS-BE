@@ -37,6 +37,7 @@ import org.springframework.web.client.RestClientResponseException;
  */
 public class TossPaymentClient implements PaymentClient {
   private static final String TEST_KEY_PREFIX = "test_sk_";
+  private static final String ALREADY_REMOVED_BILLING_KEY = "ALREADY_REMOVED_BILLING_KEY";
   private static final Logger log = LoggerFactory.getLogger(TossPaymentClient.class);
 
   /** 토스 카드사 코드 → 이름. https://docs.tosspayments.com/codes/org-codes */
@@ -176,14 +177,14 @@ public class TossPaymentClient implements PaymentClient {
           .retrieve()
           .toBodilessEntity();
     } catch (RestClientResponseException e) {
-      // 이미 지운 키는 성공으로 본다(여러 번 불러도 결과가 같다).
-      if (e.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+      // 이미 지운 키는 성공으로 본다(여러 번 불러도 결과가 같다). 토스 테스트 상점은 두 번째 삭제에
+      // 400 ALREADY_REMOVED_BILLING_KEY를 준다(2026-12-01 실연동 확인).
+      String code = errorCode(e);
+      if (e.getStatusCode().value() == HttpStatus.NOT_FOUND.value()
+          || ALREADY_REMOVED_BILLING_KEY.equals(code)) {
         return;
       }
-      log.warn(
-          "toss revokeBillingKey failed: status={} code={}",
-          e.getStatusCode().value(),
-          errorCode(e));
+      log.warn("toss revokeBillingKey failed: status={} code={}", e.getStatusCode().value(), code);
       throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE, e);
     } catch (ResourceAccessException e) {
       throw new GeneralException(PaymentErrorCode.PG_TIMEOUT, e);
@@ -257,7 +258,7 @@ public class TossPaymentClient implements PaymentClient {
         : PaymentClientResDTO.CardType.CHECK;
   }
 
-  /** 토스는 카드 번호를 가려서 준다(예: {@code 43301234****123*}). 끝 4자리를 그대로 쓰므로 {@code *}이 섞일 수 있다. */
+  /** 토스는 카드 번호를 가려서 주고 마지막 자리도 가린다(실연동 응답 끝 4자리 예: {@code 000*}). 끝 4자리를 그대로 쓰므로 {@code *}이 섞인다. */
   private static String last4(String maskedNumber) {
     if (maskedNumber == null || maskedNumber.length() < 4) {
       return "****";

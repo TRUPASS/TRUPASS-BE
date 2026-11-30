@@ -184,12 +184,35 @@ class TossPaymentClientTest {
         .andRespond(withSuccess());
     server
         .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(
+            withStatus(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"ALREADY_REMOVED_BILLING_KEY\",\"message\":\"이미 삭제된 빌링키입니다.\"}"));
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
         .andRespond(withStatus(HttpStatus.NOT_FOUND));
 
     var revoke = new PaymentClientReqDTO.RevokeBillingKey(BILLING_KEY, CUSTOMER_KEY);
     assertThatCode(() -> client.revokeBillingKey(revoke)).doesNotThrowAnyException();
     assertThatCode(() -> client.revokeBillingKey(revoke)).doesNotThrowAnyException();
+    assertThatCode(() -> client.revokeBillingKey(revoke)).doesNotThrowAnyException();
     server.verify();
+  }
+
+  @Test
+  void 삭제의_다른_4xx는_PG_오류다() {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(
+            withStatus(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"INVALID_REQUEST\",\"message\":\"x\"}"));
+
+    var revoke = new PaymentClientReqDTO.RevokeBillingKey(BILLING_KEY, CUSTOMER_KEY);
+    assertThatThrownBy(() -> client.revokeBillingKey(revoke))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
   }
 
   @Test
