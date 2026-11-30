@@ -178,6 +178,10 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 5. 처음 로그인한 계정은 회원 정보 입력 전(`profileCompleted: false`)이다. 3번 칸의 본문으로 `PUT /users/me/profile`을 보내면 가입을 마친다. 칸 규칙은 [아키텍처 문서의 "회원 정보 입력"](docs/architecture.md#회원-정보-입력-가입-2단계)에 있다.
 6. `DELETE /users/me (탈퇴)`를 누르면 탈퇴한다. 그 뒤 `/users/me`는 `USER401_1`, `/auth/refresh`는 `AUTH401_3`이고, 같은 Google 계정으로 다시 로그인하면 새 회원이다.
 
+## 토스 자동결제 테스트 (FE 없이)
+
+`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
+
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
 토스페이먼츠 같은 PG는 공인 URL로만 웹훅을 보낸다. 로컬 core(8080)를 잠깐 외부에 연다.
