@@ -280,13 +280,14 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 #### 공개 API와 저장 (V9)
 
 - `POST /searches/{searchId}/versions/{versionNo}/places`: 검색 쪽 `SelectedStayFinder`로 지금 고른 조합의 숙소(이름 · 좌표)와 체험 문장을 읽는다(장소 도메인이 검색 리포지토리를 직접 쓰지 않는다, 규칙 4). 숙소 좌표가 없으면 `PLACE422_2`, 장소 데이터가 없는 도시면 `PLACE422_1` · `PLACE404_1`이다. 그다음 순서로 진행한다.
-  1. 같은 검색 버전을 이미 만들고 있으면 `PLACE409_1`(Redis `place:busy:{searchVersionId}`, 2분 뒤 저절로 풀림, 내가 건 잠금만 푼다, 장애 때 통과). 두 번 누르거나 탭 두 개에서 보내도 웹 검색 · AI가 두 번 돌지 않는다.
+  1. 같은 검색 버전을 이미 만들고 있으면 `PLACE409_1`(Redis `place:busy:{searchVersionId}`, 2분 뒤 저절로 풀림, 요청마다 다른 토큰으로 내가 건 잠금만 푼다, 장애 때 통과). 두 번 누르거나 탭 두 개에서 보내도 웹 검색 · AI가 두 번 돌지 않는다. Redis가 늦어 잠금 응답을 못 받고 통과시킨 경우에도 같은 토큰으로 풀어서, 실제로는 걸렸던 잠금이 다음 요청을 막지 않는다.
   2. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센다. 위의 거절은 세지 않는다.
   3. 수정 요청을 앞서 보낸 수정 요청에 이어 붙여(항공 · 숙소 선택은 그대로) 위 흐름을 돌리고 저장한다. 실제로 쓴 수정 요청(최근 5개, 1,000자 안)을 행에 남기고 응답 `revisions`로 보여 준다.
 - `GET …/places`: 마지막 추천. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false`다.
 - 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 적용한 수정 요청 · 구절 · 선정 방식 · 안내) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
 - 표시 전용 후기는 `reviews_expire_at`이 지나면 `GET`에서 지우고 다시 찾는다. 다시 찾을 시각은 모두 찾았으면 `trupass.places.review-ttl`(24시간) 뒤, 실패한 장소가 있으면 10분 뒤다(실패한 장소는 오래된 후기를 남기지 않고 비운다). 동시에 여러 `GET`이 와도 `UPDATE … WHERE reviews_expire_at <= now`로 차례를 잡은 요청 하나만 다시 찾고, 나머지는 저장된 후기를 그대로 보여 준다. 후기를 바꿀 때는 추천 행을 잠근다.
-- "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다.
+- "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다. `GET`은 추천 행 · 항목 · 후기를 한 스냅샷(REPEATABLE READ, 읽기 전용)에서 읽어 안내와 후기가 어긋나지 않는다.
+- 수정 요청에 제어 문자(줄바꿈 · 탭 제외)가 있으면 잠금 · 횟수 전에 400이다. 웹 검색 결과 · LLM 출력에 섞인 NUL은 저장 전에 뺀다(PostgreSQL 글 칸에 넣을 수 없다).
 - 같은 버전에 동시에 저장해 추천 번호가 겹치면(잠금을 못 건 Redis 장애 때) 한 번 더 시도하고, 또 겹치면 `PLACE409_1`이다. 번호 말고 다른 무결성 오류는 그대로 둔다(제약 이름 `uk_place_recommendations_no`로 가린다).
 
 ## 4. 왜 이 구조인가
