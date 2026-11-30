@@ -12,13 +12,16 @@ import com.trupass.core.domain.place.repository.PlaceRecommendationRepository;
 import com.trupass.core.domain.place.repository.PlaceRecommendationReviewRepository;
 import com.trupass.core.domain.place.repository.PlaceRecommendationSourceRepository;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +31,12 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 class PlaceRecommendationStore {
+  /** 검색 버전 안에서 추천 번호가 겹칠 때 걸리는 유일 제약(V9). */
+  static final String NUMBER_CONSTRAINT = "uk_place_recommendations_no";
+
+  /** PostgreSQL unique_violation */
+  private static final String UNIQUE_VIOLATION = "23505";
+
   private static final int MAX_TITLE_LENGTH = 500;
   private static final int MAX_SITE_LENGTH = 200;
   private static final int MAX_WEBSITE_LENGTH = 500;
@@ -35,6 +44,7 @@ class PlaceRecommendationStore {
   private static final int MAX_SUB_LENGTH = 200;
   private static final int MAX_AREA_LENGTH = 50;
   private static final int MAX_REQUEST_LENGTH = 500;
+  private static final int MAX_EVIDENCE_NOS_LENGTH = 200;
 
   /** 저장한 추천 한 건과 딸린 행 전부. {@code reviews}는 항목 id → 후기. */
   record Loaded(
@@ -42,8 +52,7 @@ class PlaceRecommendationStore {
       List<PlaceRecommendationGroup> groups,
       List<PlaceRecommendationItem> items,
       List<PlaceRecommendationSource> sources,
-      Map<Long, List<PlaceRecommendationReview>> reviews,
-      List<String> revisions) {}
+      Map<Long, List<PlaceRecommendationReview>> reviews) {}
 
   private final PlaceRecommendationRepository recommendationRepository;
   private final PlaceRecommendationGroupRepository groupRepository;
@@ -64,29 +73,30 @@ class PlaceRecommendationStore {
     this.reviewRepository = reviewRepository;
   }
 
-  /** 이 검색 버전에 앞서 보낸 수정 요청(오래된 것부터). */
+  /** 이 검색 버전에 앞서 보낸 수정 요청 전부(오래된 것부터). 새 수정 요청을 이어 붙일 때 쓴다. */
   @Transactional(readOnly = true)
   List<String> revisions(Long searchVersionId) {
-    return revisionsUpTo(searchVersionId, Integer.MAX_VALUE);
-  }
-
-  private List<String> revisionsUpTo(Long searchVersionId, int recommendationNo) {
     return recommendationRepository
         .findBySearchVersionIdOrderByRecommendationNoAsc(searchVersionId)
         .stream()
-        .filter(r -> r.getRecommendationNo() <= recommendationNo)
         .map(PlaceRecommendation::getRevisionRequest)
         .filter(Objects::nonNull)
         .toList();
   }
 
   /**
-   * 새 추천을 저장한다. 번호는 이 버전의 마지막 번호 + 1이다. 동시에 두 번 저장하면 한쪽이 유일 제약에 걸린다({@code
-   * DataIntegrityViolationException}, 부르는 쪽이 한 번 더 시도한다).
+   * 새 추천을 저장한다. 번호는 이 버전의 마지막 번호 + 1이다. 동시에 두 번 저장하면 한쪽이 유일 제약({@value #NUMBER_CONSTRAINT})에
+   * 걸린다(부르는 쪽이 {@link #isNumberCollision}으로 가려 한 번 더 시도한다).
+   *
+   * @param reviewsExpireAt 후기를 다시 찾을 시각.
    */
   @Transactional
   Loaded save(
-      SelectedStay stay, String revisionRequest, PlaceSearchService.Result result, Instant now) {
+      SelectedStay stay,
+      String revisionRequest,
+      PlaceSearchService.Result result,
+      Instant now,
+      Instant reviewsExpireAt) {
     int no = recommendationRepository.findMaxRecommendationNo(stay.searchVersionId()) + 1;
     PlaceRecommendation recommendation =
         recommendationRepository.save(
@@ -103,6 +113,7 @@ class PlaceRecommendationStore {
                 clip(result.areaKo(), MAX_AREA_LENGTH),
                 clip(blankToNull(stay.experienceSentence()), MAX_REQUEST_LENGTH),
                 revisionRequest,
+                result.revisions(),
                 result.phrases(),
                 result.selectedBy(),
                 result.engine(),
@@ -111,7 +122,9 @@ class PlaceRecommendationStore {
                 result.promptTokens(),
                 result.outputTokens(),
                 now,
-                now));
+                now,
+                result.reviewFailures(),
+                reviewsExpireAt));
     Long id = recommendation.getId();
 
     List<PlaceRecommendationGroup> groups = new ArrayList<>();
@@ -172,9 +185,30 @@ class PlaceRecommendationStore {
     for (int i = 0; i < items.size(); i++) {
       reviewsByItem.put(items.get(i).getId(), itemReviews.get(i));
     }
-    Map<Long, List<PlaceRecommendationReview>> reviews = insertReviews(reviewsByItem);
-    return new Loaded(
-        recommendation, groups, items, sources, reviews, revisionsUpTo(stay.searchVersionId(), no));
+    return new Loaded(recommendation, groups, items, sources, insertReviews(reviewsByItem));
+  }
+
+  /**
+   * 추천 번호가 겹쳐서 난 예외인지. Hibernate 제약 위반은 Spring에서 일반 {@code DataIntegrityViolationException}으로 오므로,
+   * 원인을 따라가 제약 이름({@value #NUMBER_CONSTRAINT})으로 가린다. 다른 무결성 오류(값 길이, NOT NULL, 외래 키)는 false다.
+   */
+  static boolean isNumberCollision(Throwable error) {
+    for (Throwable e = error; e != null; e = e.getCause() == e ? null : e.getCause()) {
+      if (e instanceof ConstraintViolationException violation
+          && mentionsNumberConstraint(violation.getConstraintName())) {
+        return true;
+      }
+      if (e instanceof SQLException sql
+          && UNIQUE_VIOLATION.equals(sql.getSQLState())
+          && mentionsNumberConstraint(sql.getMessage())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean mentionsNumberConstraint(String text) {
+    return text != null && text.toLowerCase(Locale.ROOT).contains(NUMBER_CONSTRAINT);
   }
 
   /** 이 검색 버전의 가장 최근 추천. */
@@ -201,21 +235,41 @@ class PlaceRecommendationStore {
         groupRepository.findByRecommendationIdOrderByPositionAsc(id),
         items,
         sourceRepository.findByRecommendationIdOrderBySourceNoAsc(id),
-        reviews,
-        revisionsUpTo(recommendation.getSearchVersionId(), recommendation.getRecommendationNo()));
+        reviews);
   }
 
-  /** 저장한 후기를 지우고 새로 찾은 후기로 바꾼다. 찾은 시각을 남긴다. */
+  /**
+   * 후기를 다시 찾을 차례를 잡는다. 다시 찾을 시각({@code reviews_expire_at})이 지났으면 {@code claimUntil}로 미루고 true다. 동시에
+   * 온 다른 요청은 false를 받아 저장된 후기를 그대로 쓴다. 다시 찾던 요청이 끝나지 못하면 {@code claimUntil} 뒤에 다른 요청이 이어받는다.
+   */
+  @Transactional
+  boolean claimReviewRefresh(Long recommendationId, Instant now, Instant claimUntil) {
+    return recommendationRepository.claimReviewRefresh(recommendationId, now, claimUntil) == 1;
+  }
+
+  /**
+   * 저장한 후기를 지우고 새로 찾은 후기로 바꾼다. 추천 행을 잠그고 바꿔서, 같은 추천의 후기를 동시에 바꾸는 일이 생겨도 유일 제약에 걸리지 않는다.
+   *
+   * @param failures 후기 검색에 실패한 장소 수.
+   * @param expireAt 다시 찾을 시각.
+   */
   @Transactional
   Map<Long, List<PlaceRecommendationReview>> replaceReviews(
-      Long recommendationId, Map<Long, List<PlaceResDTO.Review>> reviewsByItem, Instant now) {
+      Long recommendationId,
+      Map<Long, List<PlaceResDTO.Review>> reviewsByItem,
+      int failures,
+      Instant fetchedAt,
+      Instant expireAt) {
+    recommendationRepository.findForUpdate(recommendationId).orElseThrow();
     if (!reviewsByItem.isEmpty()) {
       reviewRepository.deleteByItemIds(reviewsByItem.keySet());
     }
     Map<Long, List<PlaceRecommendationReview>> reviews = insertReviews(reviewsByItem);
+    // 지우기가 영속성 컨텍스트를 비우므로(clearAutomatically) 추천 행은 다시 읽어 바꾼다.
     recommendationRepository
         .findById(recommendationId)
-        .ifPresent(recommendation -> recommendation.reviewsFetched(now));
+        .orElseThrow()
+        .reviewsFetched(fetchedAt, failures, expireAt);
     return reviews;
   }
 
@@ -246,13 +300,13 @@ class PlaceRecommendationStore {
     return saved;
   }
 
+  /** 쉼표로 이어 {@value #MAX_EVIDENCE_NOS_LENGTH}자에 담는다(근거는 많아야 40건). */
   private static List<Integer> evidenceNos(List<Integer> numbers) {
-    // 쉼표로 이어 200자에 담는다(근거는 많아야 40건).
     List<Integer> kept = new ArrayList<>();
     int length = 0;
     for (Integer no : numbers) {
       int add = String.valueOf(no).length() + (kept.isEmpty() ? 0 : 1);
-      if (length + add > 200) {
+      if (length + add > MAX_EVIDENCE_NOS_LENGTH) {
         break;
       }
       kept.add(no);

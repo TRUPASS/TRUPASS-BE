@@ -63,6 +63,10 @@ public class PlaceRecommendation {
   @Column(name = "revision_request", length = 300)
   private String revisionRequest;
 
+  /** 이번에 적용한 수정 요청(오래된 것부터, 줄바꿈으로 이음). 앞서 보낸 수정 요청이 이어 붙는다. */
+  @Column(columnDefinition = "TEXT")
+  private String revisions;
+
   /** AI가 요청을 나눈 구절(줄바꿈으로 이음). */
   @Column(columnDefinition = "TEXT")
   private String phrases;
@@ -75,7 +79,7 @@ public class PlaceRecommendation {
   @Column(nullable = false, length = 20)
   private String engine;
 
-  /** 안내 문장(줄바꿈으로 이음). */
+  /** 웹 검색·AI 선정 안내 문장(줄바꿈으로 이음). 후기 검색 안내는 {@link #reviewFailures}로 보여 줄 때 만든다. */
   @Column(columnDefinition = "TEXT")
   private String notices;
 
@@ -95,6 +99,14 @@ public class PlaceRecommendation {
   @Column(name = "reviews_fetched_at")
   private Instant reviewsFetchedAt;
 
+  /** 그때 후기 검색에 실패한 장소 수. */
+  @Column(name = "review_failures", nullable = false)
+  private int reviewFailures;
+
+  /** 후기를 다시 찾을 시각. */
+  @Column(name = "reviews_expire_at", nullable = false)
+  private Instant reviewsExpireAt;
+
   protected PlaceRecommendation() {}
 
   public PlaceRecommendation(
@@ -110,6 +122,7 @@ public class PlaceRecommendation {
       String areaKo,
       String requestText,
       String revisionRequest,
+      List<String> revisions,
       List<String> phrases,
       PlaceSelectedBy selectedBy,
       String engine,
@@ -118,7 +131,9 @@ public class PlaceRecommendation {
       Integer promptTokens,
       Integer outputTokens,
       Instant createdAt,
-      Instant reviewsFetchedAt) {
+      Instant reviewsFetchedAt,
+      int reviewFailures,
+      Instant reviewsExpireAt) {
     this.searchVersionId = searchVersionId;
     this.recommendationNo = recommendationNo;
     this.stayOfferId = stayOfferId;
@@ -131,6 +146,7 @@ public class PlaceRecommendation {
     this.areaKo = areaKo;
     this.requestText = requestText;
     this.revisionRequest = revisionRequest;
+    this.revisions = join(revisions);
     this.phrases = join(phrases);
     this.selectedBy = selectedBy;
     this.engine = engine;
@@ -140,6 +156,8 @@ public class PlaceRecommendation {
     this.outputTokens = outputTokens;
     this.createdAt = createdAt;
     this.reviewsFetchedAt = reviewsFetchedAt;
+    this.reviewFailures = reviewFailures;
+    this.reviewsExpireAt = reviewsExpireAt;
   }
 
   private static String join(List<String> lines) {
@@ -151,8 +169,10 @@ public class PlaceRecommendation {
   }
 
   /** 후기를 다시 찾았다. */
-  public void reviewsFetched(Instant at) {
-    this.reviewsFetchedAt = at;
+  public void reviewsFetched(Instant fetchedAt, int failures, Instant expireAt) {
+    this.reviewsFetchedAt = fetchedAt;
+    this.reviewFailures = failures;
+    this.reviewsExpireAt = expireAt;
   }
 
   public Long getId() {
@@ -207,6 +227,10 @@ public class PlaceRecommendation {
     return revisionRequest;
   }
 
+  public List<String> getRevisions() {
+    return split(revisions);
+  }
+
   public List<String> getPhrases() {
     return split(phrases);
   }
@@ -241,5 +265,13 @@ public class PlaceRecommendation {
 
   public Instant getReviewsFetchedAt() {
     return reviewsFetchedAt;
+  }
+
+  public int getReviewFailures() {
+    return reviewFailures;
+  }
+
+  public Instant getReviewsExpireAt() {
+    return reviewsExpireAt;
   }
 }

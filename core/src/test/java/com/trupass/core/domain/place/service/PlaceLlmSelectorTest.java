@@ -105,6 +105,34 @@ class PlaceLlmSelectorTest {
   }
 
   @Test
+  void 적용할_수정_요청은_최근_5개이고_번호를_붙여_1000자_안이다() {
+    assertThat(PlaceLlmSelector.appliedRevisions(List.of("1", " ", "2", "3", "4", "5", "6  7")))
+        .containsExactly("2", "3", "4", "5", "6 7");
+    // 300자 5개는 번호를 붙이면 1,000자를 넘어서 오래된 것부터 뺀다
+    List<String> long5 = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      long5.add(String.valueOf(i).repeat(300));
+    }
+    List<String> applied = PlaceLlmSelector.appliedRevisions(long5);
+    assertThat(applied).hasSize(3).containsExactly(long5.get(2), long5.get(3), long5.get(4));
+    assertThat(PlaceLlmSelector.revisionText(long5)).hasSizeLessThanOrEqualTo(1000);
+    assertThat(PlaceLlmSelector.appliedRevisions(null)).isEmpty();
+    assertThat(PlaceLlmSelector.revisionText(List.of(" "))).isNull();
+  }
+
+  @Test
+  void 도시와_동네_이름은_agent_한도에_맞춰_자른다() {
+    PlaceClientReqDTO.Selection request =
+        PlaceLlmSelector.request(
+            new PlaceLlmSelector.Input(
+                "도".repeat(60), "上".repeat(60), null, List.of(), POOLS, List.of(), 3),
+            PlaceLlmSelector.keys(POOLS));
+
+    assertThat(request.city()).hasSize(50);
+    assertThat(request.area()).hasSize(PlaceLlmSelector.MAX_AREA_LENGTH);
+  }
+
+  @Test
   void 받은_결과에서_후보에_없는_key_다른_묶음_중복_한도_초과를_버린다() {
     Map<Long, String> keys = PlaceLlmSelector.keys(POOLS);
     PlaceClientResDTO.Selection response =

@@ -74,7 +74,7 @@ final class PlaceRecommendationMapper {
         r.getArea(),
         r.getAreaKo(),
         r.getRequestText(),
-        loaded.revisions(),
+        r.getRevisions(),
         r.getPhrases(),
         r.getSelectedBy().name(),
         loaded.items().size(),
@@ -90,8 +90,15 @@ final class PlaceRecommendationMapper {
                 .sorted(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder()))
                 .map(Map.Entry::getKey)
                 .toList()),
-        r.getNotices(),
+        notices(r),
         PlaceSearchService.DATA_NOTICE.formatted(r.getDataRelease()));
+  }
+
+  /** 저장한 안내(웹 검색 · AI 선정)에 지금 후기 상태의 안내를 더한다. 후기는 다시 찾으므로 저장하지 않고 그때그때 만든다. */
+  private static List<String> notices(PlaceRecommendation r) {
+    List<String> notices = new ArrayList<>(r.getNotices());
+    PlaceSearchService.reviewNotice(r.getReviewFailures()).ifPresent(notices::add);
+    return List.copyOf(notices);
   }
 
   private static PlaceResDTO.RecommendedPlace toPlace(

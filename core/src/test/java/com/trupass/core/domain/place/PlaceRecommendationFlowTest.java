@@ -1,6 +1,7 @@
 package com.trupass.core.domain.place;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
@@ -31,7 +32,9 @@ import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
+import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.exception.PlaceErrorCode;
+import com.trupass.core.domain.place.service.PlaceRecommendationService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -44,6 +47,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -90,6 +99,7 @@ class PlaceRecommendationFlowTest {
   @Autowired MockMvc mockMvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired StringRedisTemplate redisTemplate;
+  @Autowired PlaceRecommendationService recommendationService;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean PlaceWebSearchClients webSearchClients;
@@ -363,10 +373,7 @@ class PlaceRecommendationFlowTest {
     CompletedSearch search = completedSearch("sub-place-reviews");
     recommend(token, search, null).andExpect(status().isOk());
 
-    jdbc.update(
-        "UPDATE place_recommendations SET reviews_fetched_at = ? WHERE search_version_id = ?",
-        Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)),
-        search.versionId());
+    expireReviews(search);
     // 앞에서 답을 정해 둔 mock이라 given(mock.search(..)) 대신 willAnswer(..).given(mock) 꼴로 바꾼다.
     willAnswer(
             invocation -> {
@@ -398,22 +405,235 @@ class PlaceRecommendationFlowTest {
             Timestamp.class,
             search.versionId());
     assertThat(fetchedAt.toInstant()).isAfter(Instant.now().minus(1, ChronoUnit.MINUTES));
-    assertThat(
-            jdbc.queryForObject(
-                """
-                SELECT count(*) FROM place_recommendation_reviews r
-                JOIN place_recommendation_items i ON i.id = r.item_id
-                JOIN place_recommendations p ON p.id = i.recommendation_id
-                WHERE p.search_version_id = ?
-                """,
-                Integer.class,
-                search.versionId()))
-        .isEqualTo(5);
+    // 다시 찾을 시각은 하루 뒤
+    assertThat(expireAt(search))
+        .isAfter(Instant.now().plus(23, ChronoUnit.HOURS))
+        .isBefore(Instant.now().plus(25, ChronoUnit.HOURS));
+    assertThat(reviewRows(search)).isEqualTo(5);
 
     // 방금 찾았으면 다시 찾지 않는다
     reviewQueries.clear();
     latest(token, search).andExpect(status().isOk());
     assertThat(reviewQueries).isEmpty();
+  }
+
+  @Test
+  void 후기를_다시_찾다_실패하면_후기를_비우고_안내한_뒤_10분_뒤에_다시_찾는다() throws Exception {
+    String token = accessToken("sub-place-review-fail");
+    CompletedSearch search = completedSearch("sub-place-review-fail");
+    recommend(token, search, null).andExpect(status().isOk());
+
+    expireReviews(search);
+    willThrow(new GeneralException(PlaceErrorCode.REVIEW_SEARCH_FAILED))
+        .given(reviewLinkClient)
+        .search(any());
+    latest(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[0].places[0].reviews", empty()))
+        .andExpect(jsonPath("$.result.sourceSummary.reviewCount").value(0))
+        .andExpect(jsonPath("$.result.notices", contains("후기 검색에 실패한 장소가 5곳 있습니다.")));
+    assertThat(reviewRows(search)).isZero();
+    // 하루가 아니라 10분 뒤에 다시 찾는다
+    assertThat(expireAt(search))
+        .isAfter(Instant.now().plus(9, ChronoUnit.MINUTES))
+        .isBefore(Instant.now().plus(11, ChronoUnit.MINUTES));
+
+    // 다시 찾을 시각 전에는 부르지 않고, 저장된 실패 안내를 그대로 보여 준다
+    clearInvocations(reviewLinkClient);
+    latest(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.notices", contains("후기 검색에 실패한 장소가 5곳 있습니다.")));
+    verify(reviewLinkClient, never()).search(any());
+
+    // 10분이 지나 다시 찾는 데 성공하면 후기가 돌아오고 안내가 사라진다(저장된 안내가 남지 않는다)
+    expireReviews(search);
+    willAnswer(
+            invocation -> {
+              PlaceClientReqDTO.ReviewSearch request = invocation.getArgument(0);
+              return List.of(
+                  new PlaceClientResDTO.ReviewLink(
+                      "https://blog.naver.com/again-" + Math.abs(request.query().hashCode()),
+                      request.query() + " 후기",
+                      "요약",
+                      "blog.naver.com",
+                      "https://search1.kakaocdn.net/thumb.jpg",
+                      null));
+            })
+        .given(reviewLinkClient)
+        .search(any());
+    latest(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[0].places[0].reviews", hasSize(1)))
+        .andExpect(jsonPath("$.result.notices", empty()));
+    assertThat(reviewRows(search)).isEqualTo(5);
+  }
+
+  @Test
+  void 후기를_다시_찾을_때_동시에_읽으면_한_요청만_다시_찾고_다른_요청은_저장된_후기를_쓴다() throws Exception {
+    accessToken("sub-place-review-race");
+    CompletedSearch search = completedSearch("sub-place-review-race");
+    recommendationService.recommend(search.userId(), search.searchId(), 1, null);
+    expireReviews(search);
+
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger calls = new AtomicInteger();
+    willAnswer(
+            invocation -> {
+              PlaceClientReqDTO.ReviewSearch request = invocation.getArgument(0);
+              calls.incrementAndGet();
+              entered.countDown();
+              assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+              return List.of(
+                  new PlaceClientResDTO.ReviewLink(
+                      "https://brunch.co.kr/race-" + Math.abs(request.query().hashCode()),
+                      request.query() + " 새 후기",
+                      "요약",
+                      "brunch.co.kr",
+                      null,
+                      null));
+            })
+        .given(reviewLinkClient)
+        .search(any());
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<PlaceResDTO.Recommendation> refreshing =
+          pool.submit(() -> recommendationService.latest(search.userId(), search.searchId(), 1));
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // 다시 찾는 중에 온 요청은 차례를 잡지 못하고 저장된(이전) 후기를 바로 돌려준다
+      PlaceResDTO.Recommendation other =
+          recommendationService.latest(search.userId(), search.searchId(), 1);
+      assertThat(other.groups().getFirst().places().getFirst().reviews())
+          .extracting(PlaceResDTO.Review::title)
+          .containsExactly("도쿄 국립서양미술관 후기");
+
+      release.countDown();
+      PlaceResDTO.Recommendation refreshed = refreshing.get(20, TimeUnit.SECONDS);
+      assertThat(refreshed.groups().getFirst().places().getFirst().reviews())
+          .extracting(PlaceResDTO.Review::title)
+          .containsExactly("도쿄 국립서양미술관 새 후기");
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+    // 장소 5곳을 한 번씩만 찾았다(두 요청이 함께 찾지 않았다)
+    assertThat(calls.get()).isEqualTo(5);
+    assertThat(reviewRows(search)).isEqualTo(5);
+  }
+
+  @Test
+  void 같은_버전에_동시에_추천을_요청하면_뒤의_요청은_AI를_부르지_않고_횟수도_쓰지_않은_채_거절한다() throws Exception {
+    accessToken("sub-place-double");
+    CompletedSearch search = completedSearch("sub-place-double");
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    PlaceClientResDTO.Selection empty =
+        new PlaceClientResDTO.Selection(List.of(), null, List.of(), true, 1, 1);
+    willAnswer(
+            invocation -> {
+              entered.countDown();
+              assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+              return empty;
+            })
+        .given(selectionClient)
+        .select(any());
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<PlaceResDTO.Recommendation> first =
+          pool.submit(
+              () -> recommendationService.recommend(search.userId(), search.searchId(), 1, null));
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+      assertThatThrownBy(
+              () -> recommendationService.recommend(search.userId(), search.searchId(), 1, null))
+          .isInstanceOfSatisfying(
+              GeneralException.class,
+              e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.RECOMMENDATION_CONFLICT));
+
+      release.countDown();
+      assertThat(first.get(20, TimeUnit.SECONDS).recommendationNo()).isEqualTo(1);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+    verify(selectionClient, org.mockito.Mockito.times(1)).select(any());
+    assertThat(redisTemplate.opsForValue().get(rateKey(search))).isEqualTo("1");
+    // 끝나면 잠금이 풀려 다시 요청할 수 있다
+    given(selectionClient.select(any())).willReturn(empty);
+    assertThat(
+            recommendationService
+                .recommend(search.userId(), search.searchId(), 1, null)
+                .recommendationNo())
+        .isEqualTo(2);
+  }
+
+  @Test
+  void 수정_요청은_최근_5개만_적용하고_응답에도_적용한_것만_보여_준다() throws Exception {
+    String token = accessToken("sub-place-revisions");
+    CompletedSearch search = completedSearch("sub-place-revisions");
+    // 앞서 보낸 수정 요청 6개(추천 6번)를 바로 넣어 둔다
+    jdbc.update(
+        """
+        INSERT INTO place_recommendations (search_version_id, recommendation_no, stay_offer_id,
+          hotel_name, latitude, longitude, city_code, revision_request, selected_by, engine,
+          data_release, created_at, review_failures, reviews_expire_at)
+        SELECT ?, n, ?, '우에노 스테이 인', 35.7126, 139.7792, 'TYO', '수정 ' || n, 'RULE', 'mock',
+          '2026-11-18.0', now(), 0, now() + interval '1 day'
+        FROM generate_series(1, 6) AS n
+        """,
+        search.versionId(),
+        search.stayId());
+
+    recommend(token, search, "{\"revisionRequest\":\"수정 7\"}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.recommendationNo").value(7))
+        .andExpect(
+            jsonPath("$.result.revisions", contains("수정 3", "수정 4", "수정 5", "수정 6", "수정 7")));
+    ArgumentCaptor<PlaceClientReqDTO.Selection> sent =
+        ArgumentCaptor.forClass(PlaceClientReqDTO.Selection.class);
+    verify(selectionClient).select(sent.capture());
+    assertThat(sent.getValue().revision()).isEqualTo("1. 수정 3\n2. 수정 4\n3. 수정 5\n4. 수정 6\n5. 수정 7");
+    latest(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.revisions", hasSize(5)));
+  }
+
+  private void expireReviews(CompletedSearch search) {
+    jdbc.update(
+        "UPDATE place_recommendations SET reviews_expire_at = ? WHERE search_version_id = ?",
+        Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES)),
+        search.versionId());
+  }
+
+  private Instant expireAt(CompletedSearch search) {
+    return jdbc.queryForObject(
+            """
+            SELECT reviews_expire_at FROM place_recommendations
+            WHERE search_version_id = ? ORDER BY recommendation_no DESC LIMIT 1
+            """,
+            Timestamp.class,
+            search.versionId())
+        .toInstant();
+  }
+
+  private int reviewRows(CompletedSearch search) {
+    return jdbc.queryForObject(
+        """
+        SELECT count(*) FROM place_recommendation_reviews r
+        JOIN place_recommendation_items i ON i.id = r.item_id
+        JOIN place_recommendations p ON p.id = i.recommendation_id
+        WHERE p.search_version_id = ?
+        """,
+        Integer.class,
+        search.versionId());
+  }
+
+  private static String rateKey(CompletedSearch search) {
+    String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
+    return "place:rate:" + search.userId() + ":" + today;
   }
 
   @Test
@@ -498,9 +718,7 @@ class PlaceRecommendationFlowTest {
                 Integer.class,
                 search.versionId()))
         .isZero();
-    String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
-    assertThat(redisTemplate.opsForValue().get("place:rate:" + search.userId() + ":" + today))
-        .isNull();
+    assertThat(redisTemplate.opsForValue().get(rateKey(search))).isNull();
   }
 
   private ResultActions recommend(String token, CompletedSearch search, String body)

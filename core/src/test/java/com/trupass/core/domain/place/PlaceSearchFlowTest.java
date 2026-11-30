@@ -480,6 +480,49 @@ class PlaceSearchFlowTest {
         .contains("도쿄 미술관 라멘집도 넣어 줘");
   }
 
+  @Test
+  void LLM이_음식점을_요청_맞춤에만_넣고_음식점_묶음을_비우면_남은_음식점_후보로_채운다() throws Exception {
+    // 규칙 묶음(라멘집 · 養老乃瀧 · 도토루)에서 채우면 LLM이 요청 맞춤에 넣은 두 곳이 빠져 한 곳만 남는다.
+    // 전체 순위에서 다시 고르면 범위 안의 다른 음식점(Bar Bookshelff)까지 채운다.
+    given(selectionClient.select(any()))
+        .willAnswer(invocation -> {
+          PlaceClientReqDTO.Selection request = invocation.getArgument(0);
+          return new PlaceClientResDTO.Selection(
+              List.of("조용한 식당"),
+              "우에노",
+              List.of(
+                  new PlaceClientResDTO.SelectionPick(
+                      keyOf(request, "fit", "養老乃瀧"),
+                      "fit",
+                      "요로노타키",
+                      "이자카야",
+                      "숙소 바로 앞 이자카야",
+                      "조용한 식당",
+                      List.of()),
+                  new PlaceClientResDTO.SelectionPick(
+                      keyOf(request, "fit", "ドトールコーヒーショップ"),
+                      "fit",
+                      "도토루 커피",
+                      "카페",
+                      "숙소 옆 카페",
+                      "조용한 식당",
+                      List.of())),
+              true,
+              100,
+              20);
+        });
+
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("LLM"))
+        .andExpect(jsonPath("$.result.groups[0].places[*].nameKo", contains("요로노타키", "도토루 커피")))
+        .andExpect(jsonPath("$.result.groups[2].key").value("food"))
+        .andExpect(
+            jsonPath(
+                "$.result.groups[2].places[*].name", contains("博多ラーメン長浜や 上野店", "Bar Bookshelff")))
+        .andExpect(jsonPath("$.result.groups[*].places[*].name", not(hasItem("遠い食堂"))));
+  }
+
   /** agent 요청에서 묶음 {@code group}의 후보 중 이름이 {@code name}인 key. */
   private static String keyOf(PlaceClientReqDTO.Selection request, String group, String name) {
     return request.groups().stream()

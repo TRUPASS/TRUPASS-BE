@@ -97,7 +97,9 @@ public class PlaceSearchService {
    * 장소 찾기 입력.
    *
    * @param request 처음 적은 체험 문장. 없으면 {@code null}.
-   * @param revisions 장소 화면에서 보낸 수정 요청(오래된 것부터). 없으면 빈 목록.
+   * @param revisions 장소 화면에서 보낸 수정 요청(오래된 것부터). 만들 때 실제로 쓸 것만 남긴다({@link
+   *     PlaceLlmSelector#appliedRevisions}: 최근 {@value PlaceLlmSelector#MAX_REVISIONS}개, 번호를 붙여
+   *     1,000자 안).
    * @param engine 웹 근거 엔진. {@code null}이면 설정값.
    * @param customQueries 웹 검색어를 직접 준다(로컬 확인용). {@code null}이면 만든다.
    * @param llm LLM으로 고를지. false면 규칙 순위로만 고른다(로컬 비교용).
@@ -116,7 +118,7 @@ public class PlaceSearchService {
       boolean thumbnails) {
 
     PlaceQuery {
-      revisions = revisions == null ? List.of() : List.copyOf(revisions);
+      revisions = PlaceLlmSelector.appliedRevisions(revisions);
     }
 
     /** 요청 낱말을 찾을 글: 체험 문장과 수정 요청을 이은 것. */
@@ -125,10 +127,7 @@ public class PlaceSearchService {
       if (request != null && !request.isBlank()) {
         parts.add(request.strip());
       }
-      revisions.stream()
-          .filter(r -> r != null && !r.isBlank())
-          .map(String::strip)
-          .forEach(parts::add);
+      parts.addAll(revisions);
       return String.join(" ", parts);
     }
   }
@@ -169,7 +168,11 @@ public class PlaceSearchService {
    *
    * @param area 숙소 주변 동네 이름(현지 표기). 못 정하면 {@code null}.
    * @param areaKo 동네 이름의 한국어 표기(LLM). 규칙으로 골랐으면 {@code null}.
+   * @param revisions 이번에 적용한 수정 요청(오래된 것부터).
    * @param phrases 요청을 나눈 구절(LLM). 규칙으로 골랐으면 빈 목록.
+   * @param notices 웹 검색 · AI 선정 안내. 후기 검색 실패는 {@code reviewFailures}로 따로 둔다(후기는 나중에 다시 찾으므로 보여 줄 때
+   *     만든다, {@link #reviewNotice}).
+   * @param reviewFailures 후기 검색에 실패한 장소 수.
    */
   record Result(
       String engine,
@@ -178,6 +181,7 @@ public class PlaceSearchService {
       String area,
       String areaKo,
       String requestText,
+      List<String> revisions,
       List<String> matchedKeywords,
       List<PlaceResDTO.QueryResult> queries,
       List<ResultGroup> groups,
@@ -187,12 +191,20 @@ public class PlaceSearchService {
       Integer promptTokens,
       Integer outputTokens,
       List<String> notices,
+      int reviewFailures,
       String dataRelease,
       PlaceResDTO.Timing timing) {
 
     String dataNotice() {
       return DATA_NOTICE.formatted(dataRelease);
     }
+  }
+
+  /** 후기 검색에 실패한 장소가 있으면 안내 문장. 없으면 빈 값. */
+  static java.util.Optional<String> reviewNotice(int failures) {
+    return failures > 0
+        ? java.util.Optional.of("후기 검색에 실패한 장소가 " + failures + "곳 있습니다.")
+        : java.util.Optional.empty();
   }
 
   /** 검색어 하나. {@code fromRequest}면 그 근거에 나온 장소를 "요청 맞춤"으로 본다. */
@@ -267,7 +279,9 @@ public class PlaceSearchService {
         result.queries(),
         result.groups().stream().map(PlaceSearchService::toDevGroup).toList(),
         result.evidence(),
-        result.notices(),
+        java.util.stream.Stream.concat(
+                result.notices().stream(), reviewNotice(result.reviewFailures()).stream())
+            .toList(),
         result.dataNotice(),
         result.timing());
   }
@@ -331,7 +345,7 @@ public class PlaceSearchService {
     PlaceLlmSelector.Selected selected =
         selectWithLlm(query, city, area, ranked, hasRequest, keywords, evidence, notices);
     List<GroupDraft> drafts =
-        selected == null ? rule : llmGroups(selected, rule, query.perGroup(), keywords);
+        selected == null ? rule : llmGroups(selected, rule, ranked, query.perGroup());
     long selectionMs = millisSince(selectionStarted);
 
     // 5. 표시 전용 후기와 썸네일(한국어 이름으로 찾는다)
@@ -340,9 +354,6 @@ public class PlaceSearchService {
         query.reviewLinks()
             ? reviewFinder.find(reviewTargets(drafts, city), query.thumbnails())
             : new PlaceReviewFinder.Found<>(Map.of(), 0);
-    if (reviews.failed() > 0) {
-      notices.add("후기 검색에 실패한 장소가 " + reviews.failed() + "곳 있습니다.");
-    }
     long reviewsMs = millisSince(reviewsStarted);
 
     return new Result(
@@ -352,6 +363,7 @@ public class PlaceSearchService {
         area,
         selected == null ? null : selected.areaKo(),
         requestText,
+        query.revisions(),
         keywords.stream().map(Keyword::word).toList(),
         outcomes.stream()
             .map(o ->
@@ -365,6 +377,7 @@ public class PlaceSearchService {
         selected == null ? null : selected.promptTokens(),
         selected == null ? null : selected.outputTokens(),
         List.copyOf(notices),
+        reviews.failed(),
         release,
         new PlaceResDTO.Timing(
             millisSince(started), candidatesMs, webSearchMs, selectionMs, reviewsMs));
@@ -410,10 +423,9 @@ public class PlaceSearchService {
     if (query.request() != null && !query.request().isBlank()) {
       parts.add(query.request().strip());
     }
-    query.revisions().stream()
-        .filter(r -> r != null && !r.isBlank())
-        .reduce((first, second) -> second)
-        .ifPresent(latest -> parts.add(latest.strip()));
+    if (!query.revisions().isEmpty()) {
+      parts.add(query.revisions().getLast());
+    }
     String text = String.join(" ", parts);
     return text.length() <= WEB_REQUEST_LENGTH ? text : text.substring(0, WEB_REQUEST_LENGTH);
   }
@@ -790,14 +802,17 @@ public class PlaceSearchService {
   }
 
   /**
-   * LLM이 고른 장소로 묶음을 만든다. 종류 · 이유가 비면 규칙 문장으로 채운다. 명소 · 음식점 · 쇼핑 중 LLM이 한 곳도 고르지 않은 묶음은 규칙 묶음에서 아직
-   * 쓰지 않은 장소로 채운다. 요청 맞춤은 맞는 곳이 없다는 LLM 판단을 그대로 둔다(빈 묶음).
+   * LLM이 고른 장소로 묶음을 만든다. 종류 · 이유가 비면 규칙 문장으로 채운다. 명소 · 음식점 · 쇼핑 중 LLM이 한 곳도 고르지 않은 묶음은 그 묶음 후보 중
+   * LLM이 다른 묶음에 넣지 않은 곳을 규칙과 같은 범위·점수 순으로 채운다. 요청 맞춤은 맞는 곳이 없다는 LLM 판단을 그대로 둔다(빈 묶음).
+   *
+   * <p>규칙 묶음({@code rule})은 규칙이 고른 요청 맞춤을 이미 뺀 것이라 그대로 쓰면 LLM이 요청 맞춤에 넣은 곳과 겹쳐 모자랄 수 있다. 그래서 전체
+   * 순위({@code ranked})에서 다시 고른다.
    */
   private static List<GroupDraft> llmGroups(
       PlaceLlmSelector.Selected selected,
       List<GroupDraft> rule,
-      int perGroup,
-      List<Keyword> keywords) {
+      List<RankedPlace> ranked,
+      int perGroup) {
     Set<Long> used = new HashSet<>();
     selected.picks().forEach(p -> used.add(p.place().place().id()));
     List<GroupDraft> drafts = new ArrayList<>();
@@ -809,25 +824,32 @@ public class PlaceSearchService {
         }
       }
       if (chosen.isEmpty() && !ruleDraft.key().equals(FIT)) {
-        for (Chosen c : ruleDraft.places()) {
-          if (chosen.size() < perGroup && used.add(c.ranked().place().id())) {
-            chosen.add(c);
-          }
+        GroupSpec spec = spec(ruleDraft.key());
+        List<RankedPlace> pool =
+            ranked.stream()
+                .filter(r -> r.place().group() == spec.group() && !used.contains(r.place().id()))
+                .toList();
+        for (RankedPlace r : inRange(pool, spec, perGroup)) {
+          used.add(r.place().id());
+          chosen.add(ruleChoice(r));
         }
       }
-      drafts.add(draftOf(ruleDraft, chosen, selected.phrases(), keywords));
+      drafts.add(draftOf(ruleDraft, chosen, selected.phrases()));
     }
     return drafts;
   }
 
+  private static GroupSpec spec(String key) {
+    return SPECS.stream().filter(s -> s.key().equals(key)).findFirst().orElseThrow();
+  }
+
   private static GroupDraft draftOf(
-      GroupDraft ruleDraft, List<Chosen> chosen, List<String> phrases, List<Keyword> keywords) {
+      GroupDraft ruleDraft, List<Chosen> chosen, List<String> phrases) {
     if (ruleDraft.key().equals(FIT)) {
       String sub = phrases.isEmpty() ? ruleDraft.sub() : String.join(" · ", phrases);
       return new GroupDraft(FIT, FIT_TITLE, sub, fitRadius(), chosen);
     }
-    GroupSpec spec =
-        SPECS.stream().filter(s -> s.key().equals(ruleDraft.key())).findFirst().orElseThrow();
+    GroupSpec spec = spec(ruleDraft.key());
     int radius = radiusOf(spec, chosen.stream().map(Chosen::ranked).toList());
     return new GroupDraft(spec.key(), spec.title(), spec.sub().apply(radius), radius, chosen);
   }

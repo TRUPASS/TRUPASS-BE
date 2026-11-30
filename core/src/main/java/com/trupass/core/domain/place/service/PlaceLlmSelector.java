@@ -33,6 +33,9 @@ class PlaceLlmSelector {
   /** 보내는 근거 수(agent 한도 30). */
   static final int MAX_EVIDENCE = 30;
 
+  /** 보내는 수정 요청 수. 넘으면 오래된 것부터 뺀다. */
+  static final int MAX_REVISIONS = 5;
+
   static final int MAX_PHRASES = 6;
   static final int MAX_PHRASE_LENGTH = 30;
   static final int MAX_NAME_LENGTH = 100;
@@ -43,6 +46,7 @@ class PlaceLlmSelector {
   private static final int MAX_SNIPPET_LENGTH = 300;
   private static final int MAX_SITE_LENGTH = 200;
   private static final int MAX_REQUEST_LENGTH = 500;
+  private static final int MAX_CITY_LENGTH = 50;
   private static final int MAX_REVISION_LENGTH = 1000;
   private static final int MAX_CANDIDATE_NAME_LENGTH = 300;
   private static final int MAX_CATEGORY_LENGTH = 80;
@@ -157,8 +161,8 @@ class PlaceLlmSelector {
       groups.add(new PlaceClientReqDTO.SelectionGroup(pool.key(), pool.title(), candidates));
     }
     return new PlaceClientReqDTO.Selection(
-        input.city(),
-        blankToNull(input.area()),
+        clip(input.city(), MAX_CITY_LENGTH),
+        blankToNull(clip(input.area(), MAX_AREA_LENGTH)),
         blankToNull(clip(input.request(), MAX_REQUEST_LENGTH)),
         revisionText(input.revisions()),
         groups,
@@ -196,8 +200,12 @@ class PlaceLlmSelector {
     return chosen.stream().map(byNo::get).toList();
   }
 
-  /** "1. 조용한 곳 위주로\n2. 라멘집도 넣어 줘". 길면 오래된 요청부터 뺀다. */
-  static String revisionText(List<String> revisions) {
+  /**
+   * 실제로 쓸 수정 요청: 공백을 정리하고 빈 것을 뺀 뒤, 최근 {@value #MAX_REVISIONS}개 중 번호를 붙여 이은 글이 {@value
+   * #MAX_REVISION_LENGTH}자 안에 드는 만큼(오래된 것부터 뺀다). 저장하고 화면에 "적용한 수정 요청"으로 보여 주는 목록과 LLM에 보내는 글이 같은
+   * 목록에서 나온다.
+   */
+  static List<String> appliedRevisions(List<String> revisions) {
     List<String> lines = new ArrayList<>();
     if (revisions != null) {
       for (String revision : revisions) {
@@ -207,20 +215,30 @@ class PlaceLlmSelector {
         }
       }
     }
-    while (!lines.isEmpty()) {
-      StringBuilder text = new StringBuilder();
-      for (int i = 0; i < lines.size(); i++) {
-        if (i > 0) {
-          text.append('\n');
-        }
-        text.append(i + 1).append(". ").append(lines.get(i));
-      }
-      if (text.length() <= MAX_REVISION_LENGTH) {
-        return text.toString();
-      }
+    while (lines.size() > MAX_REVISIONS) {
       lines.removeFirst();
     }
-    return null;
+    while (!lines.isEmpty() && numbered(lines).length() > MAX_REVISION_LENGTH) {
+      lines.removeFirst();
+    }
+    return List.copyOf(lines);
+  }
+
+  /** "1. 조용한 곳 위주로\n2. 라멘집도 넣어 줘". 없으면 {@code null}. */
+  static String revisionText(List<String> revisions) {
+    List<String> lines = appliedRevisions(revisions);
+    return lines.isEmpty() ? null : numbered(lines);
+  }
+
+  private static String numbered(List<String> lines) {
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < lines.size(); i++) {
+      if (i > 0) {
+        text.append('\n');
+      }
+      text.append(i + 1).append(". ").append(lines.get(i));
+    }
+    return text.toString();
   }
 
   /**
