@@ -39,7 +39,7 @@ import org.springframework.web.client.RestClient;
  *
  * <ul>
  *   <li>{@code trupass.clients.merchant} = mock | duffel
- *   <li>{@code trupass.clients.payment} = mock | toss
+ *   <li>{@code trupass.clients.payment} = mock | toss (토스 자동결제 승인은 최대 60초라 read-timeout을 따로 둔다)
  *   <li>{@code trupass.clients.audit} = localfile | s3
  *   <li>{@code trupass.clients.flight-search} = duffel
  *   <li>{@code trupass.clients.stay-search} = liteapi
@@ -67,10 +67,21 @@ public class ClientConfig {
   }
 
   @Bean
-  PaymentClient paymentClient(TrupassProperties properties) {
+  PaymentClient paymentClient(TrupassProperties properties, RestClient.Builder restClientBuilder) {
     return switch (properties.clients().payment()) {
       case MOCK -> new MockPgClient();
-      case TOSS -> new TossPaymentClient();
+      case TOSS -> {
+        var toss = properties.payment().toss();
+        yield new TossPaymentClient(
+            restClientBuilder
+                .clone()
+                .baseUrl(toss.baseUrl())
+                .requestFactory(
+                    RestClientConfig.requestFactory(
+                        properties.http().connectTimeout(), toss.readTimeout()))
+                .build(),
+            toss.secretKey());
+      }
     };
   }
 

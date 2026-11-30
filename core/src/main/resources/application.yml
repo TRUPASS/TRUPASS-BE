@@ -96,6 +96,10 @@ trupass:
       api-key: ${EXA_API_KEY:}
     kakao:
       rest-api-key: ${KAKAO_REST_API_KEY:}
+  # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
+  payment:
+    toss:
+      secret-key: ${TOSS_SECRET_KEY:}
   http:
     connect-timeout: 2s
     read-timeout: 5s

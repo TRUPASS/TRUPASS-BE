@@ -14,6 +14,14 @@ public interface PaymentClient {
   /** 사용자 결제를 승인한다(COLLECT). 주문당 1건이다. */
   PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request);
 
+  /**
+   * 등록된 결제 토큰(billing key)으로 사용자 확인 없이 결제한다(자동결제). 결제 권한 모드(AUTO_WITHIN_LIMIT,
+   * PASSKEY_EVERY_PAYMENT)는 이 메서드를 부르기 전에 service가 확인한다. PG가 거절하면 PAYMENT_REJECTED, 응답이 늦으면
+   * PG_TIMEOUT, PG 서버 오류면 PG_UNAVAILABLE로 실패한다.
+   */
+  PaymentClientResDTO.Approval approveWithBillingKey(
+      PaymentClientReqDTO.ApproveWithBillingKey request);
+
   /** 결제를 전체 또는 부분 취소한다. 되돌리기에서는 이미 지급된 판매자 몫을 빼고 부분 취소한다. */
   PaymentClientResDTO.Cancellation cancel(PaymentClientReqDTO.Cancel request);
 
