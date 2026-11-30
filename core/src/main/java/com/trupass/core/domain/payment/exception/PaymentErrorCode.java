@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 public enum PaymentErrorCode implements BaseErrorCode {
   INVALID_CUSTOMER_KEY(HttpStatus.BAD_REQUEST, "PAYMENT400_1", "고객 키가 올바르지 않습니다."),
   PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "PAYMENT404_1", "결제를 찾을 수 없습니다."),
+  PAYMENT_METHOD_NOT_FOUND(HttpStatus.NOT_FOUND, "PAYMENT404_2", "결제수단을 찾을 수 없습니다."),
   PAYMENT_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_1", "결제가 승인되지 않았습니다."),
   CANCEL_AMOUNT_EXCEEDED(
       HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_2", "취소 금액이 남은 결제 금액보다 큽니다."),
