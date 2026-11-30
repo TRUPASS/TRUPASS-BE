@@ -92,7 +92,8 @@ class GeminiPlaceSelector:
             kept.append(PlacePick(
                 key=key,
                 group=group,
-                name_ko=_clip(pick.name_ko, MAX_NAME_LENGTH) or candidate.name,
+                # 비면 비운 채로 둔다. 현지 이름을 넣으면 core가 한국어 이름이 없는 것과 가리지 못한다.
+                name_ko=_clip(pick.name_ko, MAX_NAME_LENGTH),
                 kind=_clip(pick.kind, MAX_KIND_LENGTH),
                 reason=_clip(pick.reason, MAX_REASON_LENGTH),
                 fit_phrase=fit if fit in phrases else None,

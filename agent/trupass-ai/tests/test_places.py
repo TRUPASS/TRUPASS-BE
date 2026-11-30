@@ -127,8 +127,8 @@ def test_keep_valid_drops_unknown_keys_wrong_groups_repeats_and_over_limit():
     assert [(p.key, p.group) for p in kept.picks] == [('P1', 'fit'), ('P2', 'fit'), ('P3', 'sight'), ('P4', 'food')]
     assert kept.picks[2].fit_phrase is None
     assert kept.picks[2].evidence == [3]
-    # 한국어 이름이 비면 후보의 현지 이름을 쓴다
-    assert kept.picks[3].name_ko == '博多ラーメン長浜や 上野店'
+    # 한국어 이름이 비면 비운 채로 둔다(현지 이름으로 채우지 않는다. core가 현지 이름으로 보여 준다)
+    assert kept.picks[3].name_ko == ''
     assert kept.area_ko == '우에노'
 
 
