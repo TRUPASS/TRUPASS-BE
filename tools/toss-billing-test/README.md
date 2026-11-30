@@ -11,6 +11,8 @@
    ```
 
 4. 클라이언트 키를 넣고 카드를 등록한다. 본인인증 번호는 `000000`, 카드번호는 앞 6자리만 실제 카드와 맞으면 된다(국내 카드만).
-5. 돌아온 페이지에 나온 명령을 저장소 루트에서 실행한다. authKey는 한 번만 쓸 수 있어서 실패하면 4번부터 다시 한다.
+5. 돌아온 페이지에 나온 명령 중 **하나**를 저장소 루트에서 실행한다. authKey는 한 번만 쓸 수 있어서 실패하거나 다른 명령도 보려면 4번부터 다시 한다.
+   - ① `TossBillingLiveTest`: 토스 클라이언트만 확인한다(발급 → 자동결제 → 같은 멱등 키 재요청 → 삭제 → 삭제한 키로 결제 거절).
+   - ② `PaymentMethodTossLiveTest`: 우리 API 전체를 확인한다(`POST /payment-methods` → DB에 암호화 저장 → `DELETE /payment-methods/{id}` → 목록에서 빠짐 → 삭제한 키로 결제 거절 → 다시 삭제하면 404). Testcontainers로 DB를 띄우니 Docker가 켜져 있어야 한다.
 
-`TossBillingLiveTest`는 `TOSS_LIVE_AUTH_KEY`가 없으면 건너뛰므로 CI에서는 돌지 않는다. 빌링키는 로그에 찍지 않는다.
+두 테스트 모두 `TOSS_LIVE_AUTH_KEY`가 없으면 건너뛰므로 CI에서는 돌지 않는다. 빌링키는 로그에 찍지 않는다.
