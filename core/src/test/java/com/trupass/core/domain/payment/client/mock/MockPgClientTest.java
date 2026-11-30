@@ -7,6 +7,8 @@ import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.IdempotencyKey;
+import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -59,6 +61,53 @@ class MockPgClientTest {
     client.revokeBillingKey(revoke);
 
     assertThat(client.isActive(billingKey)).isFalse();
+  }
+
+  @Test
+  void 살아_있는_billing_key로_자동결제를_승인한다() {
+    String billingKey = issue("bln_pay").billingKey();
+
+    var approval = client.approveWithBillingKey(charge(billingKey, 15_000, "idem-1"));
+
+    assertThat(approval.paymentId()).startsWith(MockPgClient.PAYMENT_ID_PREFIX);
+    assertThat(approval.checkoutId()).isEqualTo("chk-0001");
+    assertThat(approval.amount()).isEqualTo(Money.krw(15_000));
+    assertThat(approval.approvedAt()).isEqualTo(NOW);
+  }
+
+  @Test
+  void 같은_멱등_키로_다시_보내면_처음_결과를_돌려준다() {
+    String billingKey = issue("bln_idem").billingKey();
+
+    var first = client.approveWithBillingKey(charge(billingKey, 15_000, "idem-2"));
+    var second = client.approveWithBillingKey(charge(billingKey, 15_000, "idem-2"));
+
+    assertThat(second).isEqualTo(first);
+  }
+
+  @Test
+  void 폐기한_billing_key나_거절_금액이면_결제를_거절한다() {
+    String billingKey = issue("bln_reject").billingKey();
+    assertThatThrownBy(() ->
+            client.approveWithBillingKey(charge(billingKey, MockPgClient.REJECT_AMOUNT, "idem-3")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
+
+    client.revokeBillingKey(new PaymentClientReqDTO.RevokeBillingKey(billingKey, "tp_cus_1"));
+    assertThatThrownBy(() -> client.approveWithBillingKey(charge(billingKey, 15_000, "idem-4")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
+  }
+
+  private static PaymentClientReqDTO.ApproveWithBillingKey charge(
+      String billingKey, long amount, String idempotencyKey) {
+    return new PaymentClientReqDTO.ApproveWithBillingKey(
+        billingKey,
+        "tp_cus_1",
+        "chk-0001",
+        "테스트 주문",
+        Money.krw(amount),
+        new IdempotencyKey(idempotencyKey));
   }
 
   private PaymentClientResDTO.BillingKey issue(String authKey) {

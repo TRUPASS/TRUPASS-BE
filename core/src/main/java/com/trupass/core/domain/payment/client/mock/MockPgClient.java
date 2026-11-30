@@ -7,6 +7,7 @@ import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,14 +25,21 @@ import java.util.concurrent.ConcurrentHashMap;
  * </ul>
  *
  * <p>토스처럼 authKey는 한 번만 쓸 수 있고, 다시 쓰면 거절한다.
+ *
+ * <p>자동결제는 폐기되지 않은 billing key면 승인한다. 금액이 {@value #REJECT_AMOUNT}원이면 카드 거절(PAYMENT422_1)을 흉내 낸다. 같은
+ * 멱등 키로 다시 보내면 처음 결과를 그대로 돌려준다.
  */
 public class MockPgClient implements PaymentClient {
   static final String BILLING_KEY_PREFIX = "mock_bk_";
   static final String CARD_COMPANY = "목업카드";
+  static final String PAYMENT_ID_PREFIX = "mock_pay_";
+  static final long REJECT_AMOUNT = 999_999;
 
   private final Clock clock;
   private final Set<String> usedAuthKeys = ConcurrentHashMap.newKeySet();
   private final Set<String> activeBillingKeys = ConcurrentHashMap.newKeySet();
+  private final Map<String, PaymentClientResDTO.Approval> approvalsByIdempotencyKey =
+      new ConcurrentHashMap<>();
 
   public MockPgClient() {
     this(Clock.systemUTC());
@@ -44,6 +52,27 @@ public class MockPgClient implements PaymentClient {
   @Override
   public PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request) {
     throw new UnsupportedOperationException("담당자 구현(Mock PG): 결제 승인");
+  }
+
+  @Override
+  public PaymentClientResDTO.Approval approveWithBillingKey(
+      PaymentClientReqDTO.ApproveWithBillingKey request) {
+    var previous = approvalsByIdempotencyKey.get(request.idempotencyKey().value());
+    if (previous != null) {
+      return previous;
+    }
+    if (!activeBillingKeys.contains(request.billingKey())
+        || request.amount().amount() == REJECT_AMOUNT) {
+      throw new GeneralException(PaymentErrorCode.PAYMENT_REJECTED);
+    }
+    var approval =
+        new PaymentClientResDTO.Approval(
+            PAYMENT_ID_PREFIX + UUID.randomUUID().toString().replace("-", ""),
+            request.checkoutId(),
+            request.amount(),
+            clock.instant());
+    var raced = approvalsByIdempotencyKey.putIfAbsent(request.idempotencyKey().value(), approval);
+    return raced != null ? raced : approval;
   }
 
   @Override
