@@ -96,6 +96,26 @@ services:
       timeout: 3s
       retries: 10
 
+  # 장소 추천 웹 근거용 메타검색(선택). 기본으로는 뜨지 않는다.
+  #   docker compose -f infra/docker-compose.yml --profile search up -d searxng
+  # core를 compose 밖에서 띄우면 SEARXNG_BASE_URL=http://localhost:8888, 안에서 띄우면 http://searxng:8080.
+  searxng:
+    image: searxng/searxng:2026.11.15-2d500cb6b
+    profiles: ["search"]
+    environment:
+      # 이미지 기본값은 IPv6(::)라 IPv6가 꺼진 호스트에서 뜨지 않는다.
+      GRANIAN_HOST: 0.0.0.0
+    ports:
+      # limiter를 끈 로컬 전용 인스턴스라 이 컴퓨터에서만 열리게 한다.
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
 volumes:
   postgres-data:
   audit-data:
