@@ -26,8 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>토스처럼 authKey는 한 번만 쓸 수 있고, 다시 쓰면 거절한다.
  *
- * <p>자동결제는 폐기되지 않은 billing key면 승인한다. 금액이 {@value #REJECT_AMOUNT}원이면 카드 거절(PAYMENT422_1)을 흉내 낸다. 같은
- * 멱등 키로 다시 보내면 처음 결과를 그대로 돌려준다.
+ * <p>자동결제는 폐기되지 않은 billing key를 발급받은 고객이 쓸 때만 승인한다. 금액이 {@value #REJECT_AMOUNT}원이면 카드
+ * 거절(PAYMENT422_1)을 흉내 낸다. 같은 멱등 키로 다시 보내면 처음 결과를 그대로 돌려준다.
  */
 public class MockPgClient implements PaymentClient {
   static final String BILLING_KEY_PREFIX = "mock_bk_";
@@ -37,7 +37,10 @@ public class MockPgClient implements PaymentClient {
 
   private final Clock clock;
   private final Set<String> usedAuthKeys = ConcurrentHashMap.newKeySet();
-  private final Set<String> activeBillingKeys = ConcurrentHashMap.newKeySet();
+
+  /** 폐기되지 않은 billing key → 발급받은 고객 키. 토스처럼 billing key는 발급한 고객에게만 쓸 수 있다. */
+  private final Map<String, String> activeBillingKeyOwners = new ConcurrentHashMap<>();
+
   private final Map<String, PaymentClientResDTO.Approval> approvalsByIdempotencyKey =
       new ConcurrentHashMap<>();
 
@@ -61,7 +64,9 @@ public class MockPgClient implements PaymentClient {
     if (previous != null) {
       return previous;
     }
-    if (!activeBillingKeys.contains(request.billingKey())
+    String owner = activeBillingKeyOwners.get(request.billingKey());
+    if (owner == null
+        || !owner.equals(request.customerKey())
         || request.amount().amount() == REJECT_AMOUNT) {
       throw new GeneralException(PaymentErrorCode.PAYMENT_REJECTED);
     }
@@ -103,7 +108,7 @@ public class MockPgClient implements PaymentClient {
     }
 
     String billingKey = BILLING_KEY_PREFIX + UUID.randomUUID().toString().replace("-", "");
-    activeBillingKeys.add(billingKey);
+    activeBillingKeyOwners.put(billingKey, request.customerKey());
 
     var issuedAt = clock.instant();
     PaymentClientResDTO.CardType cardType =
@@ -121,11 +126,11 @@ public class MockPgClient implements PaymentClient {
   @Override
   public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
     // 없거나 이미 폐기한 키여도 성공으로 본다.
-    activeBillingKeys.remove(request.billingKey());
+    activeBillingKeyOwners.remove(request.billingKey());
   }
 
   /** 테스트용: 폐기되지 않은 billing key인지. */
   boolean isActive(String billingKey) {
-    return activeBillingKeys.contains(billingKey);
+    return activeBillingKeyOwners.containsKey(billingKey);
   }
 }

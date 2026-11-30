@@ -99,11 +99,28 @@ class MockPgClientTest {
         .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
   }
 
+  @Test
+  void 다른_고객의_billing_key로는_결제하지_않는다() {
+    String billingKey = issue("bln_owner").billingKey();
+
+    assertThatThrownBy(() ->
+            client.approveWithBillingKey(charge(billingKey, "tp_cus_other", 15_000, "idem-5")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
+    assertThat(client.approveWithBillingKey(charge(billingKey, 15_000, "idem-6")).amount())
+        .isEqualTo(Money.krw(15_000));
+  }
+
   private static PaymentClientReqDTO.ApproveWithBillingKey charge(
       String billingKey, long amount, String idempotencyKey) {
+    return charge(billingKey, "tp_cus_1", amount, idempotencyKey);
+  }
+
+  private static PaymentClientReqDTO.ApproveWithBillingKey charge(
+      String billingKey, String customerKey, long amount, String idempotencyKey) {
     return new PaymentClientReqDTO.ApproveWithBillingKey(
         billingKey,
-        "tp_cus_1",
+        customerKey,
         "chk-0001",
         "테스트 주문",
         Money.krw(amount),
