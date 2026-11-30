@@ -9,9 +9,16 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.util.Timeout;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -19,6 +26,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -34,8 +43,9 @@ import org.springframework.web.client.RestClient;
  *   <li>HTML만, 앞부분 {@code maxBytes}만 읽는다({@code <head>}에 태그가 있다).
  * </ul>
  *
- * <p>DNS를 검사한 뒤 실제 연결 때 다른 주소로 풀리는 경우(DNS rebinding)까지는 막지 못한다. 결과 주소를 사용자 화면에 이미지로만 쓰고 응답 본문을 돌려주지
- * 않으므로 위험이 작다고 본다.
+ * <p>DNS 재바인딩(검사할 때와 연결할 때 다른 주소로 풀리게 만든 도메인)은 {@link #requestFactory}가 막는다. 연결 직전에 푼 주소를 {@link
+ * PublicAddressDnsResolver}가 다시 검사하고, HTTP 클라이언트는 그 주소로만 연결한다. 프록시는 쓰지 않는다(프록시를 거치면 대상 주소를 프록시가 풀어서
+ * 이 검사가 무력해진다).
  */
 public class OpenGraphLinkPreviewClient implements LinkPreviewClient {
   static final int MAX_REDIRECTS = 3;
@@ -156,6 +166,34 @@ public class OpenGraphLinkPreviewClient implements LinkPreviewClient {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * 이 client 전용 요청 팩토리. 연결 직전 DNS 결과를 검사하고({@link PublicAddressDnsResolver}), 리다이렉트는 따라가지
+   * 않으며(client가 직접 따라가며 다시 검사한다), 프록시와 재시도를 쓰지 않는다.
+   */
+  public static ClientHttpRequestFactory requestFactory(
+      Duration connectTimeout, Duration readTimeout) {
+    PoolingHttpClientConnectionManager connections =
+        PoolingHttpClientConnectionManagerBuilder.create()
+            .setDnsResolver(new PublicAddressDnsResolver())
+            .setDefaultConnectionConfig(
+                ConnectionConfig.custom()
+                    .setConnectTimeout(Timeout.of(connectTimeout))
+                    .setSocketTimeout(Timeout.of(readTimeout))
+                    .build())
+            .build();
+    CloseableHttpClient httpClient =
+        HttpClients.custom()
+            .setConnectionManager(connections)
+            .disableRedirectHandling()
+            .disableAutomaticRetries()
+            .disableCookieManagement()
+            .build();
+    HttpComponentsClientHttpRequestFactory factory =
+        new HttpComponentsClientHttpRequestFactory(httpClient);
+    factory.setReadTimeout(readTimeout);
+    return factory;
   }
 
   /** 공인 주소로만 풀리는 호스트를 연다. 풀리지 않으면 열지 않는다. */

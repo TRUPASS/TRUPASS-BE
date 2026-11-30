@@ -182,12 +182,12 @@ public class ClientConfig {
   LinkPreviewClient linkPreviewClient(
       TrupassProperties properties, RestClient.Builder restClientBuilder) {
     var linkPreview = properties.places().linkPreview();
-    // 기본 요청 팩토리(JDK HttpClient)는 리다이렉트를 따라가지 않는다. 옮겨 간 주소도 검사하려고 client가 직접 따라간다.
+    // 연결 직전 DNS 결과를 검사하는 전용 요청 팩토리(SSRF·DNS 재바인딩 방어). 리다이렉트는 client가 직접 따라가며 다시 검사한다.
     RestClient restClient =
         restClientBuilder
             .clone()
             .requestFactory(
-                RestClientConfig.requestFactory(
+                OpenGraphLinkPreviewClient.requestFactory(
                     properties.http().connectTimeout(), linkPreview.readTimeout()))
             .build();
     return new OpenGraphLinkPreviewClient(
