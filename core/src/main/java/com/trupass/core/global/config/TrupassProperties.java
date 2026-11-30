@@ -22,6 +22,7 @@ public record TrupassProperties(
     @DefaultValue Audit audit,
     @DefaultValue Auth auth,
     @DefaultValue Search search,
+    @DefaultValue Places places,
     @DefaultValue Crypto crypto) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
@@ -30,7 +31,9 @@ public record TrupassProperties(
       @DefaultValue("mock") PaymentClientType payment,
       @DefaultValue("localfile") AuditClientType audit,
       @DefaultValue("duffel") FlightSearchClientType flightSearch,
-      @DefaultValue("liteapi") StaySearchClientType staySearch) {}
+      @DefaultValue("liteapi") StaySearchClientType staySearch,
+      @DefaultValue("mock") PlaceWebSearchClientType placeWebSearch,
+      @DefaultValue("mock") ReviewLinkClientType reviewLink) {}
 
   public enum MerchantClientType {
     MOCK,
@@ -55,6 +58,20 @@ public record TrupassProperties(
   /** 숙소 검색 소스. */
   public enum StaySearchClientType {
     LITEAPI
+  }
+
+  /** 장소 추천의 웹 근거 검색 엔진. mock은 근거 없이(빈 목록) 장소 데이터만으로 고른다. */
+  public enum PlaceWebSearchClientType {
+    MOCK,
+    SEARXNG,
+    TAVILY,
+    EXA
+  }
+
+  /** 장소 추천 화면의 표시 전용 후기 검색. */
+  public enum ReviewLinkClientType {
+    MOCK,
+    KAKAO
   }
 
   /**
@@ -147,6 +164,47 @@ public record TrupassProperties(
       @DefaultValue("https://mcp-servers.myrealtrip.com") String baseUrl,
       @DefaultValue("10s") Duration timeout,
       @DefaultValue("4") int requestsPerMinute) {}
+
+  /**
+   * 장소 추천 검색(domain/place). 키나 주소가 비어 있어도 애플리케이션은 뜬다. 그 엔진을 부를 때만 {@code PLACE503_1}로 실패하고,
+   * service는 근거·후기 없이 장소 데이터만으로 결과를 낸다.
+   *
+   * @param readTimeout 웹 근거·후기 검색 읽기 타임아웃.
+   */
+  public record Places(
+      @DefaultValue("8s") Duration readTimeout,
+      @DefaultValue Searxng searxng,
+      @DefaultValue Tavily tavily,
+      @DefaultValue Exa exa,
+      @DefaultValue Kakao kakao,
+      @DefaultValue LinkPreview linkPreview) {}
+
+  /** 자체 호스팅 SearXNG 주소(예: {@code http://localhost:8888}). 비어 있으면 쓰지 않는다. */
+  public record Searxng(@DefaultValue("") String baseUrl) {}
+
+  public record Tavily(
+      @DefaultValue("https://api.tavily.com") String baseUrl, @DefaultValue("") String apiKey) {}
+
+  /**
+   * @param searchType Exa 검색 방식({@code auto}, {@code fast} 등). 크레딧 차감이 방식마다 다르다.
+   */
+  public record Exa(
+      @DefaultValue("https://api.exa.ai") String baseUrl,
+      @DefaultValue("") String apiKey,
+      @DefaultValue("auto") String searchType) {}
+
+  /** 카카오 REST API 키(Kakao Developers 앱 키). */
+  public record Kakao(
+      @DefaultValue("https://dapi.kakao.com") String baseUrl,
+      @DefaultValue("") String restApiKey) {}
+
+  /**
+   * 후기 썸네일용 원문 {@code og:image} 읽기.
+   *
+   * @param maxBytes 한 페이지에서 읽을 최대 바이트({@code <head>}만 보면 된다).
+   */
+  public record LinkPreview(
+      @DefaultValue("3s") Duration readTimeout, @DefaultValue("262144") int maxBytes) {}
 
   /** 로그인·토큰 설정. */
   public record Auth(@DefaultValue Google google, @DefaultValue Jwt jwt) {}
