@@ -62,7 +62,7 @@ module = ["google.adk.*", "ap2.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "trupass-ai/tests"]
 addopts = "-ra"
 # Starlette가 TestClient용으로 httpx2를 권장한다. 테스트 동작에는 영향이 없어 경고만 숨긴다.
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]
