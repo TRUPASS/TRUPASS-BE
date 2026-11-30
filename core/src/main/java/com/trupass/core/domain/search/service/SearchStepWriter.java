@@ -1,5 +1,6 @@
 package com.trupass.core.domain.search.service;
 
+import com.trupass.core.domain.search.client.dto.SearchClientResDTO.Carrier;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightOffer;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSegment;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSlice;
@@ -134,7 +135,10 @@ public class SearchStepWriter {
   }
 
   /**
-   * 결과 화면 순위(항공 1–3순위, 항공별 숙소 1–3순위), AI 추천 조합, 기본 선택 조합을 저장하고 검색을 끝낸다.
+   * 결과 화면 순위, AI 추천 조합, 기본 선택 조합을 저장하고 검색을 끝낸다.
+   *
+   * <p>순위는 추천 항공 1–3순위와 더보기 항공 4순위 이후, 항공마다 추천 숙소 1–3순위와 더보기 숙소 4순위 이후를 같은 칸({@code result_rank},
+   * {@code stay_rank})에 저장한다. 더보기는 태그가 없다. 조회할 때 순위로 추천과 더보기를 나눈다.
    *
    * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code options}는 {@link TripRecommendationService#toOptions}가
    * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. 기본 조합 금액은 저장한 후보 금액으로
@@ -155,7 +159,7 @@ public class SearchStepWriter {
     Instant now = clock.instant();
 
     Map<String, SearchFlightOffer> flights = new HashMap<>();
-    for (RankedFlight flight : ranked.flights()) {
+    for (RankedFlight flight : ranked.allFlights()) {
       SearchFlightOffer entity =
           toFlightOffer(versionId, flight.candidate(), criteria, priceCheckedAt);
       entity.rank(flight.rank(), flight.tag(), truncate(flight.fitText(), 200));
@@ -167,12 +171,14 @@ public class SearchStepWriter {
           toStayOffer(versionId, stay.candidate(), stay.dates(), priceCheckedAt);
       stays.put(stay.key(), stayOfferRepository.save(entity));
     }
-    for (RankedFlight flight : ranked.flights()) {
+    for (RankedFlight flight : ranked.allFlights()) {
       Long flightId = flights.get(flight.key()).getId();
-      for (RankedStay stay : flight.stays()) {
-        flightStayRepository.save(
-            new SearchFlightStay(
-                versionId, flightId, stays.get(stay.key()).getId(), stay.rank(), stay.tag()));
+      for (List<RankedStay> group : List.of(flight.stays(), flight.moreStays())) {
+        for (RankedStay stay : group) {
+          flightStayRepository.save(
+              new SearchFlightStay(
+                  versionId, flightId, stays.get(stay.key()).getId(), stay.rank(), stay.tag()));
+        }
       }
     }
 
@@ -246,22 +252,25 @@ public class SearchStepWriter {
 
   // ---- 후보 → 엔티티 ----
 
+  /**
+   * 항공사 칸에는 판매 항공사가 아니라 화면에 보여 줄 항공사({@link FlightOffer#displayCarrier()}: 운항 → 편명 → 판매 항공사)를 넣는다.
+   * 예를 들어 Hahn Air가 파는 제주항공 편은 제주항공으로 저장한다.
+   */
   private static SearchFlightOffer toFlightOffer(
       Long versionId, FlightCandidate candidate, SearchCriteria criteria, Instant fetchedAt) {
     FlightOffer offer = candidate.offer();
     List<FlightSlice> slices = offer.slices();
-    String ownerCode = offer.ownerCode();
+    Carrier carrier = offer.displayCarrier();
+    String airlineCode = hasText(carrier.code()) ? carrier.code() : null;
     String airlineName =
-        offer.ownerName() != null && !offer.ownerName().isBlank()
-            ? offer.ownerName()
-            : (ownerCode == null ? "알 수 없음" : ownerCode);
+        hasText(carrier.name()) ? carrier.name() : (airlineCode == null ? "알 수 없음" : airlineCode);
     SearchFlightOffer entity =
         new SearchFlightOffer(
             versionId,
             candidate.key(),
             offer.source(),
             offer.offerId(),
-            ownerCode != null && ownerCode.length() <= 3 ? ownerCode : null,
+            airlineCode != null && airlineCode.length() <= 3 ? airlineCode : null,
             truncate(airlineName, 100),
             CABIN_ECONOMY,
             criteria.adults(),
@@ -330,5 +339,9 @@ public class SearchStepWriter {
       return value;
     }
     return value.substring(0, max - 1) + "…";
+  }
+
+  private static boolean hasText(String value) {
+    return value != null && !value.isBlank();
   }
 }

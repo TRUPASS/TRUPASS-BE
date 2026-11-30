@@ -23,6 +23,7 @@ public record TrupassProperties(
     @DefaultValue Auth auth,
     @DefaultValue Search search,
     @DefaultValue Places places,
+    @DefaultValue Payment payment,
     @DefaultValue Crypto crypto) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
@@ -125,13 +126,17 @@ public record TrupassProperties(
    *
    * @param krwRates 통화별 1단위의 원화 값(예: {@code USD: 1400}). MVP는 설정 파일의 고정 환율을 쓴다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 외부 API·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
+   * @param kiwi Duffel과 함께 부르는 항공 공급사. 기본은 꺼짐.
+   * @param myrealtrip Duffel·LiteAPI와 함께 부르는 항공·숙소 공급사. 기본은 꺼짐.
    */
   public record Search(
       @DefaultValue Duffel duffel,
       @DefaultValue LiteApi liteapi,
       @DefaultValue("20s") Duration readTimeout,
       Map<String, BigDecimal> krwRates,
-      @DefaultValue("30") int dailyLimit) {
+      @DefaultValue("30") int dailyLimit,
+      @DefaultValue Kiwi kiwi,
+      @DefaultValue MyRealTrip myrealtrip) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
@@ -145,6 +150,28 @@ public record TrupassProperties(
   public record LiteApi(
       @DefaultValue("https://api.liteapi.travel/v3.0") String baseUrl,
       @DefaultValue("") String apiKey) {}
+
+  /**
+   * Kiwi.com 항공 검색 MCP 서버. 키 없이 쓸 수 있지만 약관상 서면 허가 없이 상업적으로 쓸 수 없어서 개발·데모에서만 켠다.
+   *
+   * @param timeout 응답 대기 시간. 실측 p95가 8초 안팎이다.
+   */
+  public record Kiwi(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://mcp.kiwi.com") String baseUrl,
+      @DefaultValue("10s") Duration timeout) {}
+
+  /**
+   * 마이리얼트립 MCP 서버(항공·숙소, 원화). 키 없이 쓸 수 있지만 약관상 서면 허가가 필요해서 개발·데모에서만 켠다.
+   *
+   * @param requestsPerMinute 도구 하나를 1분에 부르는 최대 횟수. 서버 한도(도구별 분당 5회)를 모든 사용자가 나눠 쓰므로 그보다 작게 둔다. 넘으면
+   *     그 공급사만 건너뛴다.
+   */
+  public record MyRealTrip(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://mcp-servers.myrealtrip.com") String baseUrl,
+      @DefaultValue("10s") Duration timeout,
+      @DefaultValue("4") int requestsPerMinute) {}
 
   /**
    * 장소 추천 검색(domain/place). 키나 주소가 비어 있어도 애플리케이션은 뜬다. 그 엔진을 부를 때만 {@code PLACE503_1}로 실패하고,
@@ -192,6 +219,20 @@ public record TrupassProperties(
    */
   public record LinkPreview(
       @DefaultValue("3s") Duration readTimeout, @DefaultValue("262144") int maxBytes) {}
+
+  /** 사용자 결제(PG). {@code clients.payment=toss}일 때만 쓴다. */
+  public record Payment(@DefaultValue Toss toss) {}
+
+  /**
+   * 토스페이먼츠 API 개별 연동 키(자동결제는 결제위젯 키 {@code test_gsk_}로는 안 된다). 지금은 테스트 키({@code test_sk_})만 받는다.
+   * 자동결제 라이브는 토스 추가 심사·계약이 끝난 뒤 연다.
+   *
+   * @param readTimeout 토스 문서 기준 자동결제 승인은 최대 60초가 걸린다. 그보다 조금 길게 둔다.
+   */
+  public record Toss(
+      @DefaultValue("https://api.tosspayments.com") String baseUrl,
+      @DefaultValue("") String secretKey,
+      @DefaultValue("65s") Duration readTimeout) {}
 
   /** 로그인·토큰 설정. */
   public record Auth(@DefaultValue Google google, @DefaultValue Jwt jwt) {}

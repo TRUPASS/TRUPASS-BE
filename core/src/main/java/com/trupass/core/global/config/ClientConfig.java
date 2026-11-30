@@ -27,12 +27,22 @@ import com.trupass.core.domain.place.client.searxng.SearxngPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.tavily.TavilyPlaceWebSearchClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
+import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
+import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
@@ -42,14 +52,18 @@ import org.springframework.web.client.RestClient;
  *
  * <ul>
  *   <li>{@code trupass.clients.merchant} = mock | duffel
- *   <li>{@code trupass.clients.payment} = mock | toss
+ *   <li>{@code trupass.clients.payment} = mock | toss (토스 자동결제 승인은 최대 60초라 read-timeout을 따로 둔다)
  *   <li>{@code trupass.clients.audit} = localfile | s3
- *   <li>{@code trupass.clients.flight-search} = duffel
- *   <li>{@code trupass.clients.stay-search} = liteapi
+ *   <li>{@code trupass.clients.flight-search} = duffel (기본 공급사)
+ *   <li>{@code trupass.clients.stay-search} = liteapi (기본 공급사)
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
  *   <li>{@code trupass.clients.review-link} = mock | kakao
  *   <li>{@code trupass.clients.place-selection} = agent | mock
+ *   <li>{@code trupass.search.kiwi.enabled} = true면 항공 검색에 Kiwi.com을 더한다.
+ *   <li>{@code trupass.search.myrealtrip.enabled} = true면 항공·숙소 검색에 마이리얼트립을 더한다.
  * </ul>
+ *
+ * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
  *
  * <p>검색과 agent는 응답이 느려서(Duffel 최대 20초, Gemini 수 초) 공통 read-timeout(5초) 대신 각자 타임아웃을 쓴다.
  */
@@ -71,10 +85,21 @@ public class ClientConfig {
   }
 
   @Bean
-  PaymentClient paymentClient(TrupassProperties properties) {
+  PaymentClient paymentClient(TrupassProperties properties, RestClient.Builder restClientBuilder) {
     return switch (properties.clients().payment()) {
       case MOCK -> new MockPgClient();
-      case TOSS -> new TossPaymentClient();
+      case TOSS -> {
+        var toss = properties.payment().toss();
+        yield new TossPaymentClient(
+            restClientBuilder
+                .clone()
+                .baseUrl(toss.baseUrl())
+                .requestFactory(
+                    RestClientConfig.requestFactory(
+                        properties.http().connectTimeout(), toss.readTimeout()))
+                .build(),
+            toss.secretKey());
+      }
     };
   }
 
@@ -100,38 +125,83 @@ public class ClientConfig {
         services.agentInternalApiKey());
   }
 
+  /** 기본 공급사만 켜져 있으면 그 구현체를 그대로 쓰고, 추가 공급사가 켜져 있으면 함께 부르는 client로 감싼다. 앞이 기본 공급사다. */
   @Bean
   FlightSearchClient flightSearchClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<MyRealTripMcp> myRealTripMcp) {
     var search = properties.search();
-    return switch (properties.clients().flightSearch()) {
-      case DUFFEL ->
-          new DuffelFlightSearchClient(
-              searchRestClient(restClientBuilder, properties, search.duffel().baseUrl()),
-              search.duffel().accessToken());
-    };
+    FlightSearchClient primary =
+        switch (properties.clients().flightSearch()) {
+          case DUFFEL ->
+              new DuffelFlightSearchClient(
+                  searchRestClient(
+                      restClientBuilder,
+                      properties,
+                      search.duffel().baseUrl(),
+                      search.readTimeout()),
+                  search.duffel().accessToken());
+        };
+    List<FlightSearchClient> clients = new ArrayList<>(List.of(primary));
+    if (search.kiwi().enabled()) {
+      clients.add(
+          new KiwiFlightSearchClient(
+              searchRestClient(
+                  restClientBuilder,
+                  properties,
+                  search.kiwi().baseUrl(),
+                  search.kiwi().timeout())));
+    }
+    myRealTripMcp.ifAvailable(mcp -> clients.add(new MyRealTripFlightSearchClient(mcp)));
+    return clients.size() == 1 ? primary : new CompositeFlightSearchClient(clients);
   }
 
+  /** 항공과 같은 방식으로 기본 공급사에 켜진 추가 공급사를 더한다. */
   @Bean
   StaySearchClient staySearchClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<MyRealTripMcp> myRealTripMcp) {
     var search = properties.search();
-    return switch (properties.clients().staySearch()) {
-      case LITEAPI ->
-          new LiteApiStaySearchClient(
-              searchRestClient(restClientBuilder, properties, search.liteapi().baseUrl()),
-              search.liteapi().apiKey());
-    };
+    StaySearchClient primary =
+        switch (properties.clients().staySearch()) {
+          case LITEAPI ->
+              new LiteApiStaySearchClient(
+                  searchRestClient(
+                      restClientBuilder,
+                      properties,
+                      search.liteapi().baseUrl(),
+                      search.readTimeout()),
+                  search.liteapi().apiKey());
+        };
+    List<StaySearchClient> clients = new ArrayList<>(List.of(primary));
+    myRealTripMcp.ifAvailable(mcp -> clients.add(new MyRealTripStaySearchClient(mcp)));
+    return clients.size() == 1 ? primary : new CompositeStaySearchClient(clients);
+  }
+
+  /** 마이리얼트립 MCP 연결. 항공과 숙소 검색이 이 객체 하나를 같이 써서 분당 호출 한도를 함께 센다. */
+  @Bean
+  @ConditionalOnBooleanProperty("trupass.search.myrealtrip.enabled")
+  MyRealTripMcp myRealTripMcp(
+      TrupassProperties properties, RestClient.Builder restClientBuilder, Clock clock) {
+    var myrealtrip = properties.search().myrealtrip();
+    return new MyRealTripMcp(
+        searchRestClient(restClientBuilder, properties, myrealtrip.baseUrl(), myrealtrip.timeout()),
+        myrealtrip.requestsPerMinute(),
+        clock);
   }
 
   private static RestClient searchRestClient(
-      RestClient.Builder builder, TrupassProperties properties, String baseUrl) {
+      RestClient.Builder builder,
+      TrupassProperties properties,
+      String baseUrl,
+      Duration readTimeout) {
     return builder
         .clone()
         .baseUrl(baseUrl)
         .requestFactory(
-            RestClientConfig.requestFactory(
-                properties.http().connectTimeout(), properties.search().readTimeout()))
+            RestClientConfig.requestFactory(properties.http().connectTimeout(), readTimeout))
         .build();
   }
 

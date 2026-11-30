@@ -1,0 +1,98 @@
+{
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "(목록 위젯 JSON. 생략)"
+      }
+    ],
+    "structuredContent": {
+      "stays": [
+        {
+          "gid": 5008360,
+          "name": "신주쿠 워싱턴 호텔 도쿄 메인",
+          "description": "4성급 · 호텔 · 신주쿠 · 도쿄 · 일본",
+          "price": "124,312원/박",
+          "additionalPrice": "세금포함 138,848원/박",
+          "rating": 4.1,
+          "reviewCount": "(4,532)",
+          "tags": [
+            "무료취소"
+          ],
+          "thumbnailUrl": "https://dry7pvlp22cox.cloudfront.net/mrt-images-prod/2026/10/23/P5iY/xTMiNYuHkd.png?width=720",
+          "wishCount": "6,418"
+        },
+        {
+          "gid": 1126303,
+          "name": "토부 호텔 레밴트 도쿄",
+          "description": "3.5성급 · 호텔 · 스미다 · 도쿄 · 일본",
+          "price": "151,667원/박",
+          "additionalPrice": "세금포함 184,599원/박",
+          "rating": 4.7,
+          "reviewCount": "(2,928)",
+          "tags": [
+            "무료취소"
+          ],
+          "thumbnailUrl": "https://dry7pvlp22cox.cloudfront.net/mrt-images-prod/2023/12/20/uFkY/753g00BOEY.jpg?width=720",
+          "wishCount": "3,979"
+        },
+        {
+          "gid": 1178040,
+          "name": "호텔 빌라 폰테인 그랜드 도쿄 - 시오도메",
+          "description": "4성급 · 호텔 · 미나토 · 도쿄 · 일본",
+          "price": "104,135원/박",
+          "additionalPrice": "세금포함 114,544원/박",
+          "rating": 4.6,
+          "reviewCount": "(2,639)",
+          "tags": [],
+          "thumbnailUrl": "https://dry7pvlp22cox.cloudfront.net/mrt-images-prod/2026/11/10/QShD/Br0kB16vHb.jpg?width=720",
+          "wishCount": "2,412"
+        },
+        {
+          "gid": 1640875,
+          "name": "APA 호텔 & 리조트 롯폰기 에키히가시",
+          "description": "3성급 · 호텔 · 미나토 · 도쿄 · 일본",
+          "price": null,
+          "additionalPrice": null,
+          "rating": 4.5,
+          "reviewCount": "(2,848)",
+          "tags": [],
+          "thumbnailUrl": "https://dry7pvlp22cox.cloudfront.net/mrt-images-prod/2026/03/06/N80t/sfc6zyLTCu.jpg?width=720",
+          "wishCount": "1,935"
+        },
+        {
+          "gid": 1490314,
+          "name": "호텔 빌라 퐁텐 그랜드 도쿄 아리아케",
+          "description": "4성급 · 호텔 · 고토 · 도쿄 · 일본",
+          "price": "85,350원/박",
+          "additionalPrice": null,
+          "rating": 4.5,
+          "reviewCount": "(3,364)",
+          "tags": [
+            "무료취소"
+          ],
+          "thumbnailUrl": "https://dry7pvlp22cox.cloudfront.net/mrt-images-prod/2025/12/01/XeoH/rVHnHjDaAr.jpg?width=720",
+          "wishCount": "1,456"
+        }
+      ],
+      "searchParams": {
+        "keyword": "도쿄",
+        "checkIn": "2027-01-20",
+        "checkOut": "2027-01-22",
+        "adultCount": 2,
+        "childCount": 0,
+        "isDomestic": false,
+        "page": 1,
+        "filters": {}
+      },
+      "pagination": {
+        "currentPage": 1,
+        "hasNextPage": true,
+        "totalCount": 4495,
+        "itemsInThisPage": 5
+      }
+    }
+  },
+  "jsonrpc": "2.0",
+  "id": 1
+}

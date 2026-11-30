@@ -80,6 +80,11 @@ trupass:
       access-token: ${DUFFEL_ACCESS_TOKEN:}
     liteapi:
       api-key: ${LITEAPI_SANDBOX_KEY:}
+    # Duffel·LiteAPI와 함께 부르는 공급사. 키는 없지만 약관상 상업적 이용에 서면 허가가 필요해서 개발·데모에서만 켠다.
+    kiwi:
+      enabled: ${TRUPASS_SEARCH_KIWI_ENABLED:false}
+    myrealtrip:
+      enabled: ${TRUPASS_SEARCH_MYREALTRIP_ENABLED:false}
     # 통화 1단위당 원. MVP는 고정 환율(erd-changes.md 6절). Duffel 테스트 계정은 USD로 준다.
     krw-rates:
       USD: 1400
@@ -103,6 +108,10 @@ trupass:
       api-key: ${EXA_API_KEY:}
     kakao:
       rest-api-key: ${KAKAO_REST_API_KEY:}
+  # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
+  payment:
+    toss:
+      secret-key: ${TOSS_SECRET_KEY:}
   http:
     connect-timeout: 2s
     read-timeout: 5s

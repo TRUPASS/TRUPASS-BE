@@ -1,0 +1,234 @@
+{
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "(structuredContent와 같은 JSON. 생략)"
+      }
+    ],
+    "structuredContent": {
+      "success": true,
+      "meta": {
+        "status": 200,
+        "contentType": "application/json",
+        "promotionAirlines": {
+          "status": 200,
+          "statusText": "OK",
+          "contentType": "application/json"
+        },
+        "elapsedMs": 7463
+      },
+      "result": {
+        "summary": {
+          "totalCandidates": 2019,
+          "totalRoutes": 16,
+          "returned": 2,
+          "cheapestTotal": 950400
+        },
+        "items": [
+          {
+            "id": "355",
+            "tripType": "ROUND_TRIP",
+            "airline": {
+              "code": "7C",
+              "name": "제주항공"
+            },
+            "route": {
+              "origin": "ICN",
+              "destination": "NRT"
+            },
+            "travelInfo": {
+              "departDate": "2027-02-17",
+              "returnDate": "2027-02-21",
+              "totalDurationMinutes": 295,
+              "stops": 0,
+              "isDirect": true
+            },
+            "legs": [
+              {
+                "legIndex": 1,
+                "origin": "ICN",
+                "destination": "NRT",
+                "departDate": "2027-02-17",
+                "departTime": "14:50",
+                "arriveDate": "2027-02-17",
+                "arriveTime": "17:15",
+                "durationMinutes": 145,
+                "stops": 0,
+                "isDirect": true,
+                "segments": [
+                  {
+                    "airlineCode": "7C",
+                    "airlineName": "제주항공",
+                    "flightNumber": "1107",
+                    "departure": {
+                      "cityCode": "ICN",
+                      "airportName": "인천국제공항",
+                      "date": "2027-02-17",
+                      "time": "14:50"
+                    },
+                    "arrival": {
+                      "cityCode": "NRT",
+                      "airportName": "나리타 국제공항",
+                      "date": "2027-02-17",
+                      "time": "17:15"
+                    },
+                    "durationMinutes": 145
+                  }
+                ]
+              },
+              {
+                "legIndex": 2,
+                "origin": "NRT",
+                "destination": "ICN",
+                "departDate": "2027-02-21",
+                "departTime": "11:00",
+                "arriveDate": "2027-02-21",
+                "arriveTime": "13:30",
+                "durationMinutes": 150,
+                "stops": 0,
+                "isDirect": true,
+                "segments": [
+                  {
+                    "airlineCode": "ZE",
+                    "airlineName": "이스타항공",
+                    "flightNumber": "0610",
+                    "departure": {
+                      "cityCode": "NRT",
+                      "airportName": "나리타 국제공항",
+                      "date": "2027-02-21",
+                      "time": "11:00"
+                    },
+                    "arrival": {
+                      "cityCode": "ICN",
+                      "airportName": "인천국제공항",
+                      "date": "2027-02-21",
+                      "time": "13:30"
+                    },
+                    "durationMinutes": 150
+                  }
+                ]
+              }
+            ],
+            "price": {
+              "currency": "KRW",
+              "total": 950400
+            },
+            "seatCount": 6
+          },
+          {
+            "id": "1258",
+            "tripType": "ROUND_TRIP",
+            "airline": {
+              "code": "5J",
+              "name": "세부퍼시픽항공"
+            },
+            "route": {
+              "origin": "ICN",
+              "destination": "NRT"
+            },
+            "travelInfo": {
+              "departDate": "2027-02-17",
+              "returnDate": "2027-02-21",
+              "totalDurationMinutes": 815,
+              "stops": 1,
+              "isDirect": false
+            },
+            "legs": [
+              {
+                "legIndex": 1,
+                "origin": "ICN",
+                "destination": "NRT",
+                "departDate": "2027-02-17",
+                "departTime": "06:40",
+                "arriveDate": "2027-02-17",
+                "arriveTime": "17:45",
+                "durationMinutes": 665,
+                "stops": 1,
+                "isDirect": false,
+                "segments": [
+                  {
+                    "airlineCode": "5J",
+                    "airlineName": "세부퍼시픽항공",
+                    "flightNumber": "0185",
+                    "departure": {
+                      "cityCode": "ICN",
+                      "airportName": "인천국제공항",
+                      "date": "2027-02-17",
+                      "time": "06:40"
+                    },
+                    "arrival": {
+                      "cityCode": "MNL",
+                      "airportName": "니노이 아키노 국제공항",
+                      "date": "2027-02-17",
+                      "time": "10:00"
+                    },
+                    "durationMinutes": 260
+                  },
+                  {
+                    "airlineCode": "5J",
+                    "airlineName": "세부퍼시픽항공",
+                    "flightNumber": "5056",
+                    "departure": {
+                      "cityCode": "MNL",
+                      "airportName": "니노이 아키노 국제공항",
+                      "date": "2027-02-17",
+                      "time": "12:15"
+                    },
+                    "arrival": {
+                      "cityCode": "NRT",
+                      "airportName": "나리타 국제공항",
+                      "date": "2027-02-17",
+                      "time": "17:45"
+                    },
+                    "durationMinutes": 270
+                  }
+                ]
+              },
+              {
+                "legIndex": 2,
+                "origin": "NRT",
+                "destination": "ICN",
+                "departDate": "2027-02-21",
+                "departTime": "11:00",
+                "arriveDate": "2027-02-21",
+                "arriveTime": "13:30",
+                "durationMinutes": 150,
+                "stops": 0,
+                "isDirect": true,
+                "segments": [
+                  {
+                    "airlineCode": "ZE",
+                    "airlineName": "이스타항공",
+                    "flightNumber": "0610",
+                    "departure": {
+                      "cityCode": "NRT",
+                      "airportName": "나리타 국제공항",
+                      "date": "2027-02-21",
+                      "time": "11:00"
+                    },
+                    "arrival": {
+                      "cityCode": "ICN",
+                      "airportName": "인천국제공항",
+                      "date": "2027-02-21",
+                      "time": "13:30"
+                    },
+                    "durationMinutes": 150
+                  }
+                ]
+              }
+            ],
+            "price": {
+              "currency": "KRW",
+              "total": 1591600
+            },
+            "seatCount": 6
+          }
+        ],
+        "promotionAirlines": []
+      }
+    }
+  },
+  "jsonrpc": "2.0",
+  "id": 1
+}

@@ -51,6 +51,21 @@ public final class PaymentClientReqDTO {
    */
   public record IssueBillingKey(String authKey, String customerKey) {}
 
+  /**
+   * 결제 토큰으로 자동결제.
+   *
+   * @param checkoutId PG 주문 번호로 쓴다(토스 orderId: 6~64자, 영문·숫자·{@code -_=}).
+   * @param orderName 카드 명세서·결제 내역에 보이는 주문 이름.
+   * @param idempotencyKey 같은 키로 다시 보내면 PG가 결제를 두 번 하지 않는다.
+   */
+  public record ApproveWithBillingKey(
+      String billingKey,
+      String customerKey,
+      String checkoutId,
+      String orderName,
+      Money amount,
+      IdempotencyKey idempotencyKey) {}
+
   /** 결제 토큰 폐기. 토스는 billing key와 고객 키를 함께 확인한다. */
   public record RevokeBillingKey(String billingKey, String customerKey) {}
 }
