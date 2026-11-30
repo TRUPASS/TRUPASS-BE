@@ -139,7 +139,7 @@ payment/
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
-| `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`, `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | LLM 장소 선정, 공개 API·저장 |
+| `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
 테이블은 `V1__baseline.sql`이 비어 있고, 담당자가 `V2__*.sql`부터 추가한다(`ddl-auto: validate`).
@@ -256,11 +256,39 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 3. 근거 제목·발췌에 후보 이름이 나오는지 문자열로 대조한다(NFKC, 공백·문장부호 제거, 짧은 이름·일반 명사 제외).
 4. 점수 = 기본(신뢰도·출처 수·웹사이트) + 분류 가중치 + 거리 + 웹 근거(1건 0.5, 최대 3건) + 요청 낱말(0.5). 같은 이름이 300m 안에 또 있거나, 같은 분류의 명소가 60m 안에 또 있으면 하나만 남긴다(음식점·쇼핑은 한 건물에 여러 곳이 붙어 있어 이름으로만 본다). 멀리 떨어진 여러 지점이 함께 쓰는 체인 이름은 대조에 쓰지 않는다.
 5. 요청 맞춤(요청 낱말과 맞는 분류) · 많이 찾는 명소(2km) · 주변 음식점(도보 5분) · 쇼핑(1.5km)으로 나눈다. 웹 근거에 이름이 나온 곳은 넓힌 범위(3km · 10분 · 2km)까지 넣고, 묶음 설명에 넓힌 범위를 적는다.
-6. 고른 장소마다 "도시 장소 이름"으로 후기를 찾고, 썸네일이 없으면 원문 `og:image`를 읽는다. 이미지는 내려받지 않고 주소만 넘긴다.
+6. 묶음마다 점수 상위 12곳을 agent(LLM)에 보내 고르게 한다(`PlaceLlmSelector`, 아래). 실패하면 5의 점수 순 결과를 쓴다.
+7. 고른 장소마다 "도시 한국어 이름"(LLM이 붙인 이름, 없으면 현지 이름)으로 후기를 찾고, 썸네일이 없으면 원문 `og:image`를 읽는다. 이미지는 내려받지 않고 주소만 넘긴다.
 
-- 웹 검색·후기 검색이 실패해도 장소 데이터만으로 결과를 내고 `notices`에 적는다. 외부 호출은 트랜잭션 밖에서 한다(규칙 6).
+- 웹 검색·AI 선정·후기 검색이 실패해도 장소 데이터만으로 결과를 내고 `notices`에 적는다. 외부 호출은 트랜잭션 밖에서 한다(규칙 6).
 - `OpenGraphLinkPreviewClient`는 검색 결과가 준 임의의 주소를 서버가 여는 것이라 SSRF를 막는다(http·https와 기본 포트만, 사설·루프백·링크 로컬 주소로 풀리는 호스트 거부, 리다이렉트를 직접 따라가며 다시 검사, HTML 앞 256KB만).
-- 로컬 확인용 `POST /internal/dev/place-search`는 `engine`을 바꿔 가며 같은 입력으로 엔진을 비교한다. 공개 API와 LLM 선정(후보 안에서만 고르고 이유·근거 번호를 낸다)은 다음 작업이다.
+- 로컬 확인용 `POST /internal/dev/place-search`는 `engine`을 바꿔 가며 같은 입력으로 엔진을 비교한다(`"llm": false`면 점수 순만).
+
+#### AI 장소 선정 (agent `POST /api/v1/places/select`)
+
+LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른다.
+
+| 보내는 것 | 받는 것 |
+| --- | --- |
+| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수 | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
+
+- 좌표 · 주소 · 점수 · `LINK_ONLY` 근거(제목 포함) · 카카오 후기는 보내지 않는다.
+- agent(`keep_valid`)와 core(`PlaceLlmSelector.validate`)가 같은 규칙으로 한 번씩 거른다: 보낸 적 없는 key · 묶음, 앞 묶음에서 이미 고른 장소, 묶음 한도 초과, 보낸 적 없는 근거 번호, `phrases`에 없는 구절을 버리고 글자 수를 자른다. 남는 장소가 없으면 실패로 보고 점수 순으로 고른다.
+- 요청 맞춤은 맞는 곳이 없으면 비워 둔다(LLM 판단). 명소 · 음식점 · 쇼핑 중 LLM이 한 곳도 고르지 않은 묶음은 점수 순으로 채운다. LLM이 비운 종류 · 이유는 분류 표(`PlaceKinds`)와 규칙 문장("웹 검색 결과 2건에 나온 미술관", "숙소에서 도보 5분 거리의 라멘집")으로 채운다.
+- 요청 · 응답 JSON은 `core/src/test/resources/fixtures/place/agent_place_select_*.json`에 고정해 두고 core(`AgentPlaceSelectionClientTest`)와 agent(`test_places.py`) 테스트가 같은 파일을 읽는다.
+- agent 설정(LLM 순서 · 키 · 캐시)은 검색 추천과 같다. core는 `trupass.places.selection-timeout`(20초)을 넘으면 점수 순으로 고른다.
+
+#### 공개 API와 저장 (V9)
+
+- `POST /searches/{searchId}/versions/{versionNo}/places`: 검색 쪽 `SelectedStayFinder`로 지금 고른 조합의 숙소(이름 · 좌표)와 체험 문장을 읽는다(장소 도메인이 검색 리포지토리를 직접 쓰지 않는다, 규칙 4). 숙소 좌표가 없으면 `PLACE422_2`, 장소 데이터가 없는 도시면 `PLACE422_1` · `PLACE404_1`이다. 그다음 순서로 진행한다.
+  1. 같은 검색 버전을 이미 만들고 있으면 `PLACE409_1`(Redis `place:busy:{searchVersionId}`, 2분 뒤 저절로 풀림, 요청마다 다른 토큰으로 내가 건 잠금만 푼다, 장애 때 통과). 두 번 누르거나 탭 두 개에서 보내도 웹 검색 · AI가 두 번 돌지 않는다. Redis가 늦어 잠금 응답을 못 받고 통과시킨 경우에도 같은 토큰으로 풀어서, 실제로는 걸렸던 잠금이 다음 요청을 막지 않는다.
+  2. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센다. 위의 거절은 세지 않는다.
+  3. 수정 요청을 앞서 보낸 수정 요청에 이어 붙여(항공 · 숙소 선택은 그대로) 위 흐름을 돌리고 저장한다. 실제로 쓴 수정 요청(최근 5개, 1,000자 안)을 행에 남기고 응답 `revisions`로 보여 준다.
+- `GET …/places`: 마지막 추천. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false`다.
+- 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 적용한 수정 요청 · 구절 · 선정 방식 · 안내) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
+- 표시 전용 후기는 `reviews_expire_at`이 지나면 `GET`에서 지우고 다시 찾는다. 다시 찾을 시각은 모두 찾았으면 `trupass.places.review-ttl`(24시간) 뒤, 실패한 장소가 있으면 10분 뒤다(실패한 장소는 오래된 후기를 남기지 않고 비운다). 동시에 여러 `GET`이 와도 `UPDATE … WHERE reviews_expire_at <= now`로 차례를 잡은 요청 하나만 다시 찾고, 나머지는 저장된 후기를 그대로 보여 준다. 후기를 바꿀 때는 추천 행을 잠근다.
+- "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다. `GET`은 추천 행 · 항목 · 후기를 한 스냅샷(REPEATABLE READ, 읽기 전용)에서 읽어 안내와 후기가 어긋나지 않는다.
+- 수정 요청에 제어 문자(줄바꿈 · 탭 제외)가 있으면 잠금 · 횟수 전에 400이다. 웹 검색 결과 · LLM 출력에 섞인 NUL은 저장 전에 뺀다(PostgreSQL 글 칸에 넣을 수 없다).
+- 같은 버전에 동시에 저장해 추천 번호가 겹치면(잠금을 못 건 Redis 장애 때) 한 번 더 시도하고, 또 겹치면 `PLACE409_1`이다. 번호 말고 다른 무결성 오류는 그대로 둔다(제약 이름 `uk_place_recommendations_no`로 가린다).
 
 ## 4. 왜 이 구조인가
 
@@ -281,6 +309,7 @@ trupass:
     audit: localfile        # localfile | s3
     place-web-search: mock  # mock | searxng | tavily | exa
     review-link: mock       # mock | kakao
+    place-selection: agent  # agent | mock
 ```
 
 환경 변수로는 `TRUPASS_CLIENTS_MERCHANT=duffel`처럼 바꾼다. 값은 enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.

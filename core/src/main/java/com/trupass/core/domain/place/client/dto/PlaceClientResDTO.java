@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.client.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.net.URI;
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -7,6 +8,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Locale;
 
 /** 장소 검색 client가 돌려주는 결과. 엔진과 상관없는 모양이다. */
@@ -93,4 +95,41 @@ public final class PlaceClientResDTO {
       String siteName,
       String thumbnailUrl,
       Instant postedAt) {}
+
+  /**
+   * LLM 장소 선정 결과(agent {@code PlaceSelectResponse}). agent가 후보에 없는 key나 받지 않은 근거 번호를 버렸지만, core가 한
+   * 번 더 확인한다.
+   *
+   * @param phrases 요청 문장을 나눈 구절(화면의 "요청: …" 태그에 쓴다).
+   * @param areaKo 동네 이름의 한국어 표기(예: 우에노). 모르면 {@code null}.
+   * @param picks 고른 장소. 묶음 순서이고 묶음 안에서는 추천 순서다.
+   * @param llmCalled false면 agent가 캐시에서 꺼낸 결과다.
+   */
+  public record Selection(
+      List<String> phrases,
+      @JsonProperty("area_ko") String areaKo,
+      List<SelectionPick> picks,
+      @JsonProperty("llm_called") boolean llmCalled,
+      @JsonProperty("prompt_tokens") Integer promptTokens,
+      @JsonProperty("output_tokens") Integer outputTokens) {}
+
+  /**
+   * 고른 장소 하나.
+   *
+   * @param key 후보 key({@code P1} …).
+   * @param group 묶음 key.
+   * @param nameKo 한국어 이름(예: 국립서양미술관).
+   * @param kind 한국어 종류(예: 미술관, 라멘집).
+   * @param reason 한 줄 이유(근거나 후보 정보에 있는 사실만).
+   * @param fitPhrase {@link Selection#phrases} 중 이 장소와 맞는 구절. 없으면 {@code null}.
+   * @param evidence 이유에 쓴 근거 번호.
+   */
+  public record SelectionPick(
+      String key,
+      String group,
+      @JsonProperty("name_ko") String nameKo,
+      String kind,
+      String reason,
+      @JsonProperty("fit_phrase") String fitPhrase,
+      List<Integer> evidence) {}
 }

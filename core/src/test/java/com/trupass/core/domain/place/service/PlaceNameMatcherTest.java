@@ -64,6 +64,7 @@ class PlaceNameMatcherTest {
   private static PlaceCandidate candidate(String name, double lat, double lon) {
     return new PlaceCandidate(
         (long) name.hashCode(),
+        "s-" + (long) name.hashCode(),
         name,
         null,
         PlaceGroup.FOOD,

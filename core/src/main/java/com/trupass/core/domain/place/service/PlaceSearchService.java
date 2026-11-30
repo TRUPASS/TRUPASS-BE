@@ -1,14 +1,13 @@
 package com.trupass.core.domain.place.service;
 
-import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
-import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceReqDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.enums.PlaceGroup;
+import com.trupass.core.domain.place.entity.enums.PlaceSelectedBy;
 import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.domain.place.repository.PlaceRepository;
 import com.trupass.core.domain.place.service.PlaceRanker.RankedPlace;
@@ -22,8 +21,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,24 +35,33 @@ import org.springframework.stereotype.Service;
  * 숙소 좌표 주변 장소를 웹 근거와 함께 찾는다. 흐름은 다음과 같다.
  *
  * <ol>
- *   <li>웹 검색(엔진 교체 가능)을 먼저 띄워 두고, 그동안 장소 DB에서 묶음별 후보를 읽는다.
- *   <li>근거 제목·발췌에 후보 이름이 나오는지 대조하고, 요청 낱말과 분류를 맞춰 점수를 매긴다({@link PlaceRanker}).
- *   <li>요청 맞춤 · 명소 · 음식점 · 쇼핑으로 나눈다. 가까운 곳이 모자라면 범위를 한 번 넓힌다.
- *   <li>고른 장소마다 표시 전용 후기를 찾고, 썸네일이 없으면 원문 {@code og:image}로 채운다.
+ *   <li>장소 DB에서 묶음별 후보를 읽고, 후보 주소로 숙소 동네 이름을 정한다.
+ *   <li>웹 검색(엔진 교체 가능)으로 근거를 모은다. 근거 제목·발췌에 후보 이름이 나오는지 대조하고, 요청 낱말과 분류를 맞춰 점수를 매긴다({@link
+ *       PlaceRanker}).
+ *   <li>묶음(요청 맞춤 · 명소 · 음식점 · 쇼핑)마다 점수 높은 후보를 추려 LLM(agent)에 보내고, 후보 안에서 고른 장소와 한국어 이름 · 종류 · 한 줄
+ *       이유를 받는다({@link PlaceLlmSelector}). LLM이 꺼져 있거나 실패하면 점수 순(규칙)으로 고르고 종류 · 이유를 규칙 문장으로
+ *       채운다({@link PlaceKinds}).
+ *   <li>고른 장소마다 한국어 이름으로 표시 전용 후기를 찾고, 썸네일이 없으면 원문 {@code og:image}로 채운다({@link
+ *       PlaceReviewFinder}).
  * </ol>
  *
- * <p>LLM은 쓰지 않는다. 다음 단계에서 agent가 이 후보·근거 안에서만 고르고 이유를 쓴다. 웹 검색·후기 검색이 실패해도 장소 데이터만으로 결과를 내고 {@code
- * notices}에 적는다. 외부 호출은 트랜잭션 밖에서 한다(규칙 6).
+ * <p>웹 검색 · LLM · 후기 검색이 실패해도 장소 데이터만으로 결과를 내고 {@code notices}에 적는다. 외부 호출을 하므로 트랜잭션 밖에서 부른다(규칙 6).
  */
 @Service
 public class PlaceSearchService {
   static final int DEFAULT_PER_GROUP = 3;
   static final int DOCUMENTS_PER_QUERY = 10;
-  static final int REVIEWS_PER_PLACE = 3;
-  static final int MAX_THUMBNAIL_FETCHES = 16;
   private static final int FIT_SUB_LENGTH = 30;
+  private static final int WEB_REQUEST_LENGTH = 200;
+  private static final String FIT = "fit";
   private static final Map<String, String> CITY_JA = Map.of("TYO", "東京", "OSA", "大阪", "FUK", "福岡");
-  private static final String DATA_NOTICE =
+
+  /** 도시의 일본어 이름(東京). 모르는 도시면 빈 문자열. */
+  static String cityJa(String cityCode) {
+    return CITY_JA.getOrDefault(cityCode, "");
+  }
+
+  static final String DATA_NOTICE =
       "장소 데이터: Overture Maps Foundation (CDLA-Permissive-2.0 · Apache-2.0 · CC0), 릴리스 %s";
   private static final Logger log = LoggerFactory.getLogger(PlaceSearchService.class);
 
@@ -83,6 +91,121 @@ public class PlaceSearchService {
       new GroupSpec(
           "shopping", "쇼핑", PlaceGroup.SHOPPING, 1500, 2000, 250, r -> "숙소 " + km(r) + " 이내");
   private static final List<GroupSpec> SPECS = List.of(SIGHT, FOOD, SHOPPING);
+  private static final String FIT_TITLE = "요청 맞춤";
+
+  /**
+   * 장소 찾기 입력.
+   *
+   * @param request 처음 적은 체험 문장. 없으면 {@code null}.
+   * @param revisions 장소 화면에서 보낸 수정 요청(오래된 것부터). 만들 때 실제로 쓸 것만 남긴다({@link
+   *     PlaceLlmSelector#appliedRevisions}: 최근 {@value PlaceLlmSelector#MAX_REVISIONS}개, 번호를 붙여
+   *     1,000자 안).
+   * @param engine 웹 근거 엔진. {@code null}이면 설정값.
+   * @param customQueries 웹 검색어를 직접 준다(로컬 확인용). {@code null}이면 만든다.
+   * @param llm LLM으로 고를지. false면 규칙 순위로만 고른다(로컬 비교용).
+   */
+  record PlaceQuery(
+      String cityCode,
+      double latitude,
+      double longitude,
+      String request,
+      List<String> revisions,
+      String engine,
+      int perGroup,
+      List<PlaceReqDTO.Query> customQueries,
+      boolean llm,
+      boolean reviewLinks,
+      boolean thumbnails) {
+
+    PlaceQuery {
+      revisions = PlaceLlmSelector.appliedRevisions(revisions);
+    }
+
+    /** 요청 낱말을 찾을 글: 체험 문장과 수정 요청을 이은 것. */
+    String requestText() {
+      List<String> parts = new ArrayList<>();
+      if (request != null && !request.isBlank()) {
+        parts.add(request.strip());
+      }
+      parts.addAll(revisions);
+      return String.join(" ", parts);
+    }
+  }
+
+  /**
+   * 고른 장소 하나.
+   *
+   * @param nameKo LLM이 붙인 한국어 이름. 규칙으로 골랐으면 {@code null}.
+   * @param kind 한국어 종류(예: 미술관).
+   * @param why 한 줄 이유.
+   * @param fit 이 장소와 맞는 요청 구절(LLM) 또는 요청 낱말(규칙). 없으면 {@code null}.
+   * @param evidenceNos 이름이 나온 근거와 LLM이 이유에 쓴 근거의 번호.
+   */
+  record ResultPlace(
+      int no,
+      RankedPlace ranked,
+      String nameKo,
+      String kind,
+      String why,
+      String fit,
+      List<Integer> evidenceNos,
+      List<PlaceResDTO.Review> reviews) {
+
+    PlaceCandidate place() {
+      return ranked.place();
+    }
+
+    /** 화면 이름: 한국어 이름이 있으면 그것, 없으면 현지 이름. */
+    String displayName() {
+      return nameKo != null ? nameKo : ranked.place().name();
+    }
+  }
+
+  record ResultGroup(String key, String title, String sub, int radius, List<ResultPlace> places) {}
+
+  /**
+   * 장소 찾기 결과.
+   *
+   * @param area 숙소 주변 동네 이름(현지 표기). 못 정하면 {@code null}.
+   * @param areaKo 동네 이름의 한국어 표기(LLM). 규칙으로 골랐으면 {@code null}.
+   * @param revisions 이번에 적용한 수정 요청(오래된 것부터).
+   * @param phrases 요청을 나눈 구절(LLM). 규칙으로 골랐으면 빈 목록.
+   * @param notices 웹 검색 · AI 선정 안내. 후기 검색 실패는 {@code reviewFailures}로 따로 둔다(후기는 나중에 다시 찾으므로 보여 줄 때
+   *     만든다, {@link #reviewNotice}).
+   * @param reviewFailures 후기 검색에 실패한 장소 수.
+   */
+  record Result(
+      String engine,
+      List<String> availableEngines,
+      String cityCode,
+      String area,
+      String areaKo,
+      String requestText,
+      List<String> revisions,
+      List<String> matchedKeywords,
+      List<PlaceResDTO.QueryResult> queries,
+      List<ResultGroup> groups,
+      List<PlaceResDTO.Evidence> evidence,
+      List<String> phrases,
+      PlaceSelectedBy selectedBy,
+      Integer promptTokens,
+      Integer outputTokens,
+      List<String> notices,
+      int reviewFailures,
+      String dataRelease,
+      PlaceResDTO.Timing timing) {
+
+    String dataNotice() {
+      return DATA_NOTICE.formatted(dataRelease);
+    }
+  }
+
+  /** 후기 검색에 실패한 장소가 있으면 안내 문장. 없으면 빈 값. */
+  static java.util.Optional<String> reviewNotice(int failures) {
+    return failures > 0
+        ? java.util.Optional.of("후기 검색에 실패한 장소가 " + failures + "곳 있습니다.")
+        : java.util.Optional.empty();
+  }
 
   /** 검색어 하나. {@code fromRequest}면 그 근거에 나온 장소를 "요청 맞춤"으로 본다. */
   private record SearchQuery(String text, String language, boolean fromRequest) {}
@@ -94,121 +217,185 @@ public class PlaceSearchService {
   private record NumberedEvidence(
       PlaceResDTO.Evidence evidence, String normalizedText, boolean fromRequest) {}
 
+  /** 묶음 하나의 초안. 장소 번호({@code no})는 마지막에 붙인다. */
+  private record GroupDraft(
+      String key, String title, String sub, int radius, List<Chosen> places) {}
+
+  private record Chosen(
+      RankedPlace ranked,
+      String nameKo,
+      String kind,
+      String why,
+      String fit,
+      List<Integer> evidenceNos) {}
+
   private final PlaceRepository placeRepository;
   private final PlaceWebSearchClients webSearchClients;
-  private final ReviewLinkClient reviewLinkClient;
-  private final LinkPreviewClient linkPreviewClient;
+  private final PlaceLlmSelector llmSelector;
+  private final PlaceReviewFinder reviewFinder;
   private final CityCatalog cityCatalog;
 
   public PlaceSearchService(
       PlaceRepository placeRepository,
       PlaceWebSearchClients webSearchClients,
-      ReviewLinkClient reviewLinkClient,
-      LinkPreviewClient linkPreviewClient,
+      PlaceLlmSelector llmSelector,
+      PlaceReviewFinder reviewFinder,
       CityCatalog cityCatalog) {
     this.placeRepository = placeRepository;
     this.webSearchClients = webSearchClients;
-    this.reviewLinkClient = reviewLinkClient;
-    this.linkPreviewClient = linkPreviewClient;
+    this.llmSelector = llmSelector;
+    this.reviewFinder = reviewFinder;
     this.cityCatalog = cityCatalog;
   }
 
+  /** 로컬 확인용 API. 점수 항목과 검색어별 결과까지 모두 낸다. */
   public PlaceResDTO.DevSearch search(PlaceReqDTO.DevSearch request) {
+    Result result =
+        find(
+            new PlaceQuery(
+                request.cityCode(),
+                request.latitude(),
+                request.longitude(),
+                request.request(),
+                request.revisions(),
+                request.engine(),
+                request.perGroup() == null ? DEFAULT_PER_GROUP : request.perGroup(),
+                request.queries(),
+                !Boolean.FALSE.equals(request.llm()),
+                !Boolean.FALSE.equals(request.reviewLinks()),
+                !Boolean.FALSE.equals(request.thumbnails())));
+    return new PlaceResDTO.DevSearch(
+        result.engine(),
+        result.availableEngines(),
+        result.cityCode(),
+        result.area(),
+        result.areaKo(),
+        request.latitude(),
+        request.longitude(),
+        result.requestText(),
+        result.matchedKeywords(),
+        result.phrases(),
+        result.selectedBy().name(),
+        result.queries(),
+        result.groups().stream().map(PlaceSearchService::toDevGroup).toList(),
+        result.evidence(),
+        java.util.stream.Stream.concat(
+                result.notices().stream(), reviewNotice(result.reviewFailures()).stream())
+            .toList(),
+        result.dataNotice(),
+        result.timing());
+  }
+
+  /**
+   * 장소 데이터가 있는 도시인지 본다. 모르는 도시면 {@code PLACE422_1}, 데이터를 아직 넣지 않았으면 {@code PLACE404_1}. 공개 API는 하루
+   * 횟수를 세기 전에 부른다.
+   */
+  void checkCity(String cityCode) {
+    dataRelease(city(cityCode));
+  }
+
+  private CityCatalog.City city(String cityCode) {
+    return cityCatalog
+        .byCode(cityCode)
+        .orElseThrow(() -> new GeneralException(PlaceErrorCode.UNSUPPORTED_CITY));
+  }
+
+  private String dataRelease(CityCatalog.City city) {
+    return placeRepository
+        .findDataRelease(city.code())
+        .orElseThrow(() -> new GeneralException(PlaceErrorCode.PLACES_NOT_LOADED));
+  }
+
+  /** 장소를 찾는다. 외부 호출(웹 검색 · LLM · 후기)을 하므로 트랜잭션 밖에서 부른다. */
+  Result find(PlaceQuery query) {
     long started = System.nanoTime();
-    CityCatalog.City city =
-        cityCatalog
-            .byCode(request.cityCode())
-            .orElseThrow(() -> new GeneralException(PlaceErrorCode.UNSUPPORTED_CITY));
-    String release =
-        placeRepository
-            .findDataRelease(city.code())
-            .orElseThrow(() -> new GeneralException(PlaceErrorCode.PLACES_NOT_LOADED));
+    CityCatalog.City city = city(query.cityCode());
+    String release = dataRelease(city);
     PlaceWebSearchClient engine =
         webSearchClients
-            .configured(request.engine())
+            .configured(query.engine())
             .orElseThrow(() -> new GeneralException(PlaceErrorCode.UNKNOWN_ENGINE));
-    int perGroup = request.perGroup() == null ? DEFAULT_PER_GROUP : request.perGroup();
-    String requestText = request.request() == null ? "" : request.request().strip();
+    String requestText = query.requestText();
     List<Keyword> keywords = PlaceRequestKeywords.match(requestText);
     List<String> notices = new ArrayList<>();
 
-    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-      // 1. 후보를 먼저 읽는다. 후보 주소로 숙소 동네 이름을 정해 검색어에 넣는다.
-      long candidatesStarted = System.nanoTime();
-      Map<GroupSpec, List<PlaceCandidate>> candidates = loadCandidates(city.code(), request);
-      long candidatesMs = millisSince(candidatesStarted);
-      String area =
-          PlaceAreaNames.nearestArea(candidates.values().stream().flatMap(List::stream).toList())
-              .orElse(null);
-      List<SearchQuery> queries = queries(request, city, area, requestText, keywords);
-      long webSearchStarted = System.nanoTime();
-      List<CompletableFuture<QueryOutcome>> searches =
-          queries.stream()
-              .map(q -> CompletableFuture.supplyAsync(() -> runQuery(engine, q), executor))
-              .toList();
-      List<QueryOutcome> outcomes = searches.stream().map(CompletableFuture::join).toList();
-      long webSearchMs = millisSince(webSearchStarted);
-      List<NumberedEvidence> evidence = numberEvidence(outcomes);
-      addSearchNotices(engine, outcomes, notices);
+    // 1. 후보를 먼저 읽는다. 후보 주소로 숙소 동네 이름을 정해 검색어에 넣는다.
+    long candidatesStarted = System.nanoTime();
+    Map<GroupSpec, List<PlaceCandidate>> candidates =
+        loadCandidates(city.code(), query.latitude(), query.longitude());
+    long candidatesMs = millisSince(candidatesStarted);
+    String area =
+        PlaceAreaNames.nearestArea(candidates.values().stream().flatMap(List::stream).toList())
+            .orElse(null);
 
-      // 2. 점수와 중복 정리
-      List<RankedPlace> ranked = rank(candidates, evidence, keywords);
+    // 2. 웹 근거
+    long webSearchStarted = System.nanoTime();
+    List<QueryOutcome> outcomes = search(engine, queries(query, city, area, keywords));
+    long webSearchMs = millisSince(webSearchStarted);
+    List<NumberedEvidence> evidence = numberEvidence(outcomes);
+    addSearchNotices(engine, outcomes, notices);
 
-      // 3. 묶음 나누기
-      List<GroupDraft> drafts = groups(ranked, perGroup, requestText, keywords);
+    // 3. 점수와 중복 정리, 규칙으로 고른 묶음
+    List<RankedPlace> ranked = rank(candidates, evidence, keywords);
+    boolean hasRequest = !requestText.isEmpty();
+    List<GroupDraft> rule = ruleGroups(ranked, query.perGroup(), hasRequest, requestText, keywords);
 
-      // 4. 표시 전용 후기와 썸네일
-      long reviewsStarted = System.nanoTime();
-      Map<Long, List<PlaceClientResDTO.ReviewLink>> reviews =
-          Boolean.FALSE.equals(request.reviewLinks())
-              ? Map.of()
-              : findReviews(drafts, city, executor, notices);
-      long reviewsMs = millisSince(reviewsStarted);
-      long thumbnailsStarted = System.nanoTime();
-      Map<String, String> ogImages =
-          Boolean.FALSE.equals(request.thumbnails()) ? Map.of() : findOgImages(reviews, executor);
-      long thumbnailsMs = millisSince(thumbnailsStarted);
+    // 4. LLM 선정(실패하면 규칙 묶음)
+    long selectionStarted = System.nanoTime();
+    PlaceLlmSelector.Selected selected =
+        selectWithLlm(query, city, area, ranked, hasRequest, keywords, evidence, notices);
+    List<GroupDraft> drafts =
+        selected == null ? rule : llmGroups(selected, rule, ranked, query.perGroup());
+    long selectionMs = millisSince(selectionStarted);
 
-      return new PlaceResDTO.DevSearch(
-          engine.engine(),
-          webSearchClients.configuredEngines(),
-          city.code(),
-          area,
-          request.latitude(),
-          request.longitude(),
-          requestText,
-          keywords.stream().map(Keyword::word).toList(),
-          outcomes.stream()
-              .map(o ->
-                  new PlaceResDTO.QueryResult(
-                      o.query().text(), o.query().language(), o.documents().size(), o.errorCode()))
-              .toList(),
-          toGroups(drafts, reviews, ogImages),
-          evidence.stream().map(NumberedEvidence::evidence).toList(),
-          notices,
-          DATA_NOTICE.formatted(release),
-          new PlaceResDTO.Timing(
-              millisSince(started), candidatesMs, webSearchMs, reviewsMs, thumbnailsMs));
-    }
+    // 5. 표시 전용 후기와 썸네일(한국어 이름으로 찾는다)
+    long reviewsStarted = System.nanoTime();
+    PlaceReviewFinder.Found<Long> reviews =
+        query.reviewLinks()
+            ? reviewFinder.find(reviewTargets(drafts, city), query.thumbnails())
+            : new PlaceReviewFinder.Found<>(Map.of(), 0);
+    long reviewsMs = millisSince(reviewsStarted);
+
+    return new Result(
+        engine.engine(),
+        webSearchClients.configuredEngines(),
+        city.code(),
+        area,
+        selected == null ? null : selected.areaKo(),
+        requestText,
+        query.revisions(),
+        keywords.stream().map(Keyword::word).toList(),
+        outcomes.stream()
+            .map(o ->
+                new PlaceResDTO.QueryResult(
+                    o.query().text(), o.query().language(), o.documents().size(), o.errorCode()))
+            .toList(),
+        number(drafts, reviews.reviews()),
+        evidence.stream().map(NumberedEvidence::evidence).toList(),
+        selected == null ? List.of() : selected.phrases(),
+        selected == null ? PlaceSelectedBy.RULE : PlaceSelectedBy.LLM,
+        selected == null ? null : selected.promptTokens(),
+        selected == null ? null : selected.outputTokens(),
+        List.copyOf(notices),
+        reviews.failed(),
+        release,
+        new PlaceResDTO.Timing(
+            millisSince(started), candidatesMs, webSearchMs, selectionMs, reviewsMs));
   }
 
   /**
    * 직접 준 검색어가 없으면 만든다. 일본어 글에는 일본어 장소 이름이 나와서 이름 대조가 되므로 일본어 검색어를 중심에 둔다.
    *
    * <ol>
-   *   <li>요청 문장 그대로(한국어). 한국어 후기는 한국어 장소 이름을 써서 지금은 대조가 잘 안 되지만, 근거 목록과 다음 단계(LLM)에 쓴다.
+   *   <li>요청 문장 그대로(한국어). 한국어 후기는 한국어 장소 이름을 써서 이름 대조는 잘 안 되지만, LLM이 읽는 근거가 된다.
    *   <li>요청 낱말의 일본어(東京 上野 美術館 建築). 요청과 맞는 장소를 찾는다.
    *   <li>동네 명소·음식 추천(東京 上野 観光 おすすめ). 요청과 상관없는 인기 신호다.
    * </ol>
    */
   private static List<SearchQuery> queries(
-      PlaceReqDTO.DevSearch request,
-      CityCatalog.City city,
-      String area,
-      String requestText,
-      List<Keyword> keywords) {
-    if (request.queries() != null && !request.queries().isEmpty()) {
-      return request.queries().stream()
+      PlaceQuery query, CityCatalog.City city, String area, List<Keyword> keywords) {
+    if (query.customQueries() != null && !query.customQueries().isEmpty()) {
+      return query.customQueries().stream()
           .map(q ->
               new SearchQuery(q.text().strip(), q.language() == null ? "ko" : q.language(), true))
           .toList();
@@ -216,8 +403,9 @@ public class PlaceSearchService {
     String place =
         CITY_JA.getOrDefault(city.code(), city.nameEn()) + (area == null ? "" : " " + area);
     List<SearchQuery> queries = new ArrayList<>();
-    if (!requestText.isEmpty()) {
-      queries.add(new SearchQuery(city.nameKo() + " " + requestText, "ko", true));
+    String webRequest = webRequest(query);
+    if (!webRequest.isEmpty()) {
+      queries.add(new SearchQuery(city.nameKo() + " " + webRequest, "ko", true));
     }
     if (!keywords.isEmpty()) {
       String japanese =
@@ -227,6 +415,32 @@ public class PlaceSearchService {
     queries.add(new SearchQuery(place + " 観光 おすすめ スポット", "ja", false));
     queries.add(new SearchQuery(place + " グルメ おすすめ", "ja", false));
     return queries;
+  }
+
+  /**
+   * 한국어 검색어에 넣을 요청: 체험 문장과 가장 최근 수정 요청. 길면 체험 문장 쪽을 줄여 가장 최근 수정 요청은 남긴다(수정 요청이 검색어에서 잘려 나가지 않게).
+   */
+  static String webRequest(PlaceQuery query) {
+    String request = query.request() == null ? "" : query.request().strip();
+    String latest = query.revisions().isEmpty() ? "" : query.revisions().getLast();
+    if (latest.length() > WEB_REQUEST_LENGTH) {
+      latest = latest.substring(0, WEB_REQUEST_LENGTH);
+    }
+    int room = latest.isEmpty() ? WEB_REQUEST_LENGTH : WEB_REQUEST_LENGTH - latest.length() - 1;
+    if (request.length() > room) {
+      request = room <= 0 ? "" : request.substring(0, room).strip();
+    }
+    return (request + " " + latest).strip();
+  }
+
+  private static List<QueryOutcome> search(PlaceWebSearchClient engine, List<SearchQuery> queries) {
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      List<CompletableFuture<QueryOutcome>> futures =
+          queries.stream()
+              .map(q -> CompletableFuture.supplyAsync(() -> runQuery(engine, q), executor))
+              .toList();
+      return futures.stream().map(CompletableFuture::join).toList();
+    }
   }
 
   private static QueryOutcome runQuery(PlaceWebSearchClient engine, SearchQuery query) {
@@ -248,9 +462,7 @@ public class PlaceSearchService {
    * 가까운 곳이 빠질 수 있다.
    */
   private Map<GroupSpec, List<PlaceCandidate>> loadCandidates(
-      String cityCode, PlaceReqDTO.DevSearch request) {
-    double lat = request.latitude();
-    double lon = request.longitude();
+      String cityCode, double lat, double lon) {
     Map<GroupSpec, List<PlaceCandidate>> candidates = new LinkedHashMap<>();
     for (GroupSpec spec : SPECS) {
       List<PlaceCandidate> places = new ArrayList<>();
@@ -369,55 +581,92 @@ public class PlaceSearchService {
     return PlaceRanker.sortAndDedupe(ranked);
   }
 
-  private record GroupDraft(
-      String key, String title, String sub, int radius, List<RankedPlace> places) {}
+  /** 요청과 맞는 후보: 요청 낱말을 찾았으면 그 분류와 맞는 곳, 못 찾았으면 요청 검색어 근거에 나온 곳. 점수 순이다. */
+  private static List<RankedPlace> matching(List<RankedPlace> ranked, List<Keyword> keywords) {
+    return ranked.stream()
+        .filter(r -> keywords.isEmpty() ? r.requestEvidence() : !r.matchedKeywords().isEmpty())
+        .toList();
+  }
 
-  private static List<GroupDraft> groups(
-      List<RankedPlace> ranked, int perGroup, String requestText, List<Keyword> keywords) {
+  /** 규칙으로 고른 묶음. LLM을 못 쓸 때 결과가 되고, LLM이 한 곳도 고르지 않은 묶음을 채울 때도 쓴다. */
+  private static List<GroupDraft> ruleGroups(
+      List<RankedPlace> ranked,
+      int perGroup,
+      boolean hasRequest,
+      String requestText,
+      List<Keyword> keywords) {
     List<GroupDraft> drafts = new ArrayList<>();
     Set<Long> used = new HashSet<>();
-    if (!requestText.isEmpty()) {
-      // 요청에서 분류 낱말을 찾았으면 그 분류와 맞는 곳만, 못 찾았으면 요청 검색어 근거에 나온 곳을 넣는다.
-      List<RankedPlace> matching =
-          ranked.stream()
-              .filter(
-                  r -> keywords.isEmpty() ? r.requestEvidence() : !r.matchedKeywords().isEmpty())
-              .toList();
-      List<RankedPlace> fit = fitPicks(matching, keywords, perGroup);
+    if (hasRequest) {
+      List<RankedPlace> fit = fitPicks(matching(ranked, keywords), keywords, perGroup);
       fit.forEach(r -> used.add(r.place().id()));
-      String sub =
-          keywords.isEmpty()
-              ? shorten(requestText)
-              : String.join(" · ", keywords.stream().map(Keyword::word).toList());
-      int radius = SPECS.stream().mapToInt(GroupSpec::widerRadius).max().orElse(0);
-      drafts.add(new GroupDraft("fit", "요청 맞춤", sub, radius, fit));
+      drafts.add(
+          new GroupDraft(
+              FIT,
+              FIT_TITLE,
+              ruleFitSub(requestText, keywords),
+              fitRadius(),
+              fit.stream().map(PlaceSearchService::ruleChoice).toList()));
     }
     for (GroupSpec spec : SPECS) {
       List<RankedPlace> pool =
           ranked.stream()
               .filter(r -> r.place().group() == spec.group() && !used.contains(r.place().id()))
               .toList();
-      // 기본 범위 안의 곳과, 넓힌 범위 안이라도 웹 근거에 이름이 나온 곳 중에서 점수 순으로 고른다.
-      // 그래도 모자라면 넓힌 범위 전체에서 채운다.
-      List<RankedPlace> picked =
-          pool.stream()
-              .filter(
-                  r -> r.place().distanceMeters() <= spec.radius() || !r.evidenceNos().isEmpty())
-              .filter(r -> r.place().distanceMeters() <= spec.widerRadius())
-              .limit(perGroup)
-              .toList();
-      if (picked.size() < perGroup) {
-        picked = fill(pool, picked, spec.widerRadius(), perGroup);
-      }
-      int radius =
-          picked.stream().anyMatch(r -> r.place().distanceMeters() > spec.radius())
-              ? spec.widerRadius()
-              : spec.radius();
+      List<RankedPlace> picked = inRange(pool, spec, perGroup);
       picked.forEach(r -> used.add(r.place().id()));
+      int radius = radiusOf(spec, picked);
       drafts.add(
-          new GroupDraft(spec.key(), spec.title(), spec.sub().apply(radius), radius, picked));
+          new GroupDraft(
+              spec.key(),
+              spec.title(),
+              spec.sub().apply(radius),
+              radius,
+              picked.stream().map(PlaceSearchService::ruleChoice).toList()));
     }
     return drafts;
+  }
+
+  /**
+   * 기본 범위 안의 곳과, 넓힌 범위 안이라도 웹 근거에 이름이 나온 곳 중에서 점수 순으로 {@code limit}곳을 고른다. 그래도 모자라면 넓힌 범위 전체에서 채운다.
+   */
+  private static List<RankedPlace> inRange(List<RankedPlace> pool, GroupSpec spec, int limit) {
+    List<RankedPlace> picked =
+        pool.stream()
+            .filter(r -> r.place().distanceMeters() <= spec.radius() || !r.evidenceNos().isEmpty())
+            .filter(r -> r.place().distanceMeters() <= spec.widerRadius())
+            .limit(limit)
+            .toList();
+    return picked.size() < limit ? fill(pool, picked, spec.widerRadius(), limit) : picked;
+  }
+
+  private static int radiusOf(GroupSpec spec, List<RankedPlace> picked) {
+    return picked.stream().anyMatch(r -> r.place().distanceMeters() > spec.radius())
+        ? spec.widerRadius()
+        : spec.radius();
+  }
+
+  private static int fitRadius() {
+    return SPECS.stream().mapToInt(GroupSpec::widerRadius).max().orElse(0);
+  }
+
+  private static String ruleFitSub(String requestText, List<Keyword> keywords) {
+    return keywords.isEmpty()
+        ? shorten(requestText)
+        : String.join(" · ", keywords.stream().map(Keyword::word).toList());
+  }
+
+  /** 규칙으로 고른 장소의 화면 문구: 분류 표로 종류를, 근거 수나 거리로 이유를 쓴다. */
+  private static Chosen ruleChoice(RankedPlace r) {
+    PlaceCandidate p = r.place();
+    String kind = PlaceKinds.label(p.name(), p.category(), p.group());
+    return new Chosen(
+        r,
+        null,
+        kind,
+        PlaceKinds.why(kind, r.evidenceNos().size(), p.distanceMeters()),
+        r.matchedKeywords().isEmpty() ? null : r.matchedKeywords().getFirst(),
+        r.evidenceNos());
   }
 
   /**
@@ -458,120 +707,244 @@ public class PlaceSearchService {
     return pool.stream().filter(r -> chosen.contains(r.place().id())).toList();
   }
 
-  /** 고른 장소마다 "도시 장소 이름"으로 후기를 찾는다. 실패한 장소는 후기 없이 둔다. */
-  private Map<Long, List<PlaceClientResDTO.ReviewLink>> findReviews(
-      List<GroupDraft> drafts,
+  /**
+   * LLM으로 고른다. 꺼져 있거나({@code llm=false}, mock) 실패하면 {@code null}을 돌려주고 안내 문장을 남긴다. 실패는 결과 전체를 실패로
+   * 돌리지 않는다.
+   */
+  private PlaceLlmSelector.Selected selectWithLlm(
+      PlaceQuery query,
       CityCatalog.City city,
-      ExecutorService executor,
+      String area,
+      List<RankedPlace> ranked,
+      boolean hasRequest,
+      List<Keyword> keywords,
+      List<NumberedEvidence> evidence,
       List<String> notices) {
-    Map<Long, CompletableFuture<Optional<List<PlaceClientResDTO.ReviewLink>>>> futures =
-        new LinkedHashMap<>();
-    for (GroupDraft draft : drafts) {
-      for (RankedPlace r : draft.places()) {
-        String query = city.nameKo() + " " + r.place().name();
-        futures.put(
-            r.place().id(), CompletableFuture.supplyAsync(() -> searchReviews(query), executor));
-      }
+    if (!query.llm()) {
+      return null;
     }
-    Map<Long, List<PlaceClientResDTO.ReviewLink>> reviews = new LinkedHashMap<>();
-    int failed = 0;
-    for (var entry : futures.entrySet()) {
-      Optional<List<PlaceClientResDTO.ReviewLink>> links = entry.getValue().join();
-      if (links.isEmpty()) {
-        failed++;
-      }
-      reviews.put(entry.getKey(), links.orElse(List.of()));
+    if (!llmSelector.enabled()) {
+      notices.add("AI 장소 선정이 꺼져 있어(mock) 점수 순으로 골랐습니다.");
+      return null;
     }
-    if (failed > 0) {
-      notices.add("후기 검색에 실패한 장소가 " + failed + "곳 있습니다.");
+    List<PlaceLlmSelector.Pool> pools = pools(ranked, hasRequest, keywords);
+    if (pools.stream().allMatch(p -> p.places().isEmpty())) {
+      return null;
     }
-    return reviews;
-  }
-
-  private Optional<List<PlaceClientResDTO.ReviewLink>> searchReviews(String query) {
-    try {
-      return Optional.of(
-          reviewLinkClient.search(new PlaceClientReqDTO.ReviewSearch(query, REVIEWS_PER_PLACE)));
-    } catch (RuntimeException e) {
-      log.debug("review search failed: {}", e.toString());
-      return Optional.empty();
-    }
-  }
-
-  /** 썸네일이 없는 후기의 원문 대표 이미지. 호출 수를 {@value #MAX_THUMBNAIL_FETCHES}건으로 묶는다. */
-  private Map<String, String> findOgImages(
-      Map<Long, List<PlaceClientResDTO.ReviewLink>> reviews, ExecutorService executor) {
-    List<String> urls =
-        reviews.values().stream()
-            .flatMap(List::stream)
-            .filter(link -> link.thumbnailUrl() == null)
-            .map(PlaceClientResDTO.ReviewLink::url)
-            .distinct()
-            .limit(MAX_THUMBNAIL_FETCHES)
+    List<PlaceLlmSelector.AiEvidence> aiEvidence =
+        evidence.stream()
+            .map(NumberedEvidence::evidence)
+            .filter(e -> PlaceSourcePolicy.AI_INPUT.equals(e.usage()))
+            .map(e -> new PlaceLlmSelector.AiEvidence(e.no(), e.title(), e.snippet(), e.siteName()))
             .toList();
-    Map<String, CompletableFuture<Optional<String>>> futures = new LinkedHashMap<>();
-    for (String url : urls) {
-      futures.put(
-          url, CompletableFuture.supplyAsync(() -> linkPreviewClient.imageOf(url), executor));
+    try {
+      return llmSelector.select(
+          new PlaceLlmSelector.Input(
+              city.nameKo(),
+              area,
+              query.request(),
+              query.revisions(),
+              pools,
+              aiEvidence,
+              query.perGroup()));
+    } catch (GeneralException e) {
+      log.warn("place selection fell back to rules: code={}", e.getErrorCode().getCode());
+      notices.add(
+          e.getErrorCode() == PlaceErrorCode.SELECTION_TIMEOUT
+              ? "AI 장소 선정 응답이 늦어 점수 순으로 골랐습니다."
+              : "AI 장소 선정에 실패해 점수 순으로 골랐습니다.");
+      return null;
+    } catch (RuntimeException e) {
+      log.warn("place selection failed unexpectedly", e);
+      notices.add("AI 장소 선정에 실패해 점수 순으로 골랐습니다.");
+      return null;
     }
-    Map<String, String> images = new LinkedHashMap<>();
-    futures.forEach((url, future) -> future.join().ifPresent(image -> images.put(url, image)));
-    return images;
   }
 
-  private static List<PlaceResDTO.Group> toGroups(
-      List<GroupDraft> drafts,
-      Map<Long, List<PlaceClientResDTO.ReviewLink>> reviews,
-      Map<String, String> ogImages) {
-    List<PlaceResDTO.Group> groups = new ArrayList<>();
+  /**
+   * LLM에 보낼 묶음별 후보. 명소 · 음식점 · 쇼핑은 규칙과 같은 범위에서 점수 순으로 {@value
+   * PlaceLlmSelector#CANDIDATES_PER_GROUP}곳씩이다. 요청 맞춤은 요청과 맞는 후보를 먼저 넣고, 남는 자리를 다른 묶음의 상위 후보로 번갈아
+   * 채워 LLM이 뜻으로 맞는 곳(예: "조용한 식당")도 고를 수 있게 한다. 같은 장소가 두 묶음에 있어도 되고, 앞 묶음에서 고른 장소는 LLM과 core가 뒤 묶음에서
+   * 버린다.
+   */
+  private static List<PlaceLlmSelector.Pool> pools(
+      List<RankedPlace> ranked, boolean hasRequest, List<Keyword> keywords) {
+    int limit = PlaceLlmSelector.CANDIDATES_PER_GROUP;
+    Map<GroupSpec, List<RankedPlace>> byGroup = new LinkedHashMap<>();
+    for (GroupSpec spec : SPECS) {
+      List<RankedPlace> pool =
+          ranked.stream().filter(r -> r.place().group() == spec.group()).toList();
+      byGroup.put(spec, inRange(pool, spec, limit));
+    }
+    List<PlaceLlmSelector.Pool> pools = new ArrayList<>();
+    if (hasRequest) {
+      Set<RankedPlace> fit = new LinkedHashSet<>();
+      for (RankedPlace r : matching(ranked, keywords)) {
+        if (fit.size() >= limit) {
+          break;
+        }
+        fit.add(r);
+      }
+      for (int i = 0; fit.size() < limit; i++) {
+        boolean added = false;
+        for (List<RankedPlace> others : byGroup.values()) {
+          if (i < others.size() && fit.size() < limit) {
+            fit.add(others.get(i));
+            added = true;
+          }
+        }
+        if (!added) {
+          break;
+        }
+      }
+      pools.add(new PlaceLlmSelector.Pool(FIT, FIT_TITLE, List.copyOf(fit)));
+    }
+    byGroup.forEach(
+        (spec, places) -> pools.add(new PlaceLlmSelector.Pool(spec.key(), spec.title(), places)));
+    return pools;
+  }
+
+  /**
+   * LLM이 고른 장소로 묶음을 만든다. 종류 · 이유가 비면 규칙 문장으로 채운다. 명소 · 음식점 · 쇼핑 중 LLM이 한 곳도 고르지 않은 묶음은 그 묶음 후보 중
+   * LLM이 다른 묶음에 넣지 않은 곳을 규칙과 같은 범위·점수 순으로 채운다. 요청 맞춤은 맞는 곳이 없다는 LLM 판단을 그대로 둔다(빈 묶음).
+   *
+   * <p>규칙 묶음({@code rule})은 규칙이 고른 요청 맞춤을 이미 뺀 것이라 그대로 쓰면 LLM이 요청 맞춤에 넣은 곳과 겹쳐 모자랄 수 있다. 그래서 전체
+   * 순위({@code ranked})에서 다시 고른다.
+   */
+  private static List<GroupDraft> llmGroups(
+      PlaceLlmSelector.Selected selected,
+      List<GroupDraft> rule,
+      List<RankedPlace> ranked,
+      int perGroup) {
+    Set<Long> used = new HashSet<>();
+    selected.picks().forEach(p -> used.add(p.place().place().id()));
+    List<GroupDraft> drafts = new ArrayList<>();
+    for (GroupDraft ruleDraft : rule) {
+      List<Chosen> chosen = new ArrayList<>();
+      for (PlaceLlmSelector.Pick pick : selected.picks()) {
+        if (pick.group().equals(ruleDraft.key())) {
+          chosen.add(llmChoice(pick));
+        }
+      }
+      if (chosen.isEmpty() && !ruleDraft.key().equals(FIT)) {
+        GroupSpec spec = spec(ruleDraft.key());
+        List<RankedPlace> pool =
+            ranked.stream()
+                .filter(r -> r.place().group() == spec.group() && !used.contains(r.place().id()))
+                .toList();
+        for (RankedPlace r : inRange(pool, spec, perGroup)) {
+          used.add(r.place().id());
+          chosen.add(ruleChoice(r));
+        }
+      }
+      drafts.add(draftOf(ruleDraft, chosen, selected.phrases()));
+    }
+    return drafts;
+  }
+
+  private static GroupSpec spec(String key) {
+    return SPECS.stream().filter(s -> s.key().equals(key)).findFirst().orElseThrow();
+  }
+
+  private static GroupDraft draftOf(
+      GroupDraft ruleDraft, List<Chosen> chosen, List<String> phrases) {
+    if (ruleDraft.key().equals(FIT)) {
+      String sub = phrases.isEmpty() ? ruleDraft.sub() : String.join(" · ", phrases);
+      return new GroupDraft(FIT, FIT_TITLE, sub, fitRadius(), chosen);
+    }
+    GroupSpec spec = spec(ruleDraft.key());
+    int radius = radiusOf(spec, chosen.stream().map(Chosen::ranked).toList());
+    return new GroupDraft(spec.key(), spec.title(), spec.sub().apply(radius), radius, chosen);
+  }
+
+  private static Chosen llmChoice(PlaceLlmSelector.Pick pick) {
+    RankedPlace r = pick.place();
+    PlaceCandidate p = r.place();
+    String kind =
+        pick.kind() != null ? pick.kind() : PlaceKinds.label(p.name(), p.category(), p.group());
+    String why =
+        pick.reason() != null
+            ? pick.reason()
+            : PlaceKinds.why(kind, r.evidenceNos().size(), p.distanceMeters());
+    Set<Integer> evidenceNos = new TreeSet<>(r.evidenceNos());
+    evidenceNos.addAll(pick.evidence());
+    return new Chosen(r, pick.nameKo(), kind, why, pick.fitPhrase(), List.copyOf(evidenceNos));
+  }
+
+  /** 고른 장소마다 "도시 이름"으로 후기를 찾는다. 한국어 이름이 있으면 한국어 이름으로 찾는다(한국어 블로그 검색). */
+  private static List<PlaceReviewFinder.Target<Long>> reviewTargets(
+      List<GroupDraft> drafts, CityCatalog.City city) {
+    List<PlaceReviewFinder.Target<Long>> targets = new ArrayList<>();
+    for (GroupDraft draft : drafts) {
+      for (Chosen c : draft.places()) {
+        PlaceCandidate p = c.ranked().place();
+        String name = c.nameKo() != null ? c.nameKo() : p.name();
+        targets.add(new PlaceReviewFinder.Target<>(p.id(), city.nameKo() + " " + name));
+      }
+    }
+    return targets;
+  }
+
+  /** 지도 번호를 묶음을 이어서 1부터 붙인다. */
+  private static List<ResultGroup> number(
+      List<GroupDraft> drafts, Map<Long, List<PlaceResDTO.Review>> reviews) {
+    List<ResultGroup> groups = new ArrayList<>();
     int no = 0;
     for (GroupDraft draft : drafts) {
-      List<PlaceResDTO.Place> places = new ArrayList<>();
-      for (RankedPlace r : draft.places()) {
-        PlaceCandidate p = r.place();
-        PlaceRanker.Score s = r.score();
+      List<ResultPlace> places = new ArrayList<>();
+      for (Chosen c : draft.places()) {
         places.add(
-            new PlaceResDTO.Place(
+            new ResultPlace(
                 ++no,
-                p.id(),
-                p.name(),
-                p.nameAlt(),
-                p.group().name(),
-                p.category(),
-                p.latitude(),
-                p.longitude(),
-                (int) Math.round(p.distanceMeters()),
-                WalkTime.distanceText(p.distanceMeters()),
-                WalkTime.minutes(p.distanceMeters()),
-                WalkTime.walkText(p.distanceMeters()),
-                p.website(),
-                p.address(),
-                p.confidence(),
-                p.sourceCount(),
-                r.evidenceNos().size(),
-                r.evidenceNos(),
-                r.matchedKeywords(),
-                new PlaceResDTO.Score(
-                    s.total(), s.base(), s.category(), s.proximity(), s.evidence(), s.keyword()),
-                toReviews(reviews.getOrDefault(p.id(), List.of()), ogImages)));
+                c.ranked(),
+                c.nameKo(),
+                c.kind(),
+                c.why(),
+                c.fit(),
+                c.evidenceNos(),
+                reviews.getOrDefault(c.ranked().place().id(), List.of())));
       }
-      groups.add(
-          new PlaceResDTO.Group(draft.key(), draft.title(), draft.sub(), draft.radius(), places));
+      groups.add(new ResultGroup(draft.key(), draft.title(), draft.sub(), draft.radius(), places));
     }
     return groups;
   }
 
-  private static List<PlaceResDTO.Review> toReviews(
-      List<PlaceClientResDTO.ReviewLink> links, Map<String, String> ogImages) {
-    return links.stream()
-        .map(link -> {
-          String og = ogImages.get(link.url());
-          String thumbnail = link.thumbnailUrl() != null ? link.thumbnailUrl() : og;
-          String source = link.thumbnailUrl() != null ? "search" : og != null ? "og:image" : null;
-          return new PlaceResDTO.Review(
-              link.url(), link.title(), link.siteName(), thumbnail, source, link.postedAt());
-        })
-        .toList();
+  private static PlaceResDTO.Group toDevGroup(ResultGroup group) {
+    List<PlaceResDTO.Place> places = new ArrayList<>();
+    for (ResultPlace place : group.places()) {
+      PlaceCandidate p = place.place();
+      RankedPlace r = place.ranked();
+      PlaceRanker.Score s = r.score();
+      places.add(
+          new PlaceResDTO.Place(
+              place.no(),
+              p.id(),
+              p.name(),
+              place.nameKo(),
+              p.nameAlt(),
+              place.kind(),
+              place.why(),
+              place.fit(),
+              p.group().name(),
+              p.category(),
+              p.latitude(),
+              p.longitude(),
+              (int) Math.round(p.distanceMeters()),
+              WalkTime.distanceText(p.distanceMeters()),
+              WalkTime.minutes(p.distanceMeters()),
+              WalkTime.walkText(p.distanceMeters()),
+              p.website(),
+              p.address(),
+              p.confidence(),
+              p.sourceCount(),
+              r.evidenceNos().size(),
+              place.evidenceNos(),
+              r.matchedKeywords(),
+              new PlaceResDTO.Score(
+                  s.total(), s.base(), s.category(), s.proximity(), s.evidence(), s.keyword()),
+              place.reviews()));
+    }
+    return new PlaceResDTO.Group(group.key(), group.title(), group.sub(), group.radius(), places);
   }
 
   /** 2000 → "2km", 1500 → "1.5km", 800 → "800m" */

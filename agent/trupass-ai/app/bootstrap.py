@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from app.api.places import router as places_router
 from app.api.routes import router
 from app.core.cache import TTLCache
 from app.core.config import Settings, get_settings
@@ -11,6 +12,7 @@ from app.core.prompt_memory import PromptMemory
 from app.services.analyzer import GeminiAnalyzer
 from app.services.claude import ClaudeAnalyzer, ClaudeRecommender
 from app.services.fallback import FallbackAnalyzer, FallbackRecommender
+from app.services.places import ClaudePlaceSelector, FallbackPlaceSelector, GeminiPlaceSelector
 from app.services.recommender import GeminiRecommender
 
 logger = logging.getLogger(__name__)
@@ -54,7 +56,8 @@ def _chain(settings: Settings, entries: list[tuple[str, Any]], wrapper: type, fa
 
 
 def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAnalyzer,
-                    recommender_type: type[GeminiRecommender] = GeminiRecommender) -> None:
+                    recommender_type: type[GeminiRecommender] = GeminiRecommender,
+                    place_selector_type: type[GeminiPlaceSelector] = GeminiPlaceSelector) -> None:
     settings = get_settings()
     app.state.prompt_memory = PromptMemory(settings.prompt_ttl_seconds, settings.prompt_max_entries)
 
@@ -68,5 +71,12 @@ def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAn
     app.state.recommender = _chain(settings, recommenders, FallbackRecommender,
                                    recommender_type(settings.gemini_api_key, settings.gemini_model, recommend_cache))
 
+    # 장소 선정도 조건 추출·조합 추천과 같은 LLM 순서(LLM_PROVIDERS)와 폴백을 쓴다.
+    place_cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_entries)
+    selectors = _entries(settings, place_selector_type, ClaudePlaceSelector, place_cache)
+    app.state.place_selector = _chain(settings, selectors, FallbackPlaceSelector,
+                                      place_selector_type(settings.gemini_api_key, settings.gemini_model, place_cache))
+
     logger.info('LLM order: %s', ', '.join(label for label, _ in analyzers) or 'gemini (no key)')
     app.include_router(router)
+    app.include_router(places_router)

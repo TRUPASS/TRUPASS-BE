@@ -9,15 +9,20 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
@@ -30,6 +35,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -65,11 +71,14 @@ class PlaceSearchFlowTest {
   static final GenericContainer<?> redis =
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
 
+  /** 규칙(점수 순) 경로. LLM 경로는 {@link #LLM_REQUEST}로 따로 본다. */
   private static final String REQUEST =
       """
-      {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,
+      {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,"llm":false,
        "request":"미술관과 건축물 탐방, 저녁은 조용한 식당"}
       """;
+
+  private static final String LLM_REQUEST = REQUEST.replace("\"llm\":false,", "");
 
   @Autowired MockMvc mockMvc;
   @Autowired JdbcTemplate jdbc;
@@ -77,6 +86,7 @@ class PlaceSearchFlowTest {
   @MockitoBean PlaceWebSearchClients webSearchClients;
   @MockitoBean ReviewLinkClient reviewLinkClient;
   @MockitoBean LinkPreviewClient linkPreviewClient;
+  @MockitoBean PlaceSelectionClient selectionClient;
 
   /** 가짜 웹 검색이 받은 검색어 */
   private final List<PlaceClientReqDTO.WebSearch> searched = new CopyOnWriteArrayList<>();
@@ -306,6 +316,222 @@ class PlaceSearchFlowTest {
     given(linkPreviewClient.imageOf(anyString())).willReturn(Optional.empty());
     given(linkPreviewClient.imageOf(eq("https://blog.test/nmwa")))
         .willReturn(Optional.of("https://blog.test/og/nmwa.jpg"));
+    given(selectionClient.enabled()).willReturn(true);
+  }
+
+  @Test
+  void LLM이_후보_안에서_고른_장소에_한국어_이름과_이유를_붙이고_한국어_이름으로_후기를_찾는다() throws Exception {
+    // agent는 받은 후보 key로 고른다: 요청 맞춤 = 국립서양미술관, 명소 = 동물원, 음식점 = 라멘집
+    given(selectionClient.select(any()))
+        .willAnswer(invocation -> {
+          PlaceClientReqDTO.Selection request = invocation.getArgument(0);
+          String museum = keyOf(request, "fit", "国立西洋美術館");
+          String zoo = keyOf(request, "sight", "上野動物園");
+          String ramen = keyOf(request, "food", "博多ラーメン長浜や 上野店");
+          return new PlaceClientResDTO.Selection(
+              List.of("미술관", "건축물 탐방", "조용한 식당"),
+              "우에노",
+              List.of(
+                  new PlaceClientResDTO.SelectionPick(
+                      museum, "fit", "국립서양미술관", "미술관", "르 코르뷔지에가 설계한 본관", "건축물 탐방", List.of(1, 99)),
+                  new PlaceClientResDTO.SelectionPick(
+                      "P999", "sight", "지어낸 장소", "명소", "후보에 없는 장소", null, List.of()),
+                  new PlaceClientResDTO.SelectionPick(
+                      zoo, "sight", "우에노 동물원", "동물원", "", "야경", List.of()),
+                  new PlaceClientResDTO.SelectionPick(
+                      ramen, "food", "하카타 라멘 나가하마야", "라멘집", "늦게까지 여는 라멘집", null, List.of())),
+              true,
+              1200,
+              300);
+        });
+
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("LLM"))
+        .andExpect(jsonPath("$.result.areaKo").value("우에노"))
+        .andExpect(jsonPath("$.result.phrases", contains("미술관", "건축물 탐방", "조용한 식당")))
+        .andExpect(jsonPath("$.result.notices", hasSize(0)))
+        .andExpect(jsonPath("$.result.groups[0].key").value("fit"))
+        .andExpect(jsonPath("$.result.groups[0].sub").value("미술관 · 건축물 탐방 · 조용한 식당"))
+        .andExpect(jsonPath("$.result.groups[0].places", hasSize(1)))
+        .andExpect(jsonPath("$.result.groups[0].places[0].nameKo").value("국립서양미술관"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].name").value("国立西洋美術館"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].why").value("르 코르뷔지에가 설계한 본관"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].fit").value("건축물 탐방"))
+        // 받지 않은 근거 번호(99)는 버리고, 이름이 나온 근거는 남긴다
+        .andExpect(jsonPath("$.result.groups[0].places[0].evidenceNos", contains(1, 2, 3)))
+        // 지어낸 key는 버리고, 비운 이유는 규칙 문장으로, 없는 구절(야경)은 버린다
+        .andExpect(jsonPath("$.result.groups[1].places[0].nameKo").value("우에노 동물원"))
+        .andExpect(jsonPath("$.result.groups[1].places[0].why").value("웹 검색 결과 1건에 나온 동물원"))
+        .andExpect(jsonPath("$.result.groups[1].places[0].fit").doesNotExist())
+        .andExpect(jsonPath("$.result.groups[1].places", hasSize(1)))
+        .andExpect(jsonPath("$.result.groups[*].places[*].nameKo", not(hasItem("지어낸 장소"))))
+        .andExpect(jsonPath("$.result.groups[2].places[0].kind").value("라멘집"))
+        // LLM이 한 곳도 고르지 않은 쇼핑은 점수 순으로 채우고 종류는 분류 표로 쓴다
+        .andExpect(jsonPath("$.result.groups[3].key").value("shopping"))
+        .andExpect(jsonPath("$.result.groups[3].places", hasSize(3)))
+        .andExpect(
+            jsonPath(
+                "$.result.groups[3].places[*].kind",
+                org.hamcrest.Matchers.containsInAnyOrder("쇼핑몰", "쇼핑몰", "백화점")));
+
+    ArgumentCaptor<PlaceClientReqDTO.Selection> sent =
+        ArgumentCaptor.forClass(PlaceClientReqDTO.Selection.class);
+    verify(selectionClient).select(sent.capture());
+    PlaceClientReqDTO.Selection request = sent.getValue();
+    assertThat(request.city()).isEqualTo("도쿄");
+    assertThat(request.area()).isEqualTo("上野");
+    assertThat(request.request()).isEqualTo("미술관과 건축물 탐방, 저녁은 조용한 식당");
+    assertThat(request.revision()).isNull();
+    assertThat(request.perGroup()).isEqualTo(3);
+    assertThat(request.groups())
+        .extracting(PlaceClientReqDTO.SelectionGroup::key)
+        .containsExactly("fit", "sight", "food", "shopping");
+    // 타베로그(LINK_ONLY)는 제목도 보내지 않는다
+    assertThat(request.evidence())
+        .extracting(PlaceClientReqDTO.SelectionEvidence::site)
+        .doesNotContain("tabelog.com")
+        .contains("a.test");
+    // 같은 장소는 묶음이 달라도 같은 key다
+    assertThat(keyOf(request, "fit", "国立西洋美術館")).isEqualTo(keyOf(request, "sight", "国立西洋美術館"));
+    // 후기는 한국어 이름으로 찾는다
+    verify(reviewLinkClient, atLeastOnce()).search(argThat(r -> r.query().equals("도쿄 국립서양미술관")));
+  }
+
+  @Test
+  void LLM이_실패하거나_후보에_없는_장소만_고르면_점수_순으로_고르고_안내한다() throws Exception {
+    willThrow(new GeneralException(PlaceErrorCode.SELECTION_TIMEOUT))
+        .given(selectionClient)
+        .select(any());
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("RULE"))
+        .andExpect(jsonPath("$.result.notices", contains("AI 장소 선정 응답이 늦어 점수 순으로 골랐습니다.")))
+        .andExpect(jsonPath("$.result.groups[0].places[0].name").value("国立西洋美術館"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].nameKo").doesNotExist())
+        .andExpect(jsonPath("$.result.groups[0].places[0].kind").value("미술관"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].why").value("웹 검색 결과 2건에 나온 미술관"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].fit").value("미술관"));
+
+    // 앞에서 예외를 던지게 해 둔 mock이라 given(mock.select(..)) 대신 willReturn(..).given(mock) 꼴로 바꾼다.
+    willReturn(
+            new PlaceClientResDTO.Selection(
+                List.of(),
+                null,
+                List.of(
+                    new PlaceClientResDTO.SelectionPick(
+                        "P999", "fit", "지어낸 장소", "명소", "없는 장소", null, List.of())),
+                true,
+                10,
+                10))
+        .given(selectionClient)
+        .select(any());
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("RULE"))
+        .andExpect(jsonPath("$.result.notices", contains("AI 장소 선정에 실패해 점수 순으로 골랐습니다.")));
+
+    // mock 설정이면 부르지 않고 안내한다
+    given(selectionClient.enabled()).willReturn(false);
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("RULE"))
+        .andExpect(jsonPath("$.result.notices", contains("AI 장소 선정이 꺼져 있어(mock) 점수 순으로 골랐습니다.")));
+  }
+
+  @Test
+  void 수정_요청은_요청_낱말과_LLM_입력에_더한다() throws Exception {
+    given(selectionClient.select(any()))
+        .willAnswer(invocation -> {
+          PlaceClientReqDTO.Selection request = invocation.getArgument(0);
+          return new PlaceClientResDTO.Selection(
+              List.of("라멘"),
+              "우에노",
+              List.of(
+                  new PlaceClientResDTO.SelectionPick(
+                      keyOf(request, "fit", "博多ラーメン長浜や 上野店"),
+                      "fit",
+                      "하카타 라멘 나가하마야",
+                      "라멘집",
+                      "늦게까지 여는 라멘집",
+                      "라멘",
+                      List.of())),
+              true,
+              100,
+              20);
+        });
+
+    search(
+            """
+            {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,
+             "request":"미술관", "revisions":["조용한 곳 위주로","라멘집도 넣어 줘"]}
+            """)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.matchedKeywords", contains("미술관", "라멘")))
+        .andExpect(jsonPath("$.result.groups[0].places[0].nameKo").value("하카타 라멘 나가하마야"));
+
+    ArgumentCaptor<PlaceClientReqDTO.Selection> sent =
+        ArgumentCaptor.forClass(PlaceClientReqDTO.Selection.class);
+    verify(selectionClient).select(sent.capture());
+    assertThat(sent.getValue().revision()).isEqualTo("1. 조용한 곳 위주로\n2. 라멘집도 넣어 줘");
+    // 한국어 검색어는 체험 문장과 가장 최근 수정 요청으로 만든다
+    assertThat(searched)
+        .extracting(PlaceClientReqDTO.WebSearch::query)
+        .contains("도쿄 미술관 라멘집도 넣어 줘");
+  }
+
+  @Test
+  void LLM이_음식점을_요청_맞춤에만_넣고_음식점_묶음을_비우면_남은_음식점_후보로_채운다() throws Exception {
+    // 규칙 묶음(라멘집 · 養老乃瀧 · 도토루)에서 채우면 LLM이 요청 맞춤에 넣은 두 곳이 빠져 한 곳만 남는다.
+    // 전체 순위에서 다시 고르면 범위 안의 다른 음식점(Bar Bookshelff)까지 채운다.
+    given(selectionClient.select(any()))
+        .willAnswer(invocation -> {
+          PlaceClientReqDTO.Selection request = invocation.getArgument(0);
+          return new PlaceClientResDTO.Selection(
+              List.of("조용한 식당"),
+              "우에노",
+              List.of(
+                  new PlaceClientResDTO.SelectionPick(
+                      keyOf(request, "fit", "養老乃瀧"),
+                      "fit",
+                      "요로노타키",
+                      "이자카야",
+                      "숙소 바로 앞 이자카야",
+                      "조용한 식당",
+                      List.of()),
+                  new PlaceClientResDTO.SelectionPick(
+                      keyOf(request, "fit", "ドトールコーヒーショップ"),
+                      "fit",
+                      "도토루 커피",
+                      "카페",
+                      "숙소 옆 카페",
+                      "조용한 식당",
+                      List.of())),
+              true,
+              100,
+              20);
+        });
+
+    search(LLM_REQUEST)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.selectedBy").value("LLM"))
+        .andExpect(jsonPath("$.result.groups[0].places[*].nameKo", contains("요로노타키", "도토루 커피")))
+        .andExpect(jsonPath("$.result.groups[2].key").value("food"))
+        .andExpect(
+            jsonPath(
+                "$.result.groups[2].places[*].name", contains("博多ラーメン長浜や 上野店", "Bar Bookshelff")))
+        .andExpect(jsonPath("$.result.groups[*].places[*].name", not(hasItem("遠い食堂"))));
+  }
+
+  /** agent 요청에서 묶음 {@code group}의 후보 중 이름이 {@code name}인 key. */
+  private static String keyOf(PlaceClientReqDTO.Selection request, String group, String name) {
+    return request.groups().stream()
+        .filter(g -> g.key().equals(group))
+        .flatMap(g -> g.candidates().stream())
+        .filter(c -> c.name().equals(name))
+        .map(PlaceClientReqDTO.SelectionCandidate::key)
+        .findFirst()
+        .orElseThrow(() -> new AssertionError(name + " is not a " + group + " candidate"));
   }
 
   @Test
@@ -449,7 +675,7 @@ class PlaceSearchFlowTest {
     search(
             """
             {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,
-             "queries":[{"text":"関係ない検索","language":"ja"}],"reviewLinks":false}
+             "queries":[{"text":"関係ない検索","language":"ja"}],"reviewLinks":false,"llm":false}
             """)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.groups[?(@.key == 'food')].sub", contains("도보 5분 이내")))
@@ -474,7 +700,7 @@ class PlaceSearchFlowTest {
             """
             {"cityCode":"TYO","latitude":35.7126,"longitude":139.7792,
              "queries":[{"text":"東京 上野 美術館 建築","language":"ja"}],
-             "reviewLinks":false,"perGroup":1}
+             "reviewLinks":false,"perGroup":1,"llm":false}
             """)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.queries", hasSize(1)))

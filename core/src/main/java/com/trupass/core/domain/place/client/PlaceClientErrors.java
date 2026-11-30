@@ -31,6 +31,12 @@ public final class PlaceClientErrors {
 
   /** 시간 초과면 {@code PLACE504_1}, 아니면 {@code failure}. */
   public static GeneralException toException(RestClientException error, PlaceErrorCode failure) {
-    return new GeneralException(isTimeout(error) ? PlaceErrorCode.SEARCH_TIMEOUT : failure, error);
+    return toException(error, failure, PlaceErrorCode.SEARCH_TIMEOUT);
+  }
+
+  /** 시간 초과면 {@code timeout}, 아니면 {@code failure}. */
+  public static GeneralException toException(
+      RestClientException error, PlaceErrorCode failure, PlaceErrorCode timeout) {
+    return new GeneralException(isTimeout(error) ? timeout : failure, error);
   }
 }

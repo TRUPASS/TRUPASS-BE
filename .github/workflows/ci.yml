@@ -46,6 +46,8 @@ jobs:
               - 'mock-merchant/**'
             agent:
               - 'agent/**'
+              # core와 맞춘 장소 선정 계약 fixture를 agent 테스트도 읽는다
+              - 'core/src/test/resources/fixtures/place/agent_*.json'
               - '.github/workflows/ci.yml'
 
   core:
