@@ -146,4 +146,124 @@ public final class PlaceResDTO {
    */
   public record Timing(
       long totalMs, long candidatesMs, long webSearchMs, long selectionMs, long reviewsMs) {}
+
+  /**
+   * 숙소 위치와 추천 장소 화면 한 장({@code POST·GET /searches/{searchId}/versions/{versionNo}/places}).
+   *
+   * @param recommendationNo 이 검색 버전에서 몇 번째 추천인지(수정 요청을 보낼 때마다 1씩 는다).
+   * @param createdAt 추천을 만든 시각(화면의 "검색 2026.11.10 14:06").
+   * @param hotel 추천 기준 숙소. {@code current}가 false면 그 뒤에 조합의 숙소를 바꾼 것이다(다시 요청하면 새 숙소 기준으로 찾는다).
+   * @param area 숙소 주변 동네 이름(현지 표기, 예: 上野). 못 정하면 {@code null}.
+   * @param areaKo 동네의 한국어 이름(AI, 예: 우에노). 없으면 {@code null}이다. 화면 제목은 {@code area}나 숙소 이름으로 대신한다.
+   * @param request 새 검색 화면의 체험 문장. 비어 있을 수 있다.
+   * @param revisions 지금까지 적용한 장소 수정 요청(오래된 것부터).
+   * @param phrases AI가 요청을 나눈 구절. 장소의 {@code fit}은 이 중 하나다. AI를 못 썼으면 빈 배열.
+   * @param selectedBy {@code LLM} | {@code RULE}. RULE이면 AI 없이 점수 순으로 골랐고, 장소 이름이 현지 표기다({@code
+   *     notices}에 이유).
+   * @param placeCount 고른 장소 수(화면 제목 "맞춤 추천 장소 9곳").
+   * @param groups 묶음: 요청 맞춤(fit, 요청이 있을 때만) · 많이 찾는 명소(sight) · 주변 음식점(food) · 쇼핑(shopping).
+   * @param sources 웹 근거. 장소의 {@code evidenceNos}가 이 번호를 가리킨다.
+   * @param sourceSummary 오른쪽 "검색 출처" 칸에 쓰는 요약.
+   * @param notices 웹 검색 · AI 선정 · 후기 검색이 실패한 경우 등의 안내.
+   * @param dataNotice 장소 데이터 출처 표기(화면 아래에 적는다).
+   */
+  public record Recommendation(
+      Long searchId,
+      int versionNo,
+      int recommendationNo,
+      Instant createdAt,
+      Hotel hotel,
+      String area,
+      String areaKo,
+      String request,
+      List<String> revisions,
+      List<String> phrases,
+      String selectedBy,
+      int placeCount,
+      List<RecommendedGroup> groups,
+      List<Source> sources,
+      SourceSummary sourceSummary,
+      List<String> notices,
+      String dataNotice) {}
+
+  /**
+   * 추천 기준 숙소(지도 가운데 핀).
+   *
+   * @param current 지금 고른 조합의 숙소와 같은지.
+   */
+  public record Hotel(
+      Long stayOfferId,
+      String name,
+      String address,
+      double latitude,
+      double longitude,
+      boolean current) {}
+
+  /**
+   * 장소 묶음.
+   *
+   * @param sub 묶음 설명(예: "숙소 2km 이내", "도보 5분 이내", 요청 맞춤은 "미술관 · 건축물 탐방").
+   * @param places 고른 장소. 요청 맞춤은 맞는 곳이 없으면 빈 배열이다.
+   */
+  public record RecommendedGroup(
+      String key, String title, String sub, int radiusMeters, List<RecommendedPlace> places) {}
+
+  /**
+   * 추천 장소 하나.
+   *
+   * @param no 지도 번호(묶음을 이어서 1부터).
+   * @param name 화면 이름. AI가 붙인 한국어 이름이고, 없으면 현지 이름이다.
+   * @param localName 현지 이름(대개 일본어).
+   * @param nameAlt 현지 이름 괄호에 있던 다른 표기(영문 등).
+   * @param kind 종류(예: 미술관, 라멘집).
+   * @param why 한 줄 이유.
+   * @param fit 이 장소와 맞는 요청 구절(화면의 "요청: …" 태그). 없으면 {@code null}.
+   * @param walk "도보 6분"(직선거리 × 1.3, 분당 80m 어림값).
+   * @param distance "450m"(직선거리).
+   * @param mapUrl 구글 지도 검색 링크.
+   * @param evidenceNos 이 장소가 나온 웹 근거 번호({@code sources}).
+   * @param reviews 웹 검색으로 찾은 후기(표시 전용). 없으면 빈 배열.
+   */
+  public record RecommendedPlace(
+      int no,
+      String name,
+      String localName,
+      String nameAlt,
+      String kind,
+      String why,
+      String fit,
+      String category,
+      double latitude,
+      double longitude,
+      int distanceMeters,
+      String distance,
+      int walkMinutes,
+      String walk,
+      String website,
+      String mapUrl,
+      String address,
+      List<Integer> evidenceNos,
+      List<Review> reviews) {}
+
+  /**
+   * 웹 근거 한 건. 발췌는 주지 않는다.
+   *
+   * @param usage {@code AI_INPUT}(AI가 읽은 근거) | {@code LINK_ONLY}(제목·링크만 보여 주는 근거).
+   */
+  public record Source(int no, String url, String title, String siteName, String usage) {}
+
+  /**
+   * "검색 출처" 요약.
+   *
+   * @param placeData 장소 데이터 이름.
+   * @param webEngine 웹 근거 엔진(searxng | tavily | exa | mock).
+   * @param reviewSites 후기가 나온 사이트(호스트, 많은 순).
+   */
+  public record SourceSummary(
+      String placeData,
+      int placeCount,
+      String webEngine,
+      int webSourceCount,
+      int reviewCount,
+      List<String> reviewSites) {}
 }

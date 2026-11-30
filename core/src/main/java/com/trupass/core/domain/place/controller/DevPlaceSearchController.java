@@ -14,10 +14,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 로컬 확인용. 장소 DB + 웹 근거 + 표시 전용 후기를 한 번에 돌려준다. {@code engine}을 바꿔 가며 SearXNG·Tavily·Exa를 같은 입력으로
- * 비교한다.
+ * 로컬 확인용. 장소 DB + 웹 근거 + AI 선정 + 표시 전용 후기를 한 번에 돌려준다. {@code engine}을 바꿔 가며 SearXNG·Tavily·Exa를 같은
+ * 입력으로 비교하고, {@code llm}으로 AI 선정과 점수 순을 비교한다. 저장하지 않는다.
  *
- * <p>공개 API(검색 결과에 묶인 장소 추천)와 LLM 선정은 다음 이슈에서 만든다.
+ * <p>FE가 부르는 공개 API는 {@link PlaceRecommendationController}다(검색 결과에서 고른 숙소 기준, 저장).
  */
 @Profile("local")
 @RestController
@@ -35,8 +35,8 @@ public class DevPlaceSearchController {
       summary = "숙소 주변 장소 찾기 (로컬 확인용)",
       description =
           "Overture 장소 DB에서 묶음별 후보를 읽고, 웹 근거(engine)에 이름이 나온 곳과 요청 낱말에 맞는 곳을 앞으로 올린다. "
-              + "고른 장소마다 표시 전용 후기(카카오 블로그)를 붙이고, 썸네일이 없으면 원문 og:image로 채운다. "
-              + "LLM은 쓰지 않는다.")
+              + "묶음별 상위 후보를 agent(LLM)에 보내 고르게 하고(llm=false면 점수 순), 고른 장소마다 표시 전용 후기(카카오 블로그)를 "
+              + "붙이고, 썸네일이 없으면 원문 og:image로 채운다. 저장하지 않는다.")
   public ApiResponse<PlaceResDTO.DevSearch> search(
       @Valid @RequestBody PlaceReqDTO.DevSearch request) {
     return ApiResponse.onSuccess(service.search(request));
