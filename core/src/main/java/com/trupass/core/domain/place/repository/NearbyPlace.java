@@ -4,6 +4,9 @@ package com.trupass.core.domain.place.repository;
 public interface NearbyPlace {
   Long getId();
 
+  /** Overture 장소 id. 다시 적재하면 {@code id}는 바뀔 수 있어도 이 값은 그대로다. */
+  String getSourceId();
+
   String getName();
 
   String getNameAlt();

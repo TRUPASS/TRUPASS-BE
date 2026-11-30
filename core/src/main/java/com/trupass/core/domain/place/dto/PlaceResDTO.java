@@ -12,9 +12,13 @@ public final class PlaceResDTO {
    * @param engine 이번에 쓴 웹 근거 엔진.
    * @param availableEngines 키·주소가 설정돼 지금 고를 수 있는 엔진들.
    * @param area 숙소 주변 동네 이름(가까운 장소 주소에서 뽑음, 예: 上野). 못 정하면 {@code null}.
+   * @param areaKo 동네 이름의 한국어 표기(LLM, 예: 우에노). 점수 순으로 골랐으면 {@code null}.
+   * @param request 요청 문장과 수정 요청을 이은 글.
    * @param matchedKeywords 요청 문장에서 찾은 낱말(분류와 잇는 고정 표 기준).
+   * @param phrases LLM이 요청을 나눈 구절. 점수 순으로 골랐으면 빈 목록.
+   * @param selectedBy {@code LLM} | {@code RULE}(점수 순).
    * @param evidence 웹 근거 전체. 장소의 {@code evidenceNos}가 이 번호를 가리킨다.
-   * @param notices 웹 검색·후기 검색이 실패해 장소 데이터만으로 고른 경우 등의 안내.
+   * @param notices 웹 검색·AI 선정·후기 검색이 실패해 장소 데이터만으로 고른 경우 등의 안내.
    * @param dataNotice 장소 데이터 출처 표기.
    */
   public record DevSearch(
@@ -22,10 +26,13 @@ public final class PlaceResDTO {
       List<String> availableEngines,
       String cityCode,
       String area,
+      String areaKo,
       double latitude,
       double longitude,
       String request,
       List<String> matchedKeywords,
+      List<String> phrases,
+      String selectedBy,
       List<QueryResult> queries,
       List<Group> groups,
       List<Evidence> evidence,
@@ -52,18 +59,27 @@ public final class PlaceResDTO {
    * 장소 하나.
    *
    * @param no 지도 번호(묶음을 이어서 1부터).
+   * @param name 현지 이름(장소 데이터 그대로, 대개 일본어).
+   * @param nameKo LLM이 붙인 한국어 이름. 점수 순으로 골랐으면 {@code null}.
+   * @param kind 한국어 종류(LLM 또는 분류 표).
+   * @param why 한 줄 이유(LLM 또는 규칙 문장).
+   * @param fit 이 장소와 맞는 요청 구절(LLM) 또는 요청 낱말(규칙). 화면의 "요청: …" 태그.
    * @param walk "도보 6분"(직선거리 × 1.3, 분당 80m 어림값).
    * @param distance "450m", "1.2km"(직선거리).
    * @param mentions 이름이 나온 웹 근거 수.
-   * @param evidenceNos 이름이 나온 웹 근거 번호.
-   * @param matchedKeywords 이 장소와 맞은 요청 낱말(화면의 "요청: 미술관").
+   * @param evidenceNos 이름이 나온 웹 근거와 LLM이 이유에 쓴 근거의 번호.
+   * @param matchedKeywords 이 장소와 맞은 요청 낱말.
    * @param reviews 표시 전용 후기(카카오 블로그 검색 등). 받은 그대로이고 순위 계산에 쓰지 않았다.
    */
   public record Place(
       int no,
       Long placeId,
       String name,
+      String nameKo,
       String nameAlt,
+      String kind,
+      String why,
+      String fit,
       String group,
       String category,
       double latitude,
@@ -122,7 +138,12 @@ public final class PlaceResDTO {
       String thumbnailSource,
       Instant postedAt) {}
 
-  /** 단계별 걸린 시간(밀리초). */
+  /**
+   * 단계별 걸린 시간(밀리초).
+   *
+   * @param selectionMs LLM 선정.
+   * @param reviewsMs 후기 검색과 썸네일({@code og:image}).
+   */
   public record Timing(
-      long totalMs, long candidatesMs, long webSearchMs, long reviewsMs, long thumbnailsMs) {}
+      long totalMs, long candidatesMs, long webSearchMs, long selectionMs, long reviewsMs) {}
 }

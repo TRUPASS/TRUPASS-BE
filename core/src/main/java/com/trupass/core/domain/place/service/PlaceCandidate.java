@@ -6,6 +6,7 @@ import com.trupass.core.domain.place.repository.NearbyPlace;
 /** 숙소 주변 후보 장소 하나. 장소 DB에서 읽은 값 그대로다. */
 public record PlaceCandidate(
     Long id,
+    String sourceId,
     String name,
     String nameAlt,
     PlaceGroup group,
@@ -21,6 +22,7 @@ public record PlaceCandidate(
   static PlaceCandidate of(NearbyPlace row) {
     return new PlaceCandidate(
         row.getId(),
+        row.getSourceId(),
         row.getName(),
         row.getNameAlt(),
         PlaceGroup.valueOf(row.getPlaceGroup()),

@@ -23,7 +23,7 @@ public interface PlaceRepository extends JpaRepository<Place, Long> {
   @Query(
       value =
           """
-          SELECT p.id AS "id", p.name AS "name", p.name_alt AS "nameAlt",
+          SELECT p.id AS "id", p.source_id AS "sourceId", p.name AS "name", p.name_alt AS "nameAlt",
                  p.place_group AS "placeGroup", p.category AS "category",
                  p.latitude AS "latitude", p.longitude AS "longitude",
                  p.confidence AS "confidence", p.source_count AS "sourceCount",

@@ -223,6 +223,7 @@ class PlaceRankerTest {
       boolean website) {
     return new PlaceCandidate(
         id,
+        "s-" + id,
         name,
         null,
         group,

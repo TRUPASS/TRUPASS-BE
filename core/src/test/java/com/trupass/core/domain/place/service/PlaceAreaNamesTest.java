@@ -65,6 +65,7 @@ class PlaceAreaNamesTest {
   private static PlaceCandidate candidate(double distance, String address) {
     return new PlaceCandidate(
         (long) distance,
+        "s-" + (long) distance,
         "place",
         null,
         PlaceGroup.FOOD,
