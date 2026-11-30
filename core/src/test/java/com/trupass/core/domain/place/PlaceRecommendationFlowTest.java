@@ -39,9 +39,6 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -469,6 +466,45 @@ class PlaceRecommendationFlowTest {
   }
 
   @Test
+  void 처음_추천할_때_후기_검색에_실패하면_안내하고_10분_뒤에_다시_찾는다() throws Exception {
+    willThrow(new GeneralException(PlaceErrorCode.REVIEW_SEARCH_FAILED))
+        .given(reviewLinkClient)
+        .search(any());
+    String token = accessToken("sub-place-review-fail-post");
+    CompletedSearch search = completedSearch("sub-place-review-fail-post");
+
+    recommend(token, search, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[0].places[0].reviews", empty()))
+        .andExpect(jsonPath("$.result.notices", contains("후기 검색에 실패한 장소가 5곳 있습니다.")));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT review_failures FROM place_recommendations WHERE search_version_id = ?",
+                Integer.class,
+                search.versionId()))
+        .isEqualTo(5);
+    assertThat(expireAt(search))
+        .isAfter(Instant.now().plus(9, ChronoUnit.MINUTES))
+        .isBefore(Instant.now().plus(11, ChronoUnit.MINUTES));
+  }
+
+  @Test
+  void 수정_요청에_제어_문자가_있으면_횟수를_세지_않고_400이다() throws Exception {
+    String token = accessToken("sub-place-control");
+    CompletedSearch search = completedSearch("sub-place-control");
+
+    recommend(token, search, "{\"revisionRequest\":\"조용한 곳\\u0000\"}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON400_1"));
+    assertThat(rateCount(search)).isZero();
+    verify(selectionClient, never()).select(any());
+    // 줄바꿈 · 탭은 받는다
+    recommend(token, search, "{\"revisionRequest\":\"조용한 곳\\n라멘집\"}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.revisions", contains("조용한 곳 라멘집")));
+  }
+
+  @Test
   void 후기를_다시_찾을_때_동시에_읽으면_한_요청만_다시_찾고_다른_요청은_저장된_후기를_쓴다() throws Exception {
     accessToken("sub-place-review-race");
     CompletedSearch search = completedSearch("sub-place-review-race");
@@ -560,7 +596,7 @@ class PlaceRecommendationFlowTest {
       pool.shutdownNow();
     }
     verify(selectionClient, org.mockito.Mockito.times(1)).select(any());
-    assertThat(redisTemplate.opsForValue().get(rateKey(search))).isEqualTo("1");
+    assertThat(rateCount(search)).isEqualTo(1);
     // 끝나면 잠금이 풀려 다시 요청할 수 있다
     given(selectionClient.select(any())).willReturn(empty);
     assertThat(
@@ -601,10 +637,15 @@ class PlaceRecommendationFlowTest {
         .andExpect(jsonPath("$.result.revisions", hasSize(5)));
   }
 
+  /** 후기를 다시 찾을 시각을 지나게 하고, 찾은 시각도 이틀 전으로 돌려 다시 찾았는지 볼 수 있게 한다. */
   private void expireReviews(CompletedSearch search) {
     jdbc.update(
-        "UPDATE place_recommendations SET reviews_expire_at = ? WHERE search_version_id = ?",
+        """
+        UPDATE place_recommendations SET reviews_expire_at = ?, reviews_fetched_at = ?
+        WHERE search_version_id = ?
+        """,
         Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES)),
+        Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)),
         search.versionId());
   }
 
@@ -631,9 +672,14 @@ class PlaceRecommendationFlowTest {
         search.versionId());
   }
 
-  private static String rateKey(CompletedSearch search) {
-    String today = LocalDate.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.BASIC_ISO_DATE);
-    return "place:rate:" + search.userId() + ":" + today;
+  /** 이 사용자의 하루 장소 추천 수(날짜 키를 모두 더한다. 테스트가 한국 자정을 넘겨도 맞는다). */
+  private long rateCount(CompletedSearch search) {
+    long total = 0;
+    for (String key : redisTemplate.keys("place:rate:" + search.userId() + ":*")) {
+      String value = redisTemplate.opsForValue().get(key);
+      total += value == null ? 0 : Long.parseLong(value);
+    }
+    return total;
   }
 
   @Test
@@ -718,7 +764,7 @@ class PlaceRecommendationFlowTest {
                 Integer.class,
                 search.versionId()))
         .isZero();
-    assertThat(redisTemplate.opsForValue().get(rateKey(search))).isNull();
+    assertThat(rateCount(search)).isZero();
   }
 
   private ResultActions recommend(String token, CompletedSearch search, String body)

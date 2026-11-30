@@ -57,5 +57,10 @@ public final class PlaceReqDTO {
    * @param revisionRequest 장소 화면 아래 입력창의 수정 요청(예: "조용한 곳 위주로, 라멘집도 넣어 줘"). 앞서 보낸 수정 요청은 이어서 적용되고,
    *     겹치면 나중 요청이 우선한다. 비우면 같은 조건으로 다시 찾는다(처음 추천도 비워서 보낸다).
    */
-  public record Recommend(@Size(max = 300) String revisionRequest) {}
+  public record Recommend(
+      @Size(max = 300)
+          @Pattern(
+              regexp = "[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]*",
+              message = "수정 요청에 제어 문자는 쓸 수 없습니다.")
+          String revisionRequest) {}
 }

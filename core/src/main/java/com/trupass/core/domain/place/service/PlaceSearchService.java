@@ -417,17 +417,20 @@ public class PlaceSearchService {
     return queries;
   }
 
-  /** 한국어 검색어에 넣을 요청: 체험 문장과 가장 최근 수정 요청. 길면 자른다. */
-  private static String webRequest(PlaceQuery query) {
-    List<String> parts = new ArrayList<>();
-    if (query.request() != null && !query.request().isBlank()) {
-      parts.add(query.request().strip());
+  /**
+   * 한국어 검색어에 넣을 요청: 체험 문장과 가장 최근 수정 요청. 길면 체험 문장 쪽을 줄여 가장 최근 수정 요청은 남긴다(수정 요청이 검색어에서 잘려 나가지 않게).
+   */
+  static String webRequest(PlaceQuery query) {
+    String request = query.request() == null ? "" : query.request().strip();
+    String latest = query.revisions().isEmpty() ? "" : query.revisions().getLast();
+    if (latest.length() > WEB_REQUEST_LENGTH) {
+      latest = latest.substring(0, WEB_REQUEST_LENGTH);
     }
-    if (!query.revisions().isEmpty()) {
-      parts.add(query.revisions().getLast());
+    int room = latest.isEmpty() ? WEB_REQUEST_LENGTH : WEB_REQUEST_LENGTH - latest.length() - 1;
+    if (request.length() > room) {
+      request = room <= 0 ? "" : request.substring(0, room).strip();
     }
-    String text = String.join(" ", parts);
-    return text.length() <= WEB_REQUEST_LENGTH ? text : text.substring(0, WEB_REQUEST_LENGTH);
+    return (request + " " + latest).strip();
   }
 
   private static List<QueryOutcome> search(PlaceWebSearchClient engine, List<SearchQuery> queries) {

@@ -31,7 +31,10 @@ class PlaceRecommendationLock {
           Long.class);
   private static final Logger log = LoggerFactory.getLogger(PlaceRecommendationLock.class);
 
-  /** 건 잠금. Redis 장애로 잠그지 못하고 통과시켰으면 {@code token}이 {@code null}이다. */
+  /**
+   * 건 잠금(또는 Redis 장애로 잠갔는지 모른 채 통과시킨 잠금). 어느 쪽이든 풀 때는 같은 토큰으로 "내 잠금이면 지우기"를 한다. 시간 초과로 답을 못 받았지만
+   * Redis에서는 SET이 실행된 경우에도 내 잠금이 남아 다음 요청을 막지 않게 하려는 것이다.
+   */
   record Held(String key, String token) {}
 
   private final StringRedisTemplate redis;
@@ -48,15 +51,14 @@ class PlaceRecommendationLock {
       Boolean locked = redis.opsForValue().setIfAbsent(key, token, TTL);
       return Boolean.TRUE.equals(locked) ? Optional.of(new Held(key, token)) : Optional.empty();
     } catch (DataAccessException e) {
+      // 시간 초과라면 SET이 Redis에서 실행됐을 수도 있다. 같은 토큰을 들고 통과시켜 끝날 때 지운다.
       log.warn("장소 추천 잠금을 Redis에 걸지 못해 통과시킨다. key={}, cause={}", key, e.toString());
-      return Optional.of(new Held(key, null));
+      return Optional.of(new Held(key, token));
     }
   }
 
+  /** 내 토큰일 때만 지운다(다른 요청이 TTL 뒤에 새로 건 잠금은 건드리지 않는다). */
   void unlock(Held held) {
-    if (held.token() == null) {
-      return;
-    }
     try {
       redis.execute(RELEASE, List.of(held.key()), held.token());
     } catch (DataAccessException e) {

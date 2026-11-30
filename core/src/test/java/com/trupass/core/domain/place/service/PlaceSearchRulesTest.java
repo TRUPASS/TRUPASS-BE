@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** 도보 시간 어림, 요청 낱말 표, 근거 사용 범위처럼 작은 규칙들. */
@@ -103,5 +104,50 @@ class PlaceSearchRulesTest {
     assertThat(PlaceSourcePolicy.usageOf("japan-guide.com")).isEqualTo("AI_INPUT");
     // 이름에 같은 글자가 들어 있을 뿐인 다른 도메인은 막지 않는다.
     assertThat(PlaceSourcePolicy.usageOf("nottabelog.com")).isEqualTo("AI_INPUT");
+  }
+
+  @Test
+  void 한국어_검색어는_체험_문장이_길어도_가장_최근_수정_요청을_남긴다() {
+    String longRequest = "미술관".repeat(80); // 240자
+    PlaceSearchService.PlaceQuery query =
+        new PlaceSearchService.PlaceQuery(
+            "TYO",
+            35.7,
+            139.7,
+            longRequest,
+            List.of("오래된 요청", "조용한 곳 위주로"),
+            null,
+            3,
+            null,
+            true,
+            false,
+            false);
+
+    String text = PlaceSearchService.webRequest(query);
+
+    assertThat(text).hasSizeLessThanOrEqualTo(200).endsWith(" 조용한 곳 위주로").startsWith("미술관");
+    assertThat(text).doesNotContain("오래된 요청");
+    // 수정 요청이 없으면 체험 문장만 200자까지
+    assertThat(
+            PlaceSearchService.webRequest(
+                new PlaceSearchService.PlaceQuery(
+                    "TYO", 35.7, 139.7, longRequest, List.of(), null, 3, null, true, false, false)))
+        .hasSize(200);
+    // 수정 요청 하나가 200자를 넘으면 그것만 200자까지
+    assertThat(
+            PlaceSearchService.webRequest(
+                new PlaceSearchService.PlaceQuery(
+                    "TYO",
+                    35.7,
+                    139.7,
+                    longRequest,
+                    List.of("가".repeat(250)),
+                    null,
+                    3,
+                    null,
+                    true,
+                    false,
+                    false)))
+        .isEqualTo("가".repeat(200));
   }
 }

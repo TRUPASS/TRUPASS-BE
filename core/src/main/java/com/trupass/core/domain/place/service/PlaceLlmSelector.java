@@ -311,8 +311,11 @@ class PlaceLlmSelector {
     return value.length() <= limit ? value : value.substring(0, limit).strip();
   }
 
+  /** 공백을 하나로 줄이고 NUL(U+0000)을 뺀다(저장할 수 없는 글자). */
   private static String normalize(String text) {
-    return text == null ? "" : String.join(" ", text.strip().split("\\s+")).strip();
+    return text == null
+        ? ""
+        : String.join(" ", text.replace("\u0000", "").strip().split("\\s+")).strip();
   }
 
   private static String blankToNull(String text) {

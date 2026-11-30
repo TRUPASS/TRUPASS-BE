@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Optional;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -150,7 +151,7 @@ class PlaceRecommendationStore {
                 p.id(),
                 p.sourceId(),
                 p.name(),
-                place.nameKo(),
+                text(place.nameKo()),
                 p.nameAlt(),
                 clip(place.kind(), PlaceLlmSelector.MAX_KIND_LENGTH),
                 clip(place.why(), PlaceLlmSelector.MAX_REASON_LENGTH),
@@ -174,7 +175,7 @@ class PlaceRecommendationStore {
           new PlaceRecommendationSource(
               id,
               e.no(),
-              e.url(),
+              text(e.url()),
               clip(e.title(), MAX_TITLE_LENGTH),
               clip(e.siteName(), MAX_SITE_LENGTH),
               e.usage()));
@@ -211,8 +212,12 @@ class PlaceRecommendationStore {
     return text != null && text.toLowerCase(Locale.ROOT).contains(NUMBER_CONSTRAINT);
   }
 
-  /** 이 검색 버전의 가장 최근 추천. */
-  @Transactional(readOnly = true)
+  /**
+   * 이 검색 버전의 가장 최근 추천. 추천 행 · 항목 · 후기를 한 스냅샷에서 읽는다(REPEATABLE READ). READ COMMITTED면 문장마다 스냅샷이 달라,
+   * 그 사이에 다른 요청이 후기를 바꾸면 실패 안내({@code review_failures})와 후기가 어긋날 수 있다. 읽기 전용이라 PostgreSQL에서 직렬화 오류는
+   * 나지 않는다.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   Optional<Loaded> latest(Long searchVersionId) {
     return recommendationRepository
         .findFirstBySearchVersionIdOrderByRecommendationNoDesc(searchVersionId)
@@ -286,10 +291,10 @@ class PlaceRecommendationStore {
             new PlaceRecommendationReview(
                 itemId,
                 ++position,
-                review.url(),
+                text(review.url()),
                 clip(review.title(), MAX_TITLE_LENGTH),
                 clip(review.siteName(), MAX_SITE_LENGTH),
-                review.thumbnailUrl(),
+                text(review.thumbnailUrl()),
                 review.thumbnailSource(),
                 review.postedAt()));
       }
@@ -315,7 +320,13 @@ class PlaceRecommendationStore {
     return kept;
   }
 
-  private static String clip(String text, int limit) {
+  /** PostgreSQL 글 칸에 넣을 수 없는 NUL(U+0000)을 뺀다. 웹 검색 결과 · LLM 출력에 섞여 오면 저장이 통째로 실패한다. */
+  static String text(String value) {
+    return value == null || value.indexOf('\u0000') < 0 ? value : value.replace("\u0000", "");
+  }
+
+  private static String clip(String value, int limit) {
+    String text = text(value);
     if (text == null) {
       return null;
     }
