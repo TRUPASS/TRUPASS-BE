@@ -78,6 +78,9 @@
     }
   };
 
+  // 쿼리 값은 누구나 바꿔서 보낼 수 있다. 셸 명령에 넣을 때는 작은따옴표로 감싸고, 값 안의 작은따옴표는 '\'' 로 바꿔 데이터로만 넘긴다.
+  const shQuote = (v) => "'" + String(v ?? "").replace(/'/g, "'\\''") + "'";
+
   const q = new URLSearchParams(location.search);
   if (q.get("result")) {
     $("result").hidden = false;
@@ -86,7 +89,7 @@
       $("resultBody").innerHTML = "<p>authKey는 한 번만 쓸 수 있다. 아래 명령을 저장소 루트에서 실행한다.</p><pre></pre>";
       $("resultBody").querySelector("pre").textContent =
         `set -a; source .env; set +a\n` +
-        `TOSS_LIVE_AUTH_KEY='${authKey}' TOSS_LIVE_CUSTOMER_KEY='${customerKey}' \\\n` +
+        `TOSS_LIVE_AUTH_KEY=${shQuote(authKey)} TOSS_LIVE_CUSTOMER_KEY=${shQuote(customerKey)} \\\n` +
         `  ./gradlew :core:test --tests '*TossBillingLiveTest' --rerun -i | grep '\\[toss-live\\]'`;
     } else {
       $("resultBody").innerHTML = '<p class="err"></p>';
