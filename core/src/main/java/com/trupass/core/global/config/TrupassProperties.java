@@ -33,7 +33,8 @@ public record TrupassProperties(
       @DefaultValue("duffel") FlightSearchClientType flightSearch,
       @DefaultValue("liteapi") StaySearchClientType staySearch,
       @DefaultValue("mock") PlaceWebSearchClientType placeWebSearch,
-      @DefaultValue("mock") ReviewLinkClientType reviewLink) {}
+      @DefaultValue("mock") ReviewLinkClientType reviewLink,
+      @DefaultValue("agent") PlaceSelectionClientType placeSelection) {}
 
   public enum MerchantClientType {
     MOCK,
@@ -72,6 +73,12 @@ public record TrupassProperties(
   public enum ReviewLinkClientType {
     MOCK,
     KAKAO
+  }
+
+  /** 장소 추천의 LLM 선정. mock은 LLM을 부르지 않고 규칙 순위로 고른다. */
+  public enum PlaceSelectionClientType {
+    AGENT,
+    MOCK
   }
 
   /**
@@ -144,9 +151,15 @@ public record TrupassProperties(
    * service는 근거·후기 없이 장소 데이터만으로 결과를 낸다.
    *
    * @param readTimeout 웹 근거·후기 검색 읽기 타임아웃.
+   * @param selectionTimeout AI 장소 선정(agent) 읽기 타임아웃. 넘으면 규칙 순위로 고른다.
+   * @param dailyLimit 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 웹 검색·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
+   * @param reviewTtl 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간. 검색 결과를 오래 두지 않는다.
    */
   public record Places(
       @DefaultValue("8s") Duration readTimeout,
+      @DefaultValue("20s") Duration selectionTimeout,
+      @DefaultValue("30") int dailyLimit,
+      @DefaultValue("24h") Duration reviewTtl,
       @DefaultValue Searxng searxng,
       @DefaultValue Tavily tavily,
       @DefaultValue Exa exa,

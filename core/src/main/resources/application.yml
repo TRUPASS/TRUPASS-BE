@@ -66,6 +66,7 @@ trupass:
     stay-search: liteapi # liteapi
     place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
     review-link: mock # mock | kakao (장소 추천 화면의 표시 전용 후기)
+    place-selection: agent # agent | mock (장소 추천의 AI 선정. mock이면 점수 순으로 고른다)
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
     agent-base-url: ${AGENT_BASE_URL:http://localhost:8001}
@@ -87,6 +88,12 @@ trupass:
   # 장소 추천 검색 (domain/place). 키·주소가 비어 있으면 그 엔진만 못 쓰고, 장소 데이터만으로 결과를 낸다.
   places:
     read-timeout: 8s
+    # AI 장소 선정(agent) 읽기 타임아웃. 넘으면 점수 순으로 고른다.
+    selection-timeout: 20s
+    # 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 0이면 제한 없음.
+    daily-limit: ${TRUPASS_PLACES_DAILY_LIMIT:30}
+    # 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간(후기 검색 결과를 오래 두지 않는다).
+    review-ttl: 24h
     searxng:
       # 로컬: docker compose -f infra/docker-compose.yml --profile search up -d searxng
       base-url: ${SEARXNG_BASE_URL:}

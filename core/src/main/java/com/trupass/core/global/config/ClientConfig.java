@@ -12,11 +12,14 @@ import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
+import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.exa.ExaPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.mock.MockReviewLinkClient;
 import com.trupass.core.domain.place.client.opengraph.OpenGraphLinkPreviewClient;
@@ -45,6 +48,7 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.clients.stay-search} = liteapi
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
  *   <li>{@code trupass.clients.review-link} = mock | kakao
+ *   <li>{@code trupass.clients.place-selection} = agent | mock
  * </ul>
  *
  * <p>검색과 agent는 응답이 느려서(Duffel 최대 20초, Gemini 수 초) 공통 read-timeout(5초) 대신 각자 타임아웃을 쓴다.
@@ -175,6 +179,24 @@ public class ClientConfig {
               restClient(
                   restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
               places.kakao().restApiKey());
+    };
+  }
+
+  /** 장소 추천의 LLM 선정. 검색 추천과 같은 agent를 부르고, 타임아웃만 따로 둔다(넘으면 규칙 순위로 고른다). */
+  @Bean
+  PlaceSelectionClient placeSelectionClient(
+      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+    var services = properties.services();
+    return switch (properties.clients().placeSelection()) {
+      case AGENT ->
+          new AgentPlaceSelectionClient(
+              restClient(
+                  restClientBuilder,
+                  properties,
+                  services.agentBaseUrl(),
+                  properties.places().selectionTimeout()),
+              services.agentInternalApiKey());
+      case MOCK -> new MockPlaceSelectionClient();
     };
   }
 

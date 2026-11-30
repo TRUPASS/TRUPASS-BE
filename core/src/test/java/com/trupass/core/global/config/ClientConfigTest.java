@@ -11,6 +11,9 @@ import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
+import com.trupass.core.domain.place.client.PlaceSelectionClient;
+import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
@@ -46,7 +49,21 @@ class ClientConfigTest {
       assertThat(context.getBean(StaySearchClient.class))
           .isInstanceOf(LiteApiStaySearchClient.class);
       assertThat(context.getBean(AgentClient.class)).isInstanceOf(HttpAgentClient.class);
+      // 장소 추천의 AI 선정은 검색 추천과 같은 agent를 부른다
+      assertThat(context.getBean(PlaceSelectionClient.class))
+          .isInstanceOf(AgentPlaceSelectionClient.class);
     });
+  }
+
+  @Test
+  void 장소_AI_선정을_끄면_mock이다() {
+    runner
+        .withPropertyValues("trupass.clients.place-selection=mock")
+        .run(context -> {
+          PlaceSelectionClient client = context.getBean(PlaceSelectionClient.class);
+          assertThat(client).isInstanceOf(MockPlaceSelectionClient.class);
+          assertThat(client.enabled()).isFalse();
+        });
   }
 
   @Test
