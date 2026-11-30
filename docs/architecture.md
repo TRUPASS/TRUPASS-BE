@@ -269,7 +269,7 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 
 | 보내는 것 | 받는 것 |
 | --- | --- |
-| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(번호를 붙여 오래된 것부터 최근 5개), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수 | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
+| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수 | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
 
 - 좌표 · 주소 · 점수 · `LINK_ONLY` 근거(제목 포함) · 카카오 후기는 보내지 않는다.
 - agent(`keep_valid`)와 core(`PlaceLlmSelector.validate`)가 같은 규칙으로 한 번씩 거른다: 보낸 적 없는 key · 묶음, 앞 묶음에서 이미 고른 장소, 묶음 한도 초과, 보낸 적 없는 근거 번호, `phrases`에 없는 구절을 버리고 글자 수를 자른다. 남는 장소가 없으면 실패로 보고 점수 순으로 고른다.
@@ -279,11 +279,15 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 
 #### 공개 API와 저장 (V9)
 
-- `POST /searches/{searchId}/versions/{versionNo}/places`: 검색 쪽 `SelectedStayFinder`로 지금 고른 조합의 숙소(이름 · 좌표)와 체험 문장을 읽는다(장소 도메인이 검색 리포지토리를 직접 쓰지 않는다, 규칙 4). 숙소 좌표가 없으면 `PLACE422_2`. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센 뒤 위 흐름을 돌리고 저장한다. 수정 요청은 앞서 보낸 수정 요청에 이어 붙인다(항공 · 숙소 선택은 그대로).
+- `POST /searches/{searchId}/versions/{versionNo}/places`: 검색 쪽 `SelectedStayFinder`로 지금 고른 조합의 숙소(이름 · 좌표)와 체험 문장을 읽는다(장소 도메인이 검색 리포지토리를 직접 쓰지 않는다, 규칙 4). 숙소 좌표가 없으면 `PLACE422_2`, 장소 데이터가 없는 도시면 `PLACE422_1` · `PLACE404_1`이다. 그다음 순서로 진행한다.
+  1. 같은 검색 버전을 이미 만들고 있으면 `PLACE409_1`(Redis `place:busy:{searchVersionId}`, 2분 뒤 저절로 풀림, 내가 건 잠금만 푼다, 장애 때 통과). 두 번 누르거나 탭 두 개에서 보내도 웹 검색 · AI가 두 번 돌지 않는다.
+  2. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센다. 위의 거절은 세지 않는다.
+  3. 수정 요청을 앞서 보낸 수정 요청에 이어 붙여(항공 · 숙소 선택은 그대로) 위 흐름을 돌리고 저장한다. 실제로 쓴 수정 요청(최근 5개, 1,000자 안)을 행에 남기고 응답 `revisions`로 보여 준다.
 - `GET …/places`: 마지막 추천. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false`다.
-- 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 구절 · 선정 방식 · 안내) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
-- 표시 전용 후기는 `reviews_fetched_at`부터 `trupass.places.review-ttl`(24시간)이 지나면 `GET`에서 지우고 다시 찾는다.
-- 같은 버전에 동시에 저장해 번호가 겹치면 한 번 더 시도하고, 또 겹치면 `PLACE409_1`이다.
+- 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 적용한 수정 요청 · 구절 · 선정 방식 · 안내) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
+- 표시 전용 후기는 `reviews_expire_at`이 지나면 `GET`에서 지우고 다시 찾는다. 다시 찾을 시각은 모두 찾았으면 `trupass.places.review-ttl`(24시간) 뒤, 실패한 장소가 있으면 10분 뒤다(실패한 장소는 오래된 후기를 남기지 않고 비운다). 동시에 여러 `GET`이 와도 `UPDATE … WHERE reviews_expire_at <= now`로 차례를 잡은 요청 하나만 다시 찾고, 나머지는 저장된 후기를 그대로 보여 준다. 후기를 바꿀 때는 추천 행을 잠근다.
+- "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다.
+- 같은 버전에 동시에 저장해 추천 번호가 겹치면(잠금을 못 건 Redis 장애 때) 한 번 더 시도하고, 또 겹치면 `PLACE409_1`이다. 번호 말고 다른 무결성 오류는 그대로 둔다(제약 이름 `uk_place_recommendations_no`로 가린다).
 
 ## 4. 왜 이 구조인가
 

@@ -168,7 +168,7 @@ curl -s localhost:8080/internal/dev/place-search -H 'Content-Type: application/j
 
 | API | 설명 |
 | --- | --- |
-| `POST /searches/{searchId}/versions/{versionNo}/places` | 본문 없이 보내면 처음 추천, `{"revisionRequest": "조용한 곳 위주로"}`면 앞서 보낸 수정 요청에 이어 붙여 다시 찾는다. 웹 검색 · AI를 거쳐 10~30초 걸릴 수 있다. 하루 30번(`TRUPASS_PLACES_DAILY_LIMIT`) |
+| `POST /searches/{searchId}/versions/{versionNo}/places` | 본문 없이 보내면 처음 추천, `{"revisionRequest": "조용한 곳 위주로"}`면 앞서 보낸 수정 요청에 이어 붙여 다시 찾는다(최근 5개까지 적용). 웹 검색 · AI를 거쳐 10~30초 걸릴 수 있다. 같은 버전을 만들고 있는 중에 또 보내면 `PLACE409_1`. 하루 30번(`TRUPASS_PLACES_DAILY_LIMIT`) |
 | `GET /searches/{searchId}/versions/{versionNo}/places` | 마지막 추천. 없으면 `PLACE404_2`. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false` |
 
 ## 구글 로그인 테스트 (FE 없이)
