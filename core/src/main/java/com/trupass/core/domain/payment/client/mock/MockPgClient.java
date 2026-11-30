@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>토스처럼 authKey는 한 번만 쓸 수 있고, 다시 쓰면 거절한다.
  *
  * <p>자동결제는 폐기되지 않은 billing key를 발급받은 고객이 쓸 때만 승인한다. 금액이 {@value #REJECT_AMOUNT}원이면 카드
- * 거절(PAYMENT422_1)을 흉내 낸다. 같은 멱등 키로 다시 보내면 처음 결과를 그대로 돌려준다.
+ * 거절(PAYMENT422_1)을 흉내 낸다. 같은 멱등 키로 다시 보내면 처음 결과(승인이든 거절이든)를 그대로 돌려준다.
  */
 public class MockPgClient implements PaymentClient {
   static final String BILLING_KEY_PREFIX = "mock_bk_";
@@ -41,8 +41,8 @@ public class MockPgClient implements PaymentClient {
   /** 폐기되지 않은 billing key → 발급받은 고객 키. 토스처럼 billing key는 발급한 고객에게만 쓸 수 있다. */
   private final Map<String, String> activeBillingKeyOwners = new ConcurrentHashMap<>();
 
-  private final Map<String, PaymentClientResDTO.Approval> approvalsByIdempotencyKey =
-      new ConcurrentHashMap<>();
+  /** 멱등 키 → 처음 결과(승인 또는 거절). 같은 키로 다시 보내면 요청 내용과 관계없이 처음 결과를 돌려준다. */
+  private final Map<String, ChargeOutcome> outcomesByIdempotencyKey = new ConcurrentHashMap<>();
 
   public MockPgClient() {
     this(Clock.systemUTC());
@@ -60,24 +60,39 @@ public class MockPgClient implements PaymentClient {
   @Override
   public PaymentClientResDTO.Approval approveWithBillingKey(
       PaymentClientReqDTO.ApproveWithBillingKey request) {
-    var previous = approvalsByIdempotencyKey.get(request.idempotencyKey().value());
-    if (previous != null) {
-      return previous;
+    ChargeOutcome outcome =
+        outcomesByIdempotencyKey.computeIfAbsent(
+            request.idempotencyKey().value(), key -> charge(request));
+    if (outcome.rejection() != null) {
+      throw new GeneralException(outcome.rejection());
     }
+    return outcome.approval();
+  }
+
+  private ChargeOutcome charge(PaymentClientReqDTO.ApproveWithBillingKey request) {
     String owner = activeBillingKeyOwners.get(request.billingKey());
     if (owner == null
         || !owner.equals(request.customerKey())
         || request.amount().amount() == REJECT_AMOUNT) {
-      throw new GeneralException(PaymentErrorCode.PAYMENT_REJECTED);
+      return ChargeOutcome.rejected(PaymentErrorCode.PAYMENT_REJECTED);
     }
-    var approval =
+    return ChargeOutcome.approved(
         new PaymentClientResDTO.Approval(
             PAYMENT_ID_PREFIX + UUID.randomUUID().toString().replace("-", ""),
             request.checkoutId(),
             request.amount(),
-            clock.instant());
-    var raced = approvalsByIdempotencyKey.putIfAbsent(request.idempotencyKey().value(), approval);
-    return raced != null ? raced : approval;
+            clock.instant()));
+  }
+
+  /** 자동결제 결과. 둘 중 하나만 값이 있다. */
+  private record ChargeOutcome(PaymentClientResDTO.Approval approval, PaymentErrorCode rejection) {
+    static ChargeOutcome approved(PaymentClientResDTO.Approval approval) {
+      return new ChargeOutcome(approval, null);
+    }
+
+    static ChargeOutcome rejected(PaymentErrorCode rejection) {
+      return new ChargeOutcome(null, rejection);
+    }
   }
 
   @Override

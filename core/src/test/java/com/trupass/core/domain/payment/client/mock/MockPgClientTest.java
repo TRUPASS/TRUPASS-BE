@@ -100,6 +100,19 @@ class MockPgClientTest {
   }
 
   @Test
+  void 거절된_멱등_키로_다시_보내면_요청이_달라도_처음_거절을_돌려준다() {
+    String billingKey = issue("bln_idem_reject").billingKey();
+    assertThatThrownBy(() ->
+            client.approveWithBillingKey(charge(billingKey, MockPgClient.REJECT_AMOUNT, "idem-7")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
+
+    assertThatThrownBy(() -> client.approveWithBillingKey(charge(billingKey, 15_000, "idem-7")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
+  }
+
+  @Test
   void 다른_고객의_billing_key로는_결제하지_않는다() {
     String billingKey = issue("bln_owner").billingKey();
 
