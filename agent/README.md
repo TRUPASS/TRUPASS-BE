@@ -41,6 +41,8 @@ uv run --locked --python 3.14 uvicorn trupass_agent.main:app --env-file "$env:US
 
 기존 패키지 생성 경로 `/compose`는 제거했다. Core에서 해당 경로를 사용하는 호출자는 내부 키와 함께 `/api/v1/trips/plan`을 호출하고 응답의 `requirements`를 읽도록 변경해야 한다. `/api/v1/trips/reprice`는 입력 금액의 합계와 예산 차이를 계산한다.
 
+`POST /api/v1/places/select`(내부 키)는 core가 장소 DB에서 추린 묶음별 후보(`P1`, `P2` …)와 웹 근거 안에서 장소를 고르고 한국어 이름 · 종류 · 한 줄 이유 · 맞는 요청 구절 · 근거 번호를 낸다([프롬프트](trupass-ai/app/prompts/select_places.md)). 후보에 없는 key나 받지 않은 근거 번호는 버리고, 남는 장소가 없으면 502, LLM 키가 없거나 호출이 실패하면 503이다. LLM 순서 · 키 · 캐시는 검색 추천과 같다. 요청 · 응답 예시는 core와 같이 쓰는 `core/src/test/resources/fixtures/place/agent_place_select_*.json`이다.
+
 ```powershell
 # agent에서 실행
 uv run --locked --python 3.14 pytest -q tests trupass-ai/tests

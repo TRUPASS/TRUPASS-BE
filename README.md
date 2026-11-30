@@ -160,7 +160,16 @@ curl -s localhost:8080/internal/dev/place-search -H 'Content-Type: application/j
 }'
 ```
 
-응답의 `groups`는 화면 묶음(요청 맞춤 · 많이 찾는 명소 · 주변 음식점 · 쇼핑), `evidence`는 웹 근거, 장소의 `score`는 점수 항목이다. LLM은 아직 쓰지 않는다.
+응답의 `groups`는 화면 묶음(요청 맞춤 · 많이 찾는 명소 · 주변 음식점 · 쇼핑), `evidence`는 웹 근거, 장소의 `score`는 점수 항목이다.
+
+4. AI 장소 선정은 agent(`POST /api/v1/places/select`)가 한다. agent를 띄우고(`INTERNAL_API_KEY`는 core와 같은 값, LLM 키는 `GEMINI_API_KEY` 또는 `ANTHROPIC_API_KEYS`) 같은 요청을 보내면 `selectedBy`가 `LLM`이 되고 장소마다 한국어 이름(`nameKo`) · 종류 · 한 줄 이유가 붙는다. agent가 없거나 LLM 키가 없으면 점수 순으로 고르고(`selectedBy: RULE`) `notices`에 이유를 적는다. 요청에 `"llm": false`를 넣으면 점수 순만 본다.
+
+5. FE가 부르는 공개 API는 검색 결과에서 고른 조합의 숙소를 기준으로 한다(로그인 필요). 처음 추천과 장소 화면의 수정 요청 모두 `POST`이고, 화면을 다시 열 때는 `GET`으로 마지막 추천을 읽는다.
+
+| API | 설명 |
+| --- | --- |
+| `POST /searches/{searchId}/versions/{versionNo}/places` | 본문 없이 보내면 처음 추천, `{"revisionRequest": "조용한 곳 위주로"}`면 앞서 보낸 수정 요청에 이어 붙여 다시 찾는다. 웹 검색 · AI를 거쳐 10~30초 걸릴 수 있다. 하루 30번(`TRUPASS_PLACES_DAILY_LIMIT`) |
+| `GET /searches/{searchId}/versions/{versionNo}/places` | 마지막 추천. 없으면 `PLACE404_2`. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false` |
 
 ## 구글 로그인 테스트 (FE 없이)
 
