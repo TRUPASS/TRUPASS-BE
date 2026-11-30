@@ -1,5 +1,7 @@
 package com.trupass.core.domain.search.service;
 
+import com.trupass.core.domain.search.client.FlightSearchClient;
+import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
@@ -49,6 +51,8 @@ public class SearchQueryService {
   private final SearchFlightStayRepository flightStayRepository;
   private final SearchVersionRepository versionRepository;
   private final CityCatalog cities;
+  private final FlightSearchClient flightSearchClient;
+  private final StaySearchClient staySearchClient;
 
   public SearchQueryService(
       SearchVersionFinder finder,
@@ -58,7 +62,9 @@ public class SearchQueryService {
       SearchStayOfferRepository stayOfferRepository,
       SearchFlightStayRepository flightStayRepository,
       SearchVersionRepository versionRepository,
-      CityCatalog cities) {
+      CityCatalog cities,
+      FlightSearchClient flightSearchClient,
+      StaySearchClient staySearchClient) {
     this.finder = finder;
     this.conditionRepository = conditionRepository;
     this.combinationRepository = combinationRepository;
@@ -67,6 +73,8 @@ public class SearchQueryService {
     this.flightStayRepository = flightStayRepository;
     this.versionRepository = versionRepository;
     this.cities = cities;
+    this.flightSearchClient = flightSearchClient;
+    this.staySearchClient = staySearchClient;
   }
 
   /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
@@ -154,12 +162,12 @@ public class SearchQueryService {
   }
 
   /**
-   * 결과 화면 한 장. 항공 1–3순위와, 항공마다 그 일정에 맞춘 숙소 1–3순위. 지금 고른 조합은 {@code GET …/combination}으로 읽는다. 끝나기
-   * 전에는 항공 목록이 비어 있다(에러가 아니다).
+   * 결과 화면 한 장. 추천 항공 1–3순위와, 항공마다 그 일정에 맞춘 추천 숙소 1–3순위. 그 뒤 순위는 더보기({@code moreFlights}, {@code
+   * moreStays})로 나눠 준다. 지금 고른 조합은 {@code GET …/combination}으로 읽는다. 끝나기 전에는 항공 목록이 비어 있다(에러가 아니다).
    */
   public SearchResDTO.Offers offers(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
-    List<SearchResDTO.OfferFlight> flights =
+    List<SearchResDTO.OfferFlight> ranked =
         v.getStatus() == SearchStatus.COMPLETED
             ? rankedFlights(v.getId(), previousHotelIds(searchId, versionNo))
             : List.of();
@@ -172,9 +180,10 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         CURRENCY,
         v.getPriceCheckedAt(),
-        TripRecommendationService.DATA_NOTICE,
+        SearchResponseMapper.dataNotice(ranked),
         v.getNotices(),
-        flights);
+        ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
+        ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList());
   }
 
   /** 결과 화면 오른쪽 검색 기록. 최신 버전부터. */
@@ -192,7 +201,9 @@ public class SearchQueryService {
   }
 
   /**
-   * @param previousHotelIds 앞 버전 결과에 있던 호텔 id. 첫 검색이면 null.
+   * 순위가 있는 항공 전부(추천과 더보기). 항공마다 숙소는 추천({@code stays})과 더보기({@code moreStays})로 나눈다.
+   *
+   * @param previousHotelIds 앞 버전 추천에 있던 호텔 id. 첫 검색이면 null.
    */
   private List<SearchResDTO.OfferFlight> rankedFlights(
       Long versionId, Set<String> previousHotelIds) {
@@ -202,19 +213,31 @@ public class SearchQueryService {
     Map<Long, List<SearchFlightStay>> linksByFlight = linksByFlight(versionId);
     Map<Long, SearchStayOffer> staysById = linkedStays(linksByFlight);
     return flights.stream()
-        .map(flight ->
-            SearchResponseMapper.offerFlight(
-                flight,
-                linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
-                    .filter(link -> staysById.containsKey(link.getStayOfferId()))
-                    .map(link ->
-                        SearchResponseMapper.offerStay(
-                            link, staysById.get(link.getStayOfferId()), previousHotelIds))
-                    .toList()))
+        .map(flight -> {
+          List<SearchResDTO.OfferStay> stays =
+              linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
+                  .filter(link -> staysById.containsKey(link.getStayOfferId()))
+                  .map(link ->
+                      SearchResponseMapper.offerStay(
+                          flight.getResultRank(),
+                          link,
+                          staysById.get(link.getStayOfferId()),
+                          previousHotelIds))
+                  .toList();
+          return SearchResponseMapper.offerFlight(
+              flight,
+              stays.stream().filter(stay -> stay.rank() <= ResultRanker.STAY_RANKS).toList(),
+              stays.stream().filter(stay -> stay.rank() > ResultRanker.STAY_RANKS).toList());
+        })
         .toList();
   }
 
-  /** 앞의 가장 가까운 끝난 버전 결과 화면에 보였던 호텔 id. 앞 버전이 실패했으면 그 앞 버전과 비교한다. 첫 검색이거나 끝난 앞 버전이 없으면 null. */
+  /**
+   * 앞의 가장 가까운 끝난 버전에서 추천으로 보였던 호텔 id(추천 항공 1–3순위의 추천 숙소 1–3순위). 앞 버전이 실패했으면 그 앞 버전과 비교한다. 첫 검색이거나
+   * 끝난 앞 버전이 없으면 null.
+   *
+   * <p>더보기 숙소는 넣지 않는다. 더보기까지 넣으면 앞 버전에서 넘겨 볼 수 있던 호텔이 수십 곳이라 새 버전 추천이 거의 다 "새 호텔 아님"이 된다.
+   */
   private Set<String> previousHotelIds(Long searchId, int versionNo) {
     if (versionNo <= 1) {
       return null;
@@ -223,11 +246,31 @@ public class SearchQueryService {
         .filter(v -> v.getVersionNo() < versionNo)
         .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
         .findFirst()
-        .map(previous ->
-            linkedStays(linksByFlight(previous.getId())).values().stream()
-                .map(SearchStayOffer::getHotelId)
-                .collect(Collectors.toSet()))
+        .map(previous -> recommendedHotelIds(previous.getId()))
         .orElse(null);
+  }
+
+  private Set<String> recommendedHotelIds(Long versionId) {
+    Set<Long> recommendedFlightIds =
+        flightOfferRepository
+            .findBySearchVersionIdAndResultRankNotNullOrderByResultRankAsc(versionId)
+            .stream()
+            .filter(flight -> flight.getResultRank() <= ResultRanker.FLIGHT_RANKS)
+            .map(SearchFlightOffer::getId)
+            .collect(Collectors.toSet());
+    Map<Long, List<SearchFlightStay>> recommendedLinks =
+        linksByFlight(versionId).entrySet().stream()
+            .filter(entry -> recommendedFlightIds.contains(entry.getKey()))
+            .collect(
+                Collectors.toMap(
+                    Map.Entry::getKey,
+                    entry ->
+                        entry.getValue().stream()
+                            .filter(link -> link.getStayRank() <= ResultRanker.STAY_RANKS)
+                            .toList()));
+    return linkedStays(recommendedLinks).values().stream()
+        .map(SearchStayOffer::getHotelId)
+        .collect(Collectors.toSet());
   }
 
   private Map<Long, List<SearchFlightStay>> linksByFlight(Long versionId) {
@@ -249,14 +292,17 @@ public class SearchQueryService {
         .collect(Collectors.toMap(SearchStayOffer::getId, Function.identity()));
   }
 
-  /** 지금 단계에서 기다리는 출처. 항공과 숙소는 동시에 찾지만 화면은 한 단계씩 보여 준다. */
-  private static List<String> providerNames(SearchVersion v) {
+  /**
+   * 지금 단계에서 기다리는 출처. 항공과 숙소는 동시에 찾지만 화면은 한 단계씩 보여 준다. 이름은 켜져 있는 검색 클라이언트가 알려 준다(예: 기본 설정이면
+   * "Duffel(테스트)", Kiwi.com을 켜면 "Kiwi.com"도).
+   */
+  private List<String> providerNames(SearchVersion v) {
     if (!v.isInProgress()) {
       return List.of();
     }
     return switch (v.getProgressStep()) {
-      case FLIGHT -> List.of("Duffel(테스트)");
-      case STAY -> List.of("LiteAPI(샌드박스)");
+      case FLIGHT -> flightSearchClient.providerNames();
+      case STAY -> staySearchClient.providerNames();
       case PARSING, SUMMARY -> List.of();
     };
   }

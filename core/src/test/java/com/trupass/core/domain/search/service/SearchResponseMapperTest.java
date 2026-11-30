@@ -3,10 +3,18 @@ package com.trupass.core.domain.search.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
+import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class SearchResponseMapperTest {
@@ -55,7 +63,72 @@ class SearchResponseMapperTest {
         .isEqualTo("Duffel");
     assertThat(SearchResponseMapper.sourceName(LiteApiStaySearchClient.SOURCE))
         .isEqualTo("LiteAPI");
+    assertThat(SearchResponseMapper.sourceName(KiwiFlightSearchClient.SOURCE))
+        .isEqualTo("Kiwi.com");
+    assertThat(SearchResponseMapper.sourceName(MyRealTripFlightSearchClient.SOURCE))
+        .isEqualTo("마이리얼트립");
+    assertThat(SearchResponseMapper.sourceName(MyRealTripStaySearchClient.SOURCE))
+        .isEqualTo("마이리얼트립");
     assertThat(SearchResponseMapper.sourceName("OTHER")).isEqualTo("OTHER");
+    assertThat(SearchResponseMapper.sourceName(null)).isNull();
+  }
+
+  @Test
+  void 데이터_안내는_테스트_샌드박스_요금뿐이면_기존_문장_그대로다() {
+    var flights =
+        List.of(
+            offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of(offerStay("LiteAPI"))));
+
+    assertThat(SearchResponseMapper.dataNotice(flights))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE);
+    assertThat(SearchResponseMapper.dataNotice(List.of()))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE);
+  }
+
+  @Test
+  void 다른_출처_요금이_섞이면_출처_이름을_한_번씩_이름순으로_덧붙인다() {
+    // 마이리얼트립은 더보기 숙소에만 있다. 더보기까지 본다.
+    var flights =
+        List.of(
+            offerFlight("Kiwi.com", List.of(offerStay("LiteAPI")), List.of(offerStay("마이리얼트립"))),
+            offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()),
+            offerFlight("Kiwi.com", List.of(), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(flights))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE + " Kiwi.com·마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void 데이터_안내는_결과에_든_출처만_말한다() {
+    // Duffel 이 실패해 항공은 모두 Kiwi.com 요금이고 숙소는 LiteAPI 요금
+    var kiwiFlights =
+        List.of(
+            offerFlight("Kiwi.com", List.of(offerStay("LiteAPI")), List.of(offerStay("LiteAPI"))));
+    // LiteAPI 가 실패해 숙소는 모두 마이리얼트립 요금
+    var myRealTripStays = List.of(offerFlight("Duffel", List.of(offerStay("마이리얼트립")), List.of()));
+    // 항공 · 숙소 모두 마이리얼트립 요금
+    var myRealTripOnly = List.of(offerFlight("마이리얼트립", List.of(offerStay("마이리얼트립")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(kiwiFlights))
+        .isEqualTo("숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다. Kiwi.com 요금은 조회 시점의 참고 가격입니다.");
+    assertThat(SearchResponseMapper.dataNotice(myRealTripStays))
+        .isEqualTo("항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다. 마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+    assertThat(SearchResponseMapper.dataNotice(myRealTripOnly))
+        .isEqualTo("마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void 새_호텔_표시는_추천_자리에서만_판단하고_더보기와_첫_검색은_null이다() {
+    SearchStayOffer lp1 = stay("RO", "Room Only");
+
+    // 추천 자리(항공 1–3순위의 숙소 1–3순위): 앞 버전 추천에 없던 호텔이면 true
+    assertThat(SearchResponseMapper.offerStay(1, link(3), lp1, Set.of("lp9")).isNew()).isTrue();
+    assertThat(SearchResponseMapper.offerStay(3, link(1), lp1, Set.of("lp1")).isNew()).isFalse();
+    // 더보기 숙소(4순위부터)와 더보기 항공(4순위부터)의 숙소는 앞 버전 추천과 비교하지 않는다
+    assertThat(SearchResponseMapper.offerStay(1, link(4), lp1, Set.of("lp9")).isNew()).isNull();
+    assertThat(SearchResponseMapper.offerStay(4, link(1), lp1, Set.of("lp9")).isNew()).isNull();
+    // 첫 검색
+    assertThat(SearchResponseMapper.offerStay(1, link(1), lp1, null).isNew()).isNull();
   }
 
   @Test
@@ -72,6 +145,61 @@ class SearchResponseMapperTest {
     assertThat(SearchResponseMapper.cancelPolicy(true, null)).isNull();
     assertThat(SearchResponseMapper.cancelPolicy(false, until)).isNull();
     assertThat(SearchResponseMapper.cancelPolicy(null, until)).isNull();
+  }
+
+  /** 데이터 안내에 쓰는 출처만 채운 항공. */
+  private static SearchResDTO.OfferFlight offerFlight(
+      String source, List<SearchResDTO.OfferStay> stays, List<SearchResDTO.OfferStay> moreStays) {
+    return new SearchResDTO.OfferFlight(
+        1,
+        1L,
+        source,
+        "KE",
+        "대한항공",
+        "economy",
+        2,
+        1_000_000L,
+        null,
+        null,
+        List.of(),
+        null,
+        null,
+        null,
+        stays,
+        List.of(),
+        moreStays);
+  }
+
+  /** 데이터 안내에 쓰는 출처만 채운 숙소. */
+  private static SearchResDTO.OfferStay offerStay(String source) {
+    return new SearchResDTO.OfferStay(
+        1,
+        1L,
+        source,
+        "h1",
+        "Hotel h1",
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        LocalDate.of(2026, 12, 25),
+        LocalDate.of(2027, 1, 1),
+        7,
+        700_000L,
+        null,
+        null,
+        List.of(),
+        List.of());
+  }
+
+  /** 항공 하나에 붙인 {@code stayRank}순위 숙소 연결. */
+  private static SearchFlightStay link(int stayRank) {
+    return new SearchFlightStay(1L, 1L, 1L, stayRank, null);
   }
 
   private static SearchStayOffer stay(String boardType, String boardName) {

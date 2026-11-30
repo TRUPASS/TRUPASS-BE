@@ -32,18 +32,27 @@ import org.springframework.web.client.RestClientResponseException;
  *
  * <ol>
  *   <li>{@code POST /air/offer_requests?return_offers=false}: 검색을 만들고 id만 받는다.
- *   <li>{@code GET /air/offers?offer_request_id=…&sort=total_amount}: 싼 순서로 offer 한 페이지(최대 100개)를
- *       받는다.
+ *   <li>{@code GET /air/offers?offer_request_id=…&sort=total_amount}: 싼 순서로 offer 한 페이지(최대 {@value
+ *       #PAGE_SIZE}개)를 받는다.
  * </ol>
  *
  * <p>한 번에 offer까지 받으면 응답이 수 MB이고 정렬도 안 돼 있어서 나눴다. 주문(order)은 만들지 않는다. 테스트 토큰({@code duffel_test_})만
  * 받고, 다른 토큰이면 애플리케이션이 뜨지 않는다. live 토큰은 실제 돈이 나간다.
+ *
+ * <p>구간마다 편명 항공사({@code marketing_carrier})와 운항 항공사({@code operating_carrier})를 함께 넘긴다. 판매
+ * 항공사({@code owner})는 표 값을 받는 회사라 실제로 타는 비행기와 다를 수 있다(예: Hahn Air가 파는 제주항공 편).
  */
 public class DuffelFlightSearchClient implements FlightSearchClient {
   public static final String SOURCE = "DUFFEL_TEST";
   private static final String TEST_TOKEN_PREFIX = "duffel_test_";
   private static final int SUPPLIER_TIMEOUT_MS = 15_000;
-  private static final int PAGE_SIZE = 100;
+
+  /**
+   * 한 번에 받는 offer 수. Duffel 최대값이다. 싼 순서로 받기 때문에 100개면 저가 항공사의 같은 운임 편만 차서 대형 항공사·다른 시간대 편이 잘렸다. 결과
+   * 화면이 추천 3건과 더보기 10건을 서로 다른 편으로 채울 수 있게 넉넉히 받는다.
+   */
+  static final int PAGE_SIZE = 200;
+
   private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
   private static final Logger log = LoggerFactory.getLogger(DuffelFlightSearchClient.class);
 
@@ -65,6 +74,11 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
                 .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
                 .build()
             : restClient;
+  }
+
+  @Override
+  public List<String> providerNames() {
+    return List.of("Duffel(테스트)");
   }
 
   @Override
@@ -206,17 +220,7 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
 
   private static SearchClientResDTO.FlightSlice toSlice(Slice slice) {
     List<SearchClientResDTO.FlightSegment> segments =
-        slice.segments().stream()
-            .map(segment ->
-                new SearchClientResDTO.FlightSegment(
-                    segment.marketingCarrier().iataCode()
-                        + stripLeadingZeros(segment.marketingCarrierFlightNumber()),
-                    segment.marketingCarrier().name(),
-                    segment.origin().iataCode(),
-                    segment.destination().iataCode(),
-                    LocalDateTime.parse(segment.departingAt()),
-                    LocalDateTime.parse(segment.arrivingAt())))
-            .toList();
+        slice.segments().stream().map(DuffelFlightSearchClient::toSegment).toList();
     return new SearchClientResDTO.FlightSlice(
         slice.origin().iataCode(),
         slice.destination().iataCode(),
@@ -224,6 +228,25 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
         segments.getLast().arrivingAt(),
         slice.duration() == null ? null : Duration.parse(slice.duration()),
         segments);
+  }
+
+  /**
+   * 편명은 편명 항공사 코드 + 편명이다(공동운항이면 판매용 편명, 예: 대한항공이 띄우는 {@code JL5256}). 운항 항공사를 주지 않으면 {@code null}로
+   * 두고, 그때는 편명 항공사가 운항한다고 본다.
+   */
+  private static SearchClientResDTO.FlightSegment toSegment(Segment segment) {
+    Airline operating = segment.operatingCarrier();
+    return new SearchClientResDTO.FlightSegment(
+        segment.marketingCarrier().iataCode()
+            + stripLeadingZeros(segment.marketingCarrierFlightNumber()),
+        segment.marketingCarrier().iataCode(),
+        segment.marketingCarrier().name(),
+        operating == null ? null : operating.iataCode(),
+        operating == null ? null : operating.name(),
+        segment.origin().iataCode(),
+        segment.destination().iataCode(),
+        LocalDateTime.parse(segment.departingAt()),
+        LocalDateTime.parse(segment.arrivingAt()));
   }
 
   /** {@code "0862"} → {@code "862"}. 전부 0이면 {@code "0"}. */
@@ -299,6 +322,7 @@ public class DuffelFlightSearchClient implements FlightSearchClient {
       @JsonProperty("arriving_at") String arrivingAt,
       @JsonProperty("marketing_carrier") Airline marketingCarrier,
       @JsonProperty("marketing_carrier_flight_number") String marketingCarrierFlightNumber,
+      @JsonProperty("operating_carrier") Airline operatingCarrier,
       Place origin,
       Place destination,
       List<SegmentPassenger> passengers) {}

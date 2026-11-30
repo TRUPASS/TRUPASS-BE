@@ -1,0 +1,219 @@
+{
+ "jsonrpc": "2.0",
+ "id": 1,
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"query\": \"CJU → NRT on 20/01/2027, returning 23/01/2027, 1 adult\",\n  \"currency\": \"KRW\",\n  \"passengers\": {\n    \"adults\": 1,\n    \"children\": 0,\n    \"infants\": 0\n  },\n  \"resultsCount\": 2,\n  \"itineraries\": [\n    {\n      \"id\": \"1efb209f516600005ae4f8f1_0|209f0993516900002ed43e76_0|255b1efb51690000e9914157_0\",\n      \"tripType\": \"return\",\n      \"price\": 428375.0001,\n      \"priceFormatted\": \"428375 KRW\",\n      \"totalDurationSeconds\": 42900,\n      \"bookingUrl\": \"https://kiwi.com/u/tqqms8bxgm\",\n      \"imageId\": \"tokyo_jp\",\n      \"baggage\": {\n        \"personalItem\": 0,\n        \"cabinBag\": 1,\n        \"checkedBag\": 0\n      },\n      \"outbound\": {\n        \"from\": \"CJU\",\n        \"to\": \"NRT\",\n        \"departureTime\": \"2027-01-20T11:15:00\",\n        \"arrivalTime\": \"2027-01-20T13:40:00\",\n        \"durationSeconds\": 8700,\n        \"stops\": 0,\n        \"route\": [\n          \"CJU\",\n          \"NRT\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"CJU\",\n            \"to\": \"NRT\",\n            \"fromCity\": \"제주시\",\n            \"toCity\": \"도쿄\",\n            \"fromName\": \"제주국제공항\",\n            \"toName\": \"나리타 국제공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"일본\",\n            \"departureTime\": \"2027-01-20T11:15:00\",\n            \"arrivalTime\": \"2027-01-20T13:40:00\",\n            \"durationSeconds\": 8700,\n            \"carrier\": \"KE\",\n            \"carrierName\": \"Korean Air\",\n            \"flightNumber\": \"KE2125\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      },\n      \"inbound\": {\n        \"from\": \"NRT\",\n        \"to\": \"CJU\",\n        \"departureTime\": \"2027-01-23T10:55:00\",\n        \"arrivalTime\": \"2027-01-23T20:25:00\",\n        \"durationSeconds\": 34200,\n        \"stops\": 1,\n        \"route\": [\n          \"NRT\",\n          \"ICN\",\n          \"CJU\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"NRT\",\n            \"to\": \"ICN\",\n            \"fromCity\": \"도쿄\",\n            \"toCity\": \"서울\",\n            \"fromName\": \"나리타 국제공항\",\n            \"toName\": \"인천국제공항\",\n            \"fromCountry\": \"일본\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T10:55:00\",\n            \"arrivalTime\": \"2027-01-23T13:35:00\",\n            \"durationSeconds\": 9600,\n            \"carrier\": \"ZG\",\n            \"carrierName\": \"ZIPAIR\",\n            \"flightNumber\": \"ZG43\",\n            \"cabinClass\": \"Economy\"\n          },\n          {\n            \"from\": \"GMP\",\n            \"to\": \"CJU\",\n            \"fromCity\": \"서울\",\n            \"toCity\": \"제주시\",\n            \"fromName\": \"김포국제공항\",\n            \"toName\": \"제주국제공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T19:10:00\",\n            \"arrivalTime\": \"2027-01-23T20:25:00\",\n            \"durationSeconds\": 4500,\n            \"carrier\": \"WE\",\n            \"carrierName\": \"Parata Air\",\n            \"flightNumber\": \"WE6503\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      }\n    },\n    {\n      \"id\": \"1efb209f516600005ae4f8f1_0|209f099351690000fc29e21a_0|255b1efb516900001a252b82_0\",\n      \"tripType\": \"return\",\n      \"price\": 446286.9994,\n      \"priceFormatted\": \"446287 KRW\",\n      \"totalDurationSeconds\": 39900,\n      \"bookingUrl\": \"https://kiwi.com/u/92rxh5pdgs\",\n      \"imageId\": \"tokyo_jp\",\n      \"baggage\": {\n        \"personalItem\": 0,\n        \"cabinBag\": 1,\n        \"checkedBag\": 1\n      },\n      \"outbound\": {\n        \"from\": \"CJU\",\n        \"to\": \"NRT\",\n        \"departureTime\": \"2027-01-20T11:15:00\",\n        \"arrivalTime\": \"2027-01-20T13:40:00\",\n        \"durationSeconds\": 8700,\n        \"stops\": 0,\n        \"route\": [\n          \"CJU\",\n          \"NRT\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"CJU\",\n            \"to\": \"NRT\",\n            \"fromCity\": \"제주시\",\n            \"toCity\": \"도쿄\",\n            \"fromName\": \"제주국제공항\",\n            \"toName\": \"나리타 국제공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"일본\",\n            \"departureTime\": \"2027-01-20T11:15:00\",\n            \"arrivalTime\": \"2027-01-20T13:40:00\",\n            \"durationSeconds\": 8700,\n            \"carrier\": \"KE\",\n            \"carrierName\": \"Korean Air\",\n            \"flightNumber\": \"KE2125\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      },\n      \"inbound\": {\n        \"from\": \"NRT\",\n        \"to\": \"CJU\",\n        \"departureTime\": \"2027-01-23T12:30:00\",\n        \"arrivalTime\": \"2027-01-23T21:10:00\",\n        \"durationSeconds\": 31200,\n        \"stops\": 1,\n        \"route\": [\n          \"NRT\",\n          \"ICN\",\n          \"CJU\"\n        ],\n        \"cabinClass\": \"Economy\",\n        \"segments\": [\n          {\n            \"from\": \"NRT\",\n            \"to\": \"ICN\",\n            \"fromCity\": \"도쿄\",\n            \"toCity\": \"서울\",\n            \"fromName\": \"나리타 국제공항\",\n            \"toName\": \"인천국제공항\",\n            \"fromCountry\": \"일본\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T12:30:00\",\n            \"arrivalTime\": \"2027-01-23T15:20:00\",\n            \"durationSeconds\": 10200,\n            \"carrier\": \"YP\",\n            \"carrierName\": \"Air Premia\",\n            \"flightNumber\": \"YP732\",\n            \"cabinClass\": \"Economy\"\n          },\n          {\n            \"from\": \"GMP\",\n            \"to\": \"CJU\",\n            \"fromCity\": \"서울\",\n            \"toCity\": \"제주시\",\n            \"fromName\": \"김포국제공항\",\n            \"toName\": \"제주국제공항\",\n            \"fromCountry\": \"대한민국\",\n            \"toCountry\": \"대한민국\",\n            \"departureTime\": \"2027-01-23T19:55:00\",\n            \"arrivalTime\": \"2027-01-23T21:10:00\",\n            \"durationSeconds\": 4500,\n            \"carrier\": \"ZE\",\n            \"carrierName\": \"Eastar Jet\",\n            \"flightNumber\": \"ZE225\",\n            \"cabinClass\": \"Economy\"\n          }\n        ]\n      }\n    }\n  ],\n  \"searchTimeMs\": 1775,\n  \"error\": null\n}"
+   }
+  ],
+  "isError": false,
+  "structuredContent": {
+   "query": "CJU → NRT on 20/01/2027, returning 23/01/2027, 1 adult",
+   "currency": "KRW",
+   "passengers": {
+    "adults": 1,
+    "children": 0,
+    "infants": 0
+   },
+   "resultsCount": 2,
+   "itineraries": [
+    {
+     "id": "1efb209f516600005ae4f8f1_0|209f0993516900002ed43e76_0|255b1efb51690000e9914157_0",
+     "tripType": "return",
+     "price": 428375.0001,
+     "priceFormatted": "428375 KRW",
+     "totalDurationSeconds": 42900,
+     "bookingUrl": "https://kiwi.com/u/tqqms8bxgm",
+     "imageId": "tokyo_jp",
+     "baggage": {
+      "personalItem": 0,
+      "cabinBag": 1,
+      "checkedBag": 0
+     },
+     "outbound": {
+      "from": "CJU",
+      "to": "NRT",
+      "departureTime": "2027-01-20T11:15:00",
+      "arrivalTime": "2027-01-20T13:40:00",
+      "durationSeconds": 8700,
+      "stops": 0,
+      "route": [
+       "CJU",
+       "NRT"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "CJU",
+        "to": "NRT",
+        "fromCity": "제주시",
+        "toCity": "도쿄",
+        "fromName": "제주국제공항",
+        "toName": "나리타 국제공항",
+        "fromCountry": "대한민국",
+        "toCountry": "일본",
+        "departureTime": "2027-01-20T11:15:00",
+        "arrivalTime": "2027-01-20T13:40:00",
+        "durationSeconds": 8700,
+        "carrier": "KE",
+        "carrierName": "Korean Air",
+        "flightNumber": "KE2125",
+        "cabinClass": "Economy"
+       }
+      ]
+     },
+     "inbound": {
+      "from": "NRT",
+      "to": "CJU",
+      "departureTime": "2027-01-23T10:55:00",
+      "arrivalTime": "2027-01-23T20:25:00",
+      "durationSeconds": 34200,
+      "stops": 1,
+      "route": [
+       "NRT",
+       "ICN",
+       "CJU"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "NRT",
+        "to": "ICN",
+        "fromCity": "도쿄",
+        "toCity": "서울",
+        "fromName": "나리타 국제공항",
+        "toName": "인천국제공항",
+        "fromCountry": "일본",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T10:55:00",
+        "arrivalTime": "2027-01-23T13:35:00",
+        "durationSeconds": 9600,
+        "carrier": "ZG",
+        "carrierName": "ZIPAIR",
+        "flightNumber": "ZG43",
+        "cabinClass": "Economy"
+       },
+       {
+        "from": "GMP",
+        "to": "CJU",
+        "fromCity": "서울",
+        "toCity": "제주시",
+        "fromName": "김포국제공항",
+        "toName": "제주국제공항",
+        "fromCountry": "대한민국",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T19:10:00",
+        "arrivalTime": "2027-01-23T20:25:00",
+        "durationSeconds": 4500,
+        "carrier": "WE",
+        "carrierName": "Parata Air",
+        "flightNumber": "WE6503",
+        "cabinClass": "Economy"
+       }
+      ]
+     }
+    },
+    {
+     "id": "1efb209f516600005ae4f8f1_0|209f099351690000fc29e21a_0|255b1efb516900001a252b82_0",
+     "tripType": "return",
+     "price": 446286.9994,
+     "priceFormatted": "446287 KRW",
+     "totalDurationSeconds": 39900,
+     "bookingUrl": "https://kiwi.com/u/92rxh5pdgs",
+     "imageId": "tokyo_jp",
+     "baggage": {
+      "personalItem": 0,
+      "cabinBag": 1,
+      "checkedBag": 1
+     },
+     "outbound": {
+      "from": "CJU",
+      "to": "NRT",
+      "departureTime": "2027-01-20T11:15:00",
+      "arrivalTime": "2027-01-20T13:40:00",
+      "durationSeconds": 8700,
+      "stops": 0,
+      "route": [
+       "CJU",
+       "NRT"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "CJU",
+        "to": "NRT",
+        "fromCity": "제주시",
+        "toCity": "도쿄",
+        "fromName": "제주국제공항",
+        "toName": "나리타 국제공항",
+        "fromCountry": "대한민국",
+        "toCountry": "일본",
+        "departureTime": "2027-01-20T11:15:00",
+        "arrivalTime": "2027-01-20T13:40:00",
+        "durationSeconds": 8700,
+        "carrier": "KE",
+        "carrierName": "Korean Air",
+        "flightNumber": "KE2125",
+        "cabinClass": "Economy"
+       }
+      ]
+     },
+     "inbound": {
+      "from": "NRT",
+      "to": "CJU",
+      "departureTime": "2027-01-23T12:30:00",
+      "arrivalTime": "2027-01-23T21:10:00",
+      "durationSeconds": 31200,
+      "stops": 1,
+      "route": [
+       "NRT",
+       "ICN",
+       "CJU"
+      ],
+      "cabinClass": "Economy",
+      "segments": [
+       {
+        "from": "NRT",
+        "to": "ICN",
+        "fromCity": "도쿄",
+        "toCity": "서울",
+        "fromName": "나리타 국제공항",
+        "toName": "인천국제공항",
+        "fromCountry": "일본",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T12:30:00",
+        "arrivalTime": "2027-01-23T15:20:00",
+        "durationSeconds": 10200,
+        "carrier": "YP",
+        "carrierName": "Air Premia",
+        "flightNumber": "YP732",
+        "cabinClass": "Economy"
+       },
+       {
+        "from": "GMP",
+        "to": "CJU",
+        "fromCity": "서울",
+        "toCity": "제주시",
+        "fromName": "김포국제공항",
+        "toName": "제주국제공항",
+        "fromCountry": "대한민국",
+        "toCountry": "대한민국",
+        "departureTime": "2027-01-23T19:55:00",
+        "arrivalTime": "2027-01-23T21:10:00",
+        "durationSeconds": 4500,
+        "carrier": "ZE",
+        "carrierName": "Eastar Jet",
+        "flightNumber": "ZE225",
+        "cabinClass": "Economy"
+       }
+      ]
+     }
+    }
+   ],
+   "searchTimeMs": 1775,
+   "error": null
+  }
+ }
+}
