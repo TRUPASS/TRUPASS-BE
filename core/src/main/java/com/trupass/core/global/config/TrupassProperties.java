@@ -23,6 +23,7 @@ public record TrupassProperties(
     @DefaultValue Auth auth,
     @DefaultValue Search search,
     @DefaultValue Places places,
+    @DefaultValue Payment payment,
     @DefaultValue Crypto crypto) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
@@ -179,6 +180,20 @@ public record TrupassProperties(
    */
   public record LinkPreview(
       @DefaultValue("3s") Duration readTimeout, @DefaultValue("262144") int maxBytes) {}
+
+  /** 사용자 결제(PG). {@code clients.payment=toss}일 때만 쓴다. */
+  public record Payment(@DefaultValue Toss toss) {}
+
+  /**
+   * 토스페이먼츠 API 개별 연동 키(자동결제는 결제위젯 키 {@code test_gsk_}로는 안 된다). 지금은 테스트 키({@code test_sk_})만 받는다.
+   * 자동결제 라이브는 토스 추가 심사·계약이 끝난 뒤 연다.
+   *
+   * @param readTimeout 토스 문서 기준 자동결제 승인은 최대 60초가 걸린다. 그보다 조금 길게 둔다.
+   */
+  public record Toss(
+      @DefaultValue("https://api.tosspayments.com") String baseUrl,
+      @DefaultValue("") String secretKey,
+      @DefaultValue("65s") Duration readTimeout) {}
 
   /** 로그인·토큰 설정. */
   public record Auth(@DefaultValue Google google, @DefaultValue Jwt jwt) {}
