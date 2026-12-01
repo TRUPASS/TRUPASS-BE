@@ -8,6 +8,7 @@ import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
+import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
@@ -109,6 +110,29 @@ class SearchResponseMapperTest {
 
     assertThat(SearchResponseMapper.dataNotice(flights))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " Ignav 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void 구글_호텔_요금이_섞이면_참고_가격이라고_덧붙인다() {
+    assertThat(SearchResponseMapper.sourceName(SerpApiStaySearchClient.SOURCE))
+        .isEqualTo("Google Hotels(SerpApi)");
+    // 숙소가 LiteAPI 와 Google Hotels(SerpApi) 로 섞인 경우
+    var mixed =
+        List.of(
+            offerFlight(
+                "Duffel",
+                List.of(offerStay("LiteAPI"), offerStay("Google Hotels(SerpApi)")),
+                List.of()));
+    // LiteAPI 가 실패해 숙소는 모두 Google Hotels(SerpApi) 요금
+    var serpOnlyStays =
+        List.of(offerFlight("Duffel", List.of(offerStay("Google Hotels(SerpApi)")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(mixed))
+        .isEqualTo(
+            TripRecommendationService.DATA_NOTICE + " Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
+    assertThat(SearchResponseMapper.dataNotice(serpOnlyStays))
+        .isEqualTo(
+            "항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다. Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
   }
 
   @Test

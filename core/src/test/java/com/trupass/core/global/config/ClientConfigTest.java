@@ -209,6 +209,77 @@ class ClientConfigTest {
   }
 
   @Test
+  void SerpApi를_켜고_키가_있으면_숙소_검색에_더한다() {
+    SearchProviderCallRepository repo = mock(SearchProviderCallRepository.class);
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.serpapi.enabled=true", "trupass.search.serpapi.api-key=test-key")
+        .run(context -> {
+          StaySearchClient stays = context.getBean(StaySearchClient.class);
+          assertThat(stays).isInstanceOf(CompositeStaySearchClient.class);
+          assertThat(stays.providerNames())
+              .containsExactly("LiteAPI(샌드박스)", "Google Hotels(SerpApi)");
+          // 항공은 그대로 Duffel 하나다
+          assertThat(context.getBean(FlightSearchClient.class))
+              .isInstanceOf(DuffelFlightSearchClient.class);
+        });
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.myrealtrip.enabled=true",
+            "trupass.search.serpapi.enabled=true",
+            "trupass.search.serpapi.api-key=test-key")
+        .run(context ->
+            assertThat(context.getBean(StaySearchClient.class).providerNames())
+                .containsExactly("LiteAPI(샌드박스)", "마이리얼트립", "Google Hotels(SerpApi)"));
+
+    // 정책은 SerpApi만 켠 구성에서 확인한다. LiteAPI는 키가 없어 부르지 않고(SEARCH_NOT_CONFIGURED),
+    // SerpApi는 저장소(mock)가 한도를 주지 않아 부르지 않는다.
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.serpapi.enabled=true",
+            "trupass.search.serpapi.api-key=test-key",
+            "trupass.search.serpapi.base-url=https://serpapi.test")
+        .run(context -> {
+          StaySearchClient stays = context.getBean(StaySearchClient.class);
+          assertThatThrownBy(() ->
+                  stays.search(
+                      new SearchClientReqDTO.Stay(
+                          "Tokyo",
+                          "JP",
+                          LocalDate.of(2026, 12, 30),
+                          LocalDate.of(2027, 1, 2),
+                          1,
+                          null,
+                          20,
+                          true)))
+              .isInstanceOf(GeneralException.class);
+        });
+
+    ArgumentCaptor<SearchProviderCallRepository.Policy> policy =
+        ArgumentCaptor.forClass(SearchProviderCallRepository.Policy.class);
+    verify(repo).reserve(policy.capture());
+    assertThat(policy.getValue())
+        .isEqualTo(
+            new SearchProviderCallRepository.Policy(
+                "serpapi", Duration.ofHours(12), Integer.MAX_VALUE, 200, 30, 15));
+  }
+
+  @Test
+  void SerpApi를_켜도_키가_없으면_더하지_않는다() {
+    runner
+        .withPropertyValues(
+            "trupass.search.myrealtrip.enabled=true", "trupass.search.serpapi.enabled=true")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(StaySearchClient.class).providerNames())
+              .containsExactly("LiteAPI(샌드박스)", "마이리얼트립");
+        });
+  }
+
+  @Test
   void 유료_공급사를_켰는데_저장소가_없으면_뜨지_않는다() {
     runner
         .withPropertyValues(
