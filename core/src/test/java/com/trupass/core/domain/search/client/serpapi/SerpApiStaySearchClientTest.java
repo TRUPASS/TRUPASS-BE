@@ -59,7 +59,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * SerpApi 문서 예시(Google Hotels, Bali)와 그 예시를 원화로 바꾼 합성 데이터로 요청 모양·매핑·오류 처리를 확인한다. synthetic이 붙은 픽스처,
- * 테스트 안에서 고친 숙소, 오류·빈 결과·상세 응답 본문은 모두 합성 데이터다.
+ * 테스트 안에서 고친 숙소, 오류·빈 결과·상세 응답 본문은 모두 합성 데이터다. live가 붙은 픽스처는 2026-12 실제 응답(gl=kr, 도쿄)에서 숙소 세 곳만 남기고
+ * 줄인 것이다.
  */
 class SerpApiStaySearchClientTest {
   private static final String BASE = "https://serpapi.test";
@@ -67,6 +68,7 @@ class SerpApiStaySearchClientTest {
   private static final String USD_DOCS = "fixtures/serpapi/google_hotels_bali_usd.json";
   private static final String KRW_SYNTHETIC =
       "fixtures/serpapi/google_hotels_bali_krw_synthetic.json";
+  private static final String KRW_LIVE = "fixtures/serpapi/google_hotels_tokyo_krw_live.json";
   private static final String RIMBA_TOKEN = "ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ";
   private static final String TANADEWA_TOKEN = "ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB";
   private static final String EMPTY =
@@ -152,6 +154,7 @@ class SerpApiStaySearchClientTest {
     ObjectNode rate = (ObjectNode) property.get("total_rate");
     if (total == null) {
       rate.remove("extracted_after_taxes_fees");
+      rate.remove("extracted_lowest");
     } else if (total instanceof String text) {
       rate.put("extracted_after_taxes_fees", new java.math.BigDecimal(text));
     } else {
@@ -333,6 +336,43 @@ class SerpApiStaySearchClientTest {
   }
 
   @Test
+  void 원화_응답에_세금_포함_총액이_없으면_최저가를_쓴다() {
+    // 2026-12 실제 응답: gl=kr·KRW이면 total_rate에 display_price·lowest만 온다.
+    expectSearch(fixture(KRW_LIVE));
+    clock.advance(Duration.ofHours(8));
+
+    List<SearchClientResDTO.StayOffer> offers = client.search(request());
+
+    assertThat(offers)
+        .extracting(SearchClientResDTO.StayOffer::price)
+        .containsExactly(Money.krw(283_328), Money.krw(470_298), Money.krw(485_936));
+    assertThat(offers).allSatisfy(offer -> assertThat(offer.taxesIncluded()).isTrue());
+    SearchClientResDTO.StayOffer first = offers.getFirst();
+    assertThat(first.name()).isEqualTo("HOTEL MYSTAYS Kamata");
+    assertThat(first.stars()).isEqualTo(3);
+    assertThat(first.reviewScore()).isEqualTo(8.0);
+    assertThat(first.reviewCount()).isEqualTo(707);
+    assertThat(first.fetchedAt()).isEqualTo(Instant.parse("2026-12-01T07:05:01.717Z"));
+  }
+
+  @Test
+  void 세금_포함_총액과_최저가가_다르면_세금_포함_총액을_쓴다() {
+    expectSearch(
+        krwBody(properties -> {
+          ObjectNode rate = (ObjectNode) properties.get(0).get("total_rate");
+          rate.put("extracted_after_taxes_fees", 500_000);
+          rate.put("extracted_lowest", 400_000);
+          ObjectNode lowestOnly = (ObjectNode) properties.get(1).get("total_rate");
+          lowestOnly.remove("extracted_after_taxes_fees");
+          lowestOnly.put("extracted_lowest", 250_000);
+        }));
+
+    assertThat(client.search(request()))
+        .extracting(SearchClientResDTO.StayOffer::price)
+        .containsExactly(Money.krw(500_000), Money.krw(250_000));
+  }
+
+  @Test
   void 원_단위_아래는_반올림한다() {
     expectSearch(
         krwBody(properties -> {
@@ -401,18 +441,25 @@ class SerpApiStaySearchClientTest {
     assertThat(logLines()).contains("serpapi response unreadable");
   }
 
-  @Test
-  void 저장된_결과면_응답의_조회_완료_시각을_쓴다() {
-    expectSearch(withProcessedAt("2026-11-30 23:20:05 UTC"));
+  @ParameterizedTest
+  @CsvSource({
+    // 문서 예시 형식
+    "'2026-11-30 23:20:05 UTC', 2026-11-30T23:20:05Z",
+    // 2026-12 실제 응답 형식(ISO-8601)
+    "2026-11-30T23:20:05.123Z, 2026-11-30T23:20:05.123Z"
+  })
+  void 저장된_결과면_응답의_조회_완료_시각을_쓴다(String processedAt, Instant expected) {
+    expectSearch(withProcessedAt(processedAt));
 
     assertThat(client.search(request()))
         .extracting(SearchClientResDTO.StayOffer::fetchedAt)
-        .containsOnly(Instant.parse("2026-11-30T23:20:05Z"));
+        .containsOnly(expected);
   }
 
   @ParameterizedTest
   @NullSource
-  @ValueSource(strings = {"", "2026-11-30T23:20:05Z", "2026-12-01 00:00:01 UTC"})
+  @ValueSource(
+      strings = {"", "2026/11/30 23:20:05", "2026-12-01 00:00:01 UTC", "2026-12-01T00:00:01Z"})
   void 조회_완료_시각이_없거나_이상하거나_받은_시각보다_뒤면_받은_시각을_쓴다(String processedAt) {
     expectSearch(withProcessedAt(processedAt));
 

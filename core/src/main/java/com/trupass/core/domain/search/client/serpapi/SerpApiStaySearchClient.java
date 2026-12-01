@@ -44,7 +44,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>{@code GET /search.json?engine=google_hotels}에 원화({@code currency=KRW})·한국({@code gl=kr},
  *       {@code hl=ko})으로 묻는다. 값은 모두 URI 변수로 넘겨 한 번만 인코딩한다({@code + / =} → {@code %2B %2F %3D}).
- *   <li>가격은 세금·수수료를 포함한 숙박 전체 금액({@code total_rate.extracted_after_taxes_fees})이다. 원 단위 아래는 반올림한다.
+ *   <li>가격은 세금·수수료를 포함한 숙박 전체 금액이다. {@code total_rate.extracted_after_taxes_fees}가 있으면 그 값, 없으면
+ *       {@code total_rate.extracted_lowest}다. 원 단위 아래는 반올림한다. {@code gl=kr}·원화 응답에는 세전·세후 금액이 따로 오지
+ *       않고 최저가만 온다. 2026-12 실제 호출에서 같은 숙소의 {@code gl=us} 세후 금액과 같거나 몇 % 안에서 맞아서 세금 포함 금액으로 본다.
  *   <li>광고({@code ads[]})와 스폰서 숙소는 쓰지 않는다. 환불 여부·주소·객실은 응답에 없어서 모르는 값(null)으로 둔다.
  *   <li>검색 횟수를 다 써서 429를 받으면 한 시간 동안 부르지 않는다. 다른 오류는 막지 않는다.
  * </ul>
@@ -58,7 +60,10 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
   /** 저장 칸(hotel_id VARCHAR(64))에 들어가는 최대 길이. 넘으면 토큰을 해시로 줄인다. */
   private static final int MAX_HOTEL_ID = 64;
 
-  /** {@code search_metadata.processed_at} 형식(예: {@code 2023-11-14 08:54:18 UTC}). */
+  /**
+   * 문서 예시의 {@code search_metadata.processed_at} 형식(예: {@code 2023-11-14 08:54:18 UTC}). 실제 응답은
+   * ISO-8601이다.
+   */
   private static final DateTimeFormatter PROCESSED_AT =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'");
 
@@ -148,12 +153,21 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
     if (processedAt == null || processedAt.isBlank()) {
       return receivedAt;
     }
+    Instant parsed = parseProcessedAt(processedAt.strip());
+    return parsed == null || parsed.isAfter(receivedAt) ? receivedAt : parsed;
+  }
+
+  /** ISO-8601(실제 응답, 예: {@code 2026-12-01T07:05:01.717Z})이나 문서 예시 형식. 둘 다 아니면 null이다. */
+  private static Instant parseProcessedAt(String value) {
     try {
-      Instant parsed =
-          LocalDateTime.parse(processedAt.strip(), PROCESSED_AT).toInstant(ZoneOffset.UTC);
-      return parsed.isAfter(receivedAt) ? receivedAt : parsed;
+      return Instant.parse(value);
     } catch (DateTimeParseException e) {
-      return receivedAt;
+      // 문서 예시 형식으로 다시 읽는다.
+    }
+    try {
+      return LocalDateTime.parse(value, PROCESSED_AT).toInstant(ZoneOffset.UTC);
+    } catch (DateTimeParseException e) {
+      return null;
     }
   }
 
@@ -262,14 +276,13 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
     return offers;
   }
 
-  /** 토큰·이름·세금 포함 총액이 없으면 null이다. */
+  /** 토큰·이름·총액이 없으면 null이다. */
   private static SearchClientResDTO.StayOffer toOffer(
       Property property, SearchClientReqDTO.Stay request, Instant fetchedAt) {
     if (!hasText(property.propertyToken()) || !hasText(property.name())) {
       return null;
     }
-    BigDecimal total =
-        property.totalRate() == null ? null : property.totalRate().extractedAfterTaxesFees();
+    BigDecimal total = property.totalRate() == null ? null : property.totalRate().total();
     if (total == null || total.signum() <= 0) {
       return null;
     }
@@ -388,9 +401,17 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Coordinates(Double latitude, Double longitude) {}
 
-  /** 숙박 전체 금액. 세금·수수료 포함이다. */
+  /** 숙박 전체 금액. 세금·수수료 포함이다. 원화({@code gl=kr}) 응답에는 {@code extracted_lowest}만 온다. */
   @JsonIgnoreProperties(ignoreUnknown = true)
-  record Rate(@JsonProperty("extracted_after_taxes_fees") BigDecimal extractedAfterTaxesFees) {}
+  record Rate(
+      @JsonProperty("extracted_after_taxes_fees") BigDecimal extractedAfterTaxesFees,
+      @JsonProperty("extracted_lowest") BigDecimal extractedLowest) {
+
+    /** 세후 금액이 있으면 그 값, 없으면 최저가. 둘 다 없으면 null이다. */
+    BigDecimal total() {
+      return extractedAfterTaxesFees != null ? extractedAfterTaxesFees : extractedLowest;
+    }
+  }
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Image(String thumbnail, @JsonProperty("original_image") String originalImage) {}
