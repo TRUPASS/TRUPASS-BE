@@ -65,7 +65,7 @@ trupass:
     flight-search: duffel # duffel
     stay-search: liteapi # liteapi
     place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
-    review-link: mock # mock | kakao (장소 추천 화면의 표시 전용 후기)
+    review-link: mock # mock | kakao (장소 추천 화면의 표시 전용 후기와 장소 대표 사진)
     place-selection: agent # agent | mock (장소 추천의 AI 선정. mock이면 점수 순으로 고른다)
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
@@ -136,6 +136,7 @@ trupass:
       api-key: ${TAVILY_API_KEY:}
     exa:
       api-key: ${EXA_API_KEY:}
+    # 블로그 검색(후기)과 이미지 검색(장소 대표 사진)에 같은 키를 쓴다.
     kakao:
       rest-api-key: ${KAKAO_REST_API_KEY:}
   # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.

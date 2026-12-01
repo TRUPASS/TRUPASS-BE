@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.service;
 
+import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceReqDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.PlaceRecommendation;
@@ -235,9 +236,15 @@ public class PlaceRecommendationService {
     Instant expireAt = reviewsExpireAt(now, found.failed());
     Map<Long, List<PlaceRecommendationReview>> reviews =
         store.replaceReviews(
-            recommendation.getId(), found.reviews(), found.failed(), now, expireAt);
-    // 응답에 새 실패 수가 보이게 읽어 둔 객체도 맞춘다(저장은 replaceReviews가 했다).
+            recommendation.getId(), found.reviews(), found.photos(), found.failed(), now, expireAt);
+    // 응답에 새 실패 수와 사진이 보이게 읽어 둔 객체도 맞춘다(저장은 replaceReviews가 했다).
     recommendation.reviewsFetched(now, found.failed(), expireAt);
+    for (PlaceRecommendationItem item : loaded.items()) {
+      Optional<PlaceClientResDTO.PlaceImage> photo = found.photos().get(item.getId());
+      if (photo != null) {
+        PlaceRecommendationStore.changePhoto(item, photo.orElse(null));
+      }
+    }
     return new PlaceRecommendationStore.Loaded(
         recommendation, loaded.groups(), loaded.items(), loaded.sources(), reviews);
   }

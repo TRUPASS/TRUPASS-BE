@@ -2,8 +2,11 @@ package com.trupass.core.domain.place.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.PlaceRecommendation;
+import com.trupass.core.domain.place.entity.PlaceRecommendationItem;
+import com.trupass.core.domain.place.entity.enums.PlaceGroup;
 import com.trupass.core.domain.place.entity.enums.PlaceSelectedBy;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
 import java.sql.Timestamp;
@@ -13,6 +16,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -186,10 +190,12 @@ class PlaceRecommendationStoreTest {
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
       Future<?> a =
-          pool.submit(() -> store.replaceReviews(recommendationId, first, 0, now, expireAt));
+          pool.submit(
+              () -> store.replaceReviews(recommendationId, first, Map.of(), 0, now, expireAt));
       assertThat(insideFirst.await(10, TimeUnit.SECONDS)).isTrue();
       Future<?> b =
-          pool.submit(() -> store.replaceReviews(recommendationId, reviews("B"), 0, now, expireAt));
+          pool.submit(() ->
+              store.replaceReviews(recommendationId, reviews("B"), Map.of(), 0, now, expireAt));
       // 두 번째 요청이 행 잠금을 기다리는 것을 확인한 뒤 첫 요청을 풀어 준다
       awaitLockWaiter();
       release.countDown();
@@ -208,6 +214,102 @@ class PlaceRecommendationStoreTest {
                 item1,
                 item2))
         .containsExactly("B-1", "B-2");
+  }
+
+  @Test
+  void 새_추천을_저장할_때_대표_사진을_함께_적고_다시_읽어도_그대로다() {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    SelectedStay stay =
+        new SelectedStay(
+            1L, 1, versionId, "TYO", "미술관", stayId, "우에노 스테이 인", 35.7126, 139.7792, null);
+    PlaceCandidate museum =
+        new PlaceCandidate(
+            null,
+            "r-1",
+            "国立西洋美術館",
+            null,
+            PlaceGroup.SIGHT,
+            "art_museum",
+            35.7154,
+            139.7758,
+            437,
+            0.99,
+            2,
+            null,
+            null);
+    PlaceCandidate zoo =
+        new PlaceCandidate(
+            null,
+            "r-2",
+            "上野動物園",
+            null,
+            PlaceGroup.SIGHT,
+            "zoo",
+            35.7164,
+            139.7713,
+            600,
+            0.8,
+            1,
+            null,
+            null);
+    List<PlaceSearchService.ResultPlace> places =
+        List.of(
+            resultPlace(1, museum, photo("museum")),
+            // 사진을 못 찾은 장소는 null로 적는다
+            resultPlace(2, zoo, null));
+
+    PlaceRecommendationStore.Loaded saved =
+        store.save(
+            stay,
+            null,
+            result(List.of(new PlaceSearchService.ResultGroup("sight", "명소", null, 1000, places))),
+            now,
+            now.plus(Duration.ofDays(1)));
+
+    List<PlaceRecommendationItem> items = store.latest(versionId).orElseThrow().items();
+    assertThat(items)
+        .extracting(PlaceRecommendationItem::getId)
+        .containsExactlyElementsOf(
+            saved.items().stream().map(PlaceRecommendationItem::getId).toList());
+    assertThat(items.get(0).getPhotoUrl()).isEqualTo("https://img.example/museum.jpg");
+    assertThat(items.get(0).getPhotoThumbnailUrl())
+        .isEqualTo("https://search1.kakaocdn.net/museum");
+    assertThat(items.get(0).getPhotoPageUrl()).isEqualTo("https://blog.example/museum");
+    assertThat(items.get(1).getPhotoUrl()).isNull();
+    assertThat(items.get(1).getPhotoThumbnailUrl()).isNull();
+    assertThat(items.get(1).getPhotoPageUrl()).isNull();
+  }
+
+  @Test
+  void 후기를_바꿀_때_사진_검색이_실패하거나_못_찾은_항목은_앞_사진을_지우고_찾은_항목은_바꾼다() {
+    long item3 = item(3, "アメ横");
+    for (long id : List.of(item1, item2, item3)) {
+      jdbc.update(
+          "UPDATE place_recommendation_items SET photo_url = ?, photo_thumbnail_url = ?,"
+              + " photo_page_url = ? WHERE id = ?",
+          "https://img.example/old.jpg",
+          "https://search1.kakaocdn.net/old",
+          "https://blog.example/old",
+          id);
+    }
+    // item1은 검색이 실패했고 item2는 결과가 없다. 둘 다 빈 값으로 온다
+    Map<Long, Optional<PlaceClientResDTO.PlaceImage>> photos = new LinkedHashMap<>();
+    photos.put(item1, Optional.empty());
+    photos.put(item2, Optional.empty());
+    photos.put(item3, Optional.of(photo("new")));
+    Instant now = Instant.now();
+
+    store.replaceReviews(
+        recommendationId, reviews("A"), photos, 0, now, now.plus(Duration.ofDays(1)));
+
+    // 오래된 사진을 남기지 않는다
+    assertThat(photoRow(item1)).containsExactly(null, null, null);
+    assertThat(photoRow(item2)).containsExactly(null, null, null);
+    assertThat(photoRow(item3))
+        .containsExactly(
+            "https://img.example/new.jpg",
+            "https://search1.kakaocdn.net/new",
+            "https://blog.example/new");
   }
 
   @Test
@@ -237,6 +339,37 @@ class PlaceRecommendationStoreTest {
         recommendationId,
         no,
         name);
+  }
+
+  private List<Object> photoRow(long itemId) {
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            "SELECT photo_url, photo_thumbnail_url, photo_page_url"
+                + " FROM place_recommendation_items WHERE id = ?",
+            itemId);
+    return java.util.Arrays.asList(
+        row.get("photo_url"), row.get("photo_thumbnail_url"), row.get("photo_page_url"));
+  }
+
+  private static PlaceClientResDTO.PlaceImage photo(String tag) {
+    return new PlaceClientResDTO.PlaceImage(
+        "https://img.example/" + tag + ".jpg",
+        "https://search1.kakaocdn.net/" + tag,
+        "https://blog.example/" + tag);
+  }
+
+  private static PlaceSearchService.ResultPlace resultPlace(
+      int no, PlaceCandidate candidate, PlaceClientResDTO.PlaceImage photo) {
+    return new PlaceSearchService.ResultPlace(
+        no,
+        PlaceRanker.rank(candidate, 1000, List.of(), false, List.of()),
+        null,
+        null,
+        null,
+        null,
+        List.of(),
+        List.of(),
+        photo);
   }
 
   private Map<Long, List<PlaceResDTO.Review>> reviews(String tag) {
@@ -280,6 +413,10 @@ class PlaceRecommendationStoreTest {
   }
 
   private static PlaceSearchService.Result emptyResult() {
+    return result(List.of());
+  }
+
+  private static PlaceSearchService.Result result(List<PlaceSearchService.ResultGroup> groups) {
     return new PlaceSearchService.Result(
         "mock",
         List.of("mock"),
@@ -290,7 +427,7 @@ class PlaceRecommendationStoreTest {
         List.of(),
         List.of(),
         List.of(),
-        List.of(),
+        groups,
         List.of(),
         List.of(),
         PlaceSelectedBy.RULE,

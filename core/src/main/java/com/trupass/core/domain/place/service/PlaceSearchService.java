@@ -151,6 +151,7 @@ public class PlaceSearchService {
    * @param why 한 줄 이유.
    * @param fit 이 장소와 맞는 요청 구절(LLM) 또는 요청 낱말(규칙). 없으면 {@code null}.
    * @param evidenceNos 이름이 나온 근거와 LLM이 이유에 쓴 근거의 번호.
+   * @param photo 표시 전용 대표 사진(이미지 검색). 없거나 검색이 실패했으면 {@code null}.
    */
   record ResultPlace(
       int no,
@@ -160,7 +161,8 @@ public class PlaceSearchService {
       String why,
       String fit,
       List<Integer> evidenceNos,
-      List<PlaceResDTO.Review> reviews) {
+      List<PlaceResDTO.Review> reviews,
+      PlaceClientResDTO.PlaceImage photo) {
 
     PlaceCandidate place() {
       return ranked.place();
@@ -368,7 +370,7 @@ public class PlaceSearchService {
     PlaceReviewFinder.Found<Long> reviews =
         query.reviewLinks()
             ? reviewFinder.find(reviewTargets(drafts, city), query.thumbnails())
-            : new PlaceReviewFinder.Found<>(Map.of(), 0);
+            : PlaceReviewFinder.Found.<Long>none();
     long reviewsMs = millisSince(reviewsStarted);
 
     return new Result(
@@ -385,7 +387,7 @@ public class PlaceSearchService {
                 new PlaceResDTO.QueryResult(
                     o.query().text(), o.query().language(), o.documents().size(), o.errorCode()))
             .toList(),
-        number(drafts, reviews.reviews()),
+        number(drafts, reviews),
         evidence.stream().map(NumberedEvidence::evidence).toList(),
         selected == null ? List.of() : selected.phrases(),
         selected == null ? PlaceSelectedBy.RULE : PlaceSelectedBy.LLM,
@@ -927,7 +929,7 @@ public class PlaceSearchService {
 
   /** 지도 번호를 묶음을 이어서 1부터 붙인다. */
   private static List<ResultGroup> number(
-      List<GroupDraft> drafts, Map<Long, List<PlaceResDTO.Review>> reviews) {
+      List<GroupDraft> drafts, PlaceReviewFinder.Found<Long> found) {
     List<ResultGroup> groups = new ArrayList<>();
     int no = 0;
     for (GroupDraft draft : drafts) {
@@ -942,7 +944,11 @@ public class PlaceSearchService {
                 c.why(),
                 c.fit(),
                 c.evidenceNos(),
-                reviews.getOrDefault(c.ranked().place().id(), List.of())));
+                found.reviews().getOrDefault(c.ranked().place().id(), List.of()),
+                found
+                    .photos()
+                    .getOrDefault(c.ranked().place().id(), java.util.Optional.empty())
+                    .orElse(null)));
       }
       groups.add(new ResultGroup(draft.key(), draft.title(), draft.sub(), draft.radius(), places));
     }

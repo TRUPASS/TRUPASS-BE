@@ -225,6 +225,9 @@ public final class PlaceResDTO {
    * @param distance "450m"(직선거리).
    * @param mapUrl 구글 지도 검색 링크.
    * @param evidenceNos 이 장소가 나온 웹 근거 번호({@code sources}).
+   * @param photoUrl 대표 사진(표시 전용, 이미지 검색). 원본이 https가 아니면 썸네일이다. 없으면 {@code null}.
+   * @param photoThumbnailUrl 대표 사진 썸네일(https). 없으면 {@code null}.
+   * @param photoPageUrl 대표 사진이 실린 문서(출처 링크). 없으면 {@code null}.
    * @param reviews 웹 검색으로 찾은 후기(표시 전용). 없으면 빈 배열.
    */
   public record RecommendedPlace(
@@ -246,6 +249,9 @@ public final class PlaceResDTO {
       String mapUrl,
       String address,
       List<Integer> evidenceNos,
+      @Schema(nullable = true) String photoUrl,
+      @Schema(nullable = true) String photoThumbnailUrl,
+      @Schema(nullable = true) String photoPageUrl,
       List<Review> reviews) {}
 
   /**

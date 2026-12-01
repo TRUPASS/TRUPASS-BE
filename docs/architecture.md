@@ -139,7 +139,7 @@ payment/
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
-| `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
+| `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `PlaceImageClient` → `KakaoPlaceImageClient` / `MockPlaceImageClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
 테이블은 `V1__baseline.sql`이 비어 있고, 담당자가 `V2__*.sql`부터 추가한다(`ddl-auto: validate`).
@@ -248,6 +248,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 | 장소 DB | Overture Maps Places를 도시 범위로 적재한 `places`(V8). [`tools/place-ingest`](../tools/place-ingest/README.md)로 넣는다 | 저장·가공·AI 입력 모두 가능(CDLA-Permissive-2.0 · Apache-2.0 · CC0). 화면에 출처 표기 |
 | 웹 근거 | `PlaceWebSearchClient`(searxng · tavily · exa · mock). 검색 API가 준 제목·발췌·링크 | 이름 대조(언급 수)에 쓴다. LLM에는 `usage = AI_INPUT`만 넘긴다(타베로그·레딧·네이버·SNS는 `LINK_ONLY`) |
 | 표시 전용 후기 | `ReviewLinkClient`(kakao · mock). 블로그 제목·썸네일·링크 | 화면에만 그대로 보여 준다. LLM 입력·순위 계산·오래 저장하기에 쓰지 않는다(카카오 데브톡 답변) |
+| 표시 전용 대표 사진 | `PlaceImageClient`(kakao · mock, `review-link`를 따른다). 이미지 검색 첫 결과의 사진·썸네일·문서 링크(V12) | 후기와 같이 화면에만 보여 주고 후기를 다시 찾을 때 함께 바꾼다. 검색이 실패하면 지운다(오래된 사진을 남기지 않는다) |
 
 `PlaceSearchService`의 흐름:
 
@@ -308,7 +309,7 @@ trupass:
     payment: mock           # mock | toss
     audit: localfile        # localfile | s3
     place-web-search: mock  # mock | searxng | tavily | exa
-    review-link: mock       # mock | kakao
+    review-link: mock       # mock | kakao (장소 대표 사진도 같이 고른다)
     place-selection: agent  # agent | mock
 ```
 
