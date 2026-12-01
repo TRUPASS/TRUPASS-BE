@@ -17,6 +17,10 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -53,6 +57,10 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
 
   /** 저장 칸(hotel_id VARCHAR(64))에 들어가는 최대 길이. 넘으면 토큰을 해시로 줄인다. */
   private static final int MAX_HOTEL_ID = 64;
+
+  /** {@code search_metadata.processed_at} 형식(예: {@code 2023-11-14 08:54:18 UTC}). */
+  private static final DateTimeFormatter PROCESSED_AT =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'");
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Logger log = LoggerFactory.getLogger(SerpApiStaySearchClient.class);
@@ -116,7 +124,7 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
       log.warn("serpapi search failed: {}", e.getClass().getSimpleName());
       throw new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED);
     }
-    Instant fetchedAt = clock.instant();
+    Instant receivedAt = clock.instant();
     Response response;
     try {
       response = body == null || body.length == 0 ? null : JSON.readValue(body, Response.class);
@@ -127,7 +135,26 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
       log.warn("serpapi response unreadable");
       return List.of();
     }
-    return toOffers(response, request, fetchedAt);
+    return toOffers(response, request, fetchedAt(response, receivedAt));
+  }
+
+  /**
+   * SerpApi는 같은 조건을 한 시간 동안 저장한 결과로 돌려주므로, 응답에 적힌 조회 완료 시각({@code processed_at})을 쓴다. 없거나 읽을 수 없거나
+   * 받은 시각보다 뒤면 받은 시각이다.
+   */
+  static Instant fetchedAt(Response response, Instant receivedAt) {
+    String processedAt =
+        response.searchMetadata() == null ? null : response.searchMetadata().processedAt();
+    if (processedAt == null || processedAt.isBlank()) {
+      return receivedAt;
+    }
+    try {
+      Instant parsed =
+          LocalDateTime.parse(processedAt.strip(), PROCESSED_AT).toInstant(ZoneOffset.UTC);
+      return parsed.isAfter(receivedAt) ? receivedAt : parsed;
+    } catch (DateTimeParseException e) {
+      return receivedAt;
+    }
   }
 
   @Override
@@ -340,7 +367,7 @@ public final class SerpApiStaySearchClient implements StaySearchClient {
       String name) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  record Metadata(String status) {}
+  record Metadata(String status, @JsonProperty("processed_at") String processedAt) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Parameters(String currency) {}

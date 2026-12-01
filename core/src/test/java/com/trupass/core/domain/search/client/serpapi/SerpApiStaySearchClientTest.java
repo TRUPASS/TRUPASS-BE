@@ -216,12 +216,13 @@ class SerpApiStaySearchClientTest {
     assertThat(rimba.boardType()).isNull();
     assertThat(rimba.boardName()).isNull();
     assertThat(rimba.freeCancelUntil()).isNull();
-    assertThat(rimba.fetchedAt()).isEqualTo(NOW);
+    // 픽스처의 search_metadata.processed_at이다.
+    assertThat(rimba.fetchedAt()).isEqualTo(Instant.parse("2023-11-14T08:54:18Z"));
     SearchClientResDTO.StayOffer tanaDewa = offers.get(1);
     assertThat(tanaDewa.hotelId()).isEqualTo("GH-" + TANADEWA_TOKEN);
     assertThat(tanaDewa.price()).isEqualTo(Money.krw(260_400));
     assertThat(tanaDewa.reviewScore()).isEqualTo(9.6);
-    assertThat(tanaDewa.fetchedAt()).isEqualTo(NOW);
+    assertThat(tanaDewa.fetchedAt()).isEqualTo(Instant.parse("2023-11-14T08:54:18Z"));
   }
 
   @Test
@@ -398,6 +399,38 @@ class SerpApiStaySearchClientTest {
 
     assertThat(client.search(request())).isEmpty();
     assertThat(logLines()).contains("serpapi response unreadable");
+  }
+
+  @Test
+  void 저장된_결과면_응답의_조회_완료_시각을_쓴다() {
+    expectSearch(withProcessedAt("2026-11-30 23:20:05 UTC"));
+
+    assertThat(client.search(request()))
+        .extracting(SearchClientResDTO.StayOffer::fetchedAt)
+        .containsOnly(Instant.parse("2026-11-30T23:20:05Z"));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "2026-11-30T23:20:05Z", "2026-12-01 00:00:01 UTC"})
+  void 조회_완료_시각이_없거나_이상하거나_받은_시각보다_뒤면_받은_시각을_쓴다(String processedAt) {
+    expectSearch(withProcessedAt(processedAt));
+
+    assertThat(client.search(request()))
+        .extracting(SearchClientResDTO.StayOffer::fetchedAt)
+        .containsOnly(NOW);
+  }
+
+  /** 원화 합성 픽스처의 search_metadata.processed_at을 바꾼다. null이면 지운다. */
+  private static String withProcessedAt(String processedAt) {
+    ObjectNode root = (ObjectNode) JSON.readTree(fixture(KRW_SYNTHETIC));
+    ObjectNode metadata = (ObjectNode) root.get("search_metadata");
+    if (processedAt == null) {
+      metadata.remove("processed_at");
+    } else {
+      metadata.put("processed_at", processedAt);
+    }
+    return JSON.writeValueAsString(root);
   }
 
   @Test
