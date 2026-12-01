@@ -48,6 +48,9 @@ final class SearchResponseMapper {
   /** 샌드박스 요금이 숙소(LiteAPI)에만 있을 때의 안내. 항공은 다른 출처 요금이다. */
   private static final String LITEAPI_ONLY_NOTICE = "숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다.";
 
+  /** 외화 요금을 환율로 원화로 바꾼 값이 결과에 있을 때 데이터 안내 끝에 붙이는 문장. */
+  static final String FX_NOTICE = "외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.";
+
   private SearchResponseMapper() {}
 
   static SearchResDTO.Condition condition(SearchCondition condition) {
@@ -203,6 +206,15 @@ final class SearchResponseMapper {
                     Stream.of(flight.source()),
                     Stream.concat(flight.stays().stream(), flight.moreStays().stream())
                         .map(SearchResDTO.OfferStay::source))));
+  }
+
+  /**
+   * {@link #dataNotice(List)}에 더해, 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를 덧붙인다.
+   *
+   * @param converted 화면에 보여 주는 항공·숙소 중 원화가 아닌 요금이 하나라도 있으면 true.
+   */
+  static String dataNotice(List<SearchResDTO.OfferFlight> flights, boolean converted) {
+    return converted ? dataNotice(flights) + " " + FX_NOTICE : dataNotice(flights);
   }
 
   /**

@@ -26,10 +26,13 @@ import com.trupass.core.domain.place.client.opengraph.OpenGraphLinkPreviewClient
 import com.trupass.core.domain.place.client.searxng.SearxngPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.tavily.TavilyPlaceWebSearchClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
+import com.trupass.core.domain.search.client.FxRateClients;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.fx.FrankfurterFxRateClient;
+import com.trupass.core.domain.search.client.fx.OpenErApiFxRateClient;
 import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
@@ -72,6 +75,8 @@ import org.springframework.web.client.RestClient;
  *       넘으면 부르지 않는다.
  *   <li>{@code trupass.search.serpapi.enabled} = true이고 키가 있으면 숙소 검색에 Google Hotels(SerpApi, 유료)를
  *       더한다. 같은 조건은 캐시하고 한도를 넘으면 부르지 않는다.
+ *   <li>{@code trupass.search.fx.enabled} = true면 외화 요금을 실시간 환율(Frankfurter → ExchangeRate-API)로
+ *       바꾼다. 꺼지면 고정 환율이다.
  * </ul>
  *
  * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
@@ -245,6 +250,22 @@ public class ClientConfig {
         searchRestClient(restClientBuilder, properties, myrealtrip.baseUrl(), myrealtrip.timeout()),
         myrealtrip.requestsPerMinute(),
         clock);
+  }
+
+  /** 실시간 환율 공급원. 앞이 먼저 물어볼 곳이다. 꺼져 있으면 비어 있고 고정 환율만 쓴다. */
+  @Bean
+  FxRateClients fxRateClients(TrupassProperties properties, RestClient.Builder restClientBuilder) {
+    TrupassProperties.Fx fx = properties.search().fx();
+    if (!fx.enabled()) {
+      return new FxRateClients(List.of());
+    }
+    return new FxRateClients(
+        List.of(
+            new FrankfurterFxRateClient(
+                searchRestClient(
+                    restClientBuilder, properties, fx.frankfurterBaseUrl(), fx.timeout())),
+            new OpenErApiFxRateClient(
+                searchRestClient(restClientBuilder, properties, fx.erApiBaseUrl(), fx.timeout()))));
   }
 
   /** 유료 공급사를 켤지 정한다. 켰는데 키가 비어 있으면 WARN 한 줄을 남기고 빼서 애플리케이션은 그대로 뜬다. */

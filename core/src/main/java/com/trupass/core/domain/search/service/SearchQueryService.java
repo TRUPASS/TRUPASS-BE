@@ -19,6 +19,7 @@ import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -167,10 +168,11 @@ public class SearchQueryService {
    */
   public SearchResDTO.Offers offers(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
-    List<SearchResDTO.OfferFlight> ranked =
+    RankedView view =
         v.getStatus() == SearchStatus.COMPLETED
             ? rankedFlights(v.getId(), previousHotelIds(searchId, versionNo))
-            : List.of();
+            : RankedView.EMPTY;
+    List<SearchResDTO.OfferFlight> ranked = view.flights();
     return new SearchResDTO.Offers(
         searchId,
         v.getVersionNo(),
@@ -180,7 +182,7 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         CURRENCY,
         v.getPriceCheckedAt(),
-        SearchResponseMapper.dataNotice(ranked),
+        SearchResponseMapper.dataNotice(ranked, view.converted()),
         v.getNotices(),
         ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
         ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList());
@@ -205,31 +207,48 @@ public class SearchQueryService {
    *
    * @param previousHotelIds 앞 버전 추천에 있던 호텔 id. 첫 검색이면 null.
    */
-  private List<SearchResDTO.OfferFlight> rankedFlights(
-      Long versionId, Set<String> previousHotelIds) {
+  private RankedView rankedFlights(Long versionId, Set<String> previousHotelIds) {
     List<SearchFlightOffer> flights =
         flightOfferRepository.findBySearchVersionIdAndResultRankNotNullOrderByResultRankAsc(
             versionId);
     Map<Long, List<SearchFlightStay>> linksByFlight = linksByFlight(versionId);
     Map<Long, SearchStayOffer> staysById = linkedStays(linksByFlight);
-    return flights.stream()
-        .map(flight -> {
-          List<SearchResDTO.OfferStay> stays =
-              linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
-                  .filter(link -> staysById.containsKey(link.getStayOfferId()))
-                  .map(link ->
-                      SearchResponseMapper.offerStay(
-                          flight.getResultRank(),
-                          link,
-                          staysById.get(link.getStayOfferId()),
-                          previousHotelIds))
-                  .toList();
-          return SearchResponseMapper.offerFlight(
-              flight,
-              stays.stream().filter(stay -> stay.rank() <= ResultRanker.STAY_RANKS).toList(),
-              stays.stream().filter(stay -> stay.rank() > ResultRanker.STAY_RANKS).toList());
-        })
-        .toList();
+    boolean converted =
+        flights.stream().anyMatch(flight -> !CURRENCY.equals(flight.getPriceCurrency()))
+            || flights.stream()
+                .flatMap(flight -> linksByFlight.getOrDefault(flight.getId(), List.of()).stream())
+                .map(link -> staysById.get(link.getStayOfferId()))
+                .filter(Objects::nonNull)
+                .anyMatch(stay -> !CURRENCY.equals(stay.getPriceCurrency()));
+    List<SearchResDTO.OfferFlight> ranked =
+        flights.stream()
+            .map(flight -> {
+              List<SearchResDTO.OfferStay> stays =
+                  linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
+                      .filter(link -> staysById.containsKey(link.getStayOfferId()))
+                      .map(link ->
+                          SearchResponseMapper.offerStay(
+                              flight.getResultRank(),
+                              link,
+                              staysById.get(link.getStayOfferId()),
+                              previousHotelIds))
+                      .toList();
+              return SearchResponseMapper.offerFlight(
+                  flight,
+                  stays.stream().filter(stay -> stay.rank() <= ResultRanker.STAY_RANKS).toList(),
+                  stays.stream().filter(stay -> stay.rank() > ResultRanker.STAY_RANKS).toList());
+            })
+            .toList();
+    return new RankedView(ranked, converted);
+  }
+
+  /**
+   * 순위가 있는 항공 전부와, 그중 환율로 원화로 바꾼 요금이 있는지.
+   *
+   * @param converted 순위가 있는 항공이나 그 항공에 붙은 숙소 중 원화가 아닌 요금이 있으면 true.
+   */
+  record RankedView(List<SearchResDTO.OfferFlight> flights, boolean converted) {
+    static final RankedView EMPTY = new RankedView(List.of(), false);
   }
 
   /**

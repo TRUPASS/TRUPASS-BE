@@ -191,3 +191,7 @@ trupass:
   cors:
     # 예: https://trupass.vercel.app (쉼표로 여러 개)
     allowed-origins: ${TRUPASS_CORS_ALLOWED_ORIGINS}
+  search:
+    # 운영에서만 실시간 환율을 쓴다. 화면 푸터의 ExchangeRate-API 출처 링크가 먼저 배포돼 있어야 한다.
+    fx:
+      enabled: true

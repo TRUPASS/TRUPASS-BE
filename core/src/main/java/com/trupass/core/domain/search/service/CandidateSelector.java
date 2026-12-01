@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -68,7 +69,12 @@ public class CandidateSelector {
       if (FAKE_AIRLINE.equals(offer.ownerCode())) {
         continue;
       }
-      Priced<FlightOffer> priced = new Priced<>(offer, krw.toKrw(offer.price()));
+      Optional<Money> price = krw.tryToKrw(offer.price());
+      if (price.isEmpty()) {
+        // 환율이 없는 통화는 비교할 수 없어 뺀다.
+        continue;
+      }
+      Priced<FlightOffer> priced = new Priced<>(offer, price.get());
       cheapestByItinerary.merge(
           itineraryKey(offer), priced, (a, b) -> a.krw().amount() <= b.krw().amount() ? a : b);
     }
@@ -106,7 +112,7 @@ public class CandidateSelector {
     List<Priced<StayOffer>> pool =
         offers.stream()
             .filter(StayOffer::taxesIncluded)
-            .map(o -> new Priced<>(o, krw.toKrw(o.price())))
+            .flatMap(o -> krw.tryToKrw(o.price()).map(price -> new Priced<>(o, price)).stream())
             .toList();
 
     pool =
