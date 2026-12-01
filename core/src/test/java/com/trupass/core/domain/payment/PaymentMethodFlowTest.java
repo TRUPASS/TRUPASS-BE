@@ -2,6 +2,7 @@ package com.trupass.core.domain.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -216,15 +217,11 @@ class PaymentMethodFlowTest {
     Login other = login("sub-list-other");
     String myKey = customerKeyFromList(me.accessToken());
     register(me.accessToken(), "bln_mine_keep", myKey).andExpect(status().isCreated());
-    register(me.accessToken(), "bln_mine_deleted", myKey).andExpect(status().isCreated());
+    long deletedId = registeredId(me.accessToken(), "bln_mine_deleted", myKey);
     register(other.accessToken(), "bln_others", customerKeyFromList(other.accessToken()))
         .andExpect(status().isCreated());
 
-    // 삭제 API(DELETE /payment-methods/{id})가 생기기 전이라 DB에서 직접 삭제 상태로 바꾼다
-    jdbcTemplate.update(
-        "UPDATE payment_methods SET status = 'DELETED', deleted_at = now() WHERE id = ("
-            + "SELECT max(id) FROM payment_methods WHERE user_id = ?)",
-        me.userId());
+    remove(me.accessToken(), deletedId).andExpect(status().isOk());
 
     list(me.accessToken())
         .andExpect(jsonPath("$.result.paymentMethods.length()").value(1))
@@ -237,6 +234,77 @@ class PaymentMethodFlowTest {
         .perform(get("/payment-methods"))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("COMMON401"));
+  }
+
+  @Test
+  void 삭제하면_목록에서_빠지고_DB에는_DELETED로_남는다() throws Exception {
+    Login login = login("sub-delete");
+    long id =
+        registeredId(login.accessToken(), "bln_delete", customerKeyFromList(login.accessToken()));
+
+    remove(login.accessToken(), id)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.isSuccess").value(true))
+        .andExpect(jsonPath("$.code").value("COMMON200"))
+        .andExpect(jsonPath("$.result").doesNotExist());
+
+    list(login.accessToken()).andExpect(jsonPath("$.result.paymentMethods").isEmpty());
+    var row =
+        jdbcTemplate.queryForMap("SELECT status, deleted_at FROM payment_methods WHERE id = ?", id);
+    assertThat(row.get("status")).isEqualTo("DELETED");
+    assertThat(row.get("deleted_at")).isNotNull();
+  }
+
+  @Test
+  void 이미_삭제했거나_남의_것이거나_없는_결제수단이면_404() throws Exception {
+    Login me = login("sub-delete-me");
+    Login other = login("sub-delete-other");
+    long mine =
+        registeredId(me.accessToken(), "bln_delete_mine", customerKeyFromList(me.accessToken()));
+    long others =
+        registeredId(
+            other.accessToken(), "bln_delete_others", customerKeyFromList(other.accessToken()));
+
+    remove(me.accessToken(), mine).andExpect(status().isOk());
+    remove(me.accessToken(), mine)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("PAYMENT404_2"));
+    remove(me.accessToken(), others)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("PAYMENT404_2"));
+    remove(me.accessToken(), 999_999L)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("PAYMENT404_2"));
+
+    // 남의 카드는 그대로 남는다
+    list(other.accessToken()).andExpect(jsonPath("$.result.paymentMethods.length()").value(1));
+  }
+
+  @Test
+  void 삭제도_토큰이_없으면_401() throws Exception {
+    mockMvc
+        .perform(delete("/payment-methods/{id}", 1L))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401"));
+  }
+
+  private ResultActions remove(String accessToken, long paymentMethodId) throws Exception {
+    return mockMvc.perform(
+        delete("/payment-methods/{id}", paymentMethodId)
+            .header("Authorization", "Bearer " + accessToken));
+  }
+
+  private long registeredId(String accessToken, String authKey, String customerKey)
+      throws Exception {
+    Number id =
+        JsonPath.read(
+            register(accessToken, authKey, customerKey)
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            "$.result.paymentMethodId");
+    return id.longValue();
   }
 
   private ResultActions list(String accessToken) throws Exception {

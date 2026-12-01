@@ -115,6 +115,31 @@ public class PaymentMethodService {
     return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
   }
 
+  /**
+   * 내 카드를 삭제한다. PG 결제 토큰을 먼저 폐기하고 DELETED로 바꾼다. PG 폐기가 실패하면 카드는 그대로 남고, 다시 시도하면 된다(PG 폐기는 여러 번 불러도
+   * 결과가 같다). 반대 순서면 PG가 실패했을 때 아무도 정리하지 못하는 토큰이 남는다.
+   *
+   * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다.
+   */
+  public void delete(Long userId, Long paymentMethodId) {
+    PaymentMethod paymentMethod =
+        paymentMethodRepository
+            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    // 결제수단이 있으면 등록할 때 쓴 고객 키도 있다.
+    String customerKey =
+        customerRepository
+            .findById(userId)
+            .map(PaymentCustomer::getCustomerKey)
+            .orElseThrow(() -> new IllegalStateException("결제수단에 고객 키가 없습니다: " + userId));
+
+    paymentClient.revokeBillingKey(
+        new PaymentClientReqDTO.RevokeBillingKey(paymentMethod.billingKeyForPg(), customerKey));
+
+    paymentMethod.delete(clock.instant());
+    paymentMethodRepository.save(paymentMethod);
+  }
+
   private void revokeQuietly(String billingKey, String customerKey) {
     try {
       paymentClient.revokeBillingKey(
