@@ -8,6 +8,7 @@ import com.trupass.core.domain.search.service.SearchProviderResponseCleaner;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -258,7 +259,7 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(policy));
+        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofMinutes(10));
     Instant savedAt = clock.instant();
     repository.save(policy, "old", "[]");
     clock.set(savedAt.plus(Duration.ofMinutes(50)));
@@ -276,6 +277,81 @@ class SearchProviderCallRepositoryTest {
     // 다시 돌아도(다른 인스턴스가 함께 돌아도) 결과가 같다
     cleaner.purgeExpired();
     assertThat(responseRows()).isEqualTo(1);
+  }
+
+  @Test
+  void 주기_작업은_다음_실행_전에_만료될_행까지_지워_유효기간을_넘겨_남기지_않는다() {
+    Policy policy =
+        new Policy(
+            provider,
+            Duration.ofHours(1),
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE);
+    Duration interval = Duration.ofMinutes(10);
+    SearchProviderResponseCleaner cleaner =
+        new SearchProviderResponseCleaner(repository, List.of(policy), interval);
+    Instant start = clock.instant();
+    for (int minute = 0; minute <= 60; minute += 5) {
+      clock.set(start.plus(Duration.ofMinutes(minute)));
+      repository.save(policy, "k" + minute, "[]");
+    }
+
+    // 50분에 저장한 행(1시간 50분에 만료)까지는 1시간 40분 실행이 지운다. 아직 유효한 행이 일찍 사라질 뿐 지난 응답을 돌려주지 않는다
+    clock.set(start.plus(Duration.ofMinutes(100)));
+    assertThat(repository.find(policy, "k50")).isPresent();
+    cleaner.purgeExpired();
+    assertThat(repository.find(policy, "k50")).isEmpty();
+    assertThat(repository.find(policy, "k55")).isPresent();
+
+    // 10분마다 제때 돌면 어느 시각에도 남은 행은 모두 유효기간 안이다(새 행은 7분마다 저장한다)
+    for (int minute = 101; minute <= 240; minute++) {
+      Instant at = start.plus(Duration.ofMinutes(minute));
+      clock.set(at.minusSeconds(1));
+      assertThat(oldestAge()).isLessThan(policy.cacheTtl());
+      clock.set(at);
+      if (minute % 10 == 0) {
+        cleaner.purgeExpired();
+      }
+      if (minute % 7 == 0) {
+        repository.save(policy, "r" + minute, "[]");
+      }
+    }
+  }
+
+  @Test
+  void 정리_주기가_유효기간_이상이면_주기_작업이_저장한_행을_모두_지운다() {
+    Policy policy =
+        new Policy(
+            provider,
+            Duration.ofHours(1),
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE);
+    SearchProviderResponseCleaner cleaner =
+        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofHours(2));
+    repository.save(policy, "a", "[]");
+    clock.advance(Duration.ofMinutes(1));
+    repository.save(policy, "b", "[]");
+
+    cleaner.purgeExpired();
+
+    assertThat(responseRows()).isZero();
+  }
+
+  /** 남은 행 중 가장 오래된 것의 나이. 없으면 0이다. */
+  private Duration oldestAge() {
+    Instant oldest =
+        jdbc.queryForObject(
+            "SELECT min(fetched_at) FROM search_provider_responses WHERE provider = ?",
+            (rs, n) -> {
+              OffsetDateTime value = rs.getObject(1, OffsetDateTime.class);
+              return value == null ? null : value.toInstant();
+            },
+            provider);
+    return oldest == null ? Duration.ZERO : Duration.between(oldest, clock.instant());
   }
 
   private Integer responseRows() {

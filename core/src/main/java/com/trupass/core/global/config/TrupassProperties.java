@@ -134,8 +134,10 @@ public record TrupassProperties(
    * @param fx 외화 요금을 원화로 바꿀 실시간 환율. 꺼지면 고정 환율만 쓴다.
    * @param mofa 목적지 배지에 쓰는 외교부 공공데이터(여행경보·무비자). 키가 비어 있으면 부르지 않는다.
    * @param googlePlaces 좌표가 없는 숙소 위치를 찾는 Google Places 검색(유료). 키가 비어 있으면 부르지 않는다.
-   * @param providerCachePurgeInterval 유료 공급사 응답 캐시({@code search_provider_responses})에서 유효기간이 지난 행을
-   *     지우는 주기. 서버가 뜬 뒤 이만큼 지나 처음 돈다. 0 이하면 서버가 뜨지 않는다(값은 {@code SearchProviderResponseCleaner}의
+   * @param providerCachePurgeInterval 유료 공급사 응답 캐시({@code search_provider_responses}) 정리 주기. 서버가 뜬
+   *     뒤 1분에 처음 돌고 그 뒤 이 주기마다 돈다. 한 번 돌 때 다음 실행 전에 유효기간이 끝날 행까지 지우므로({@code 지금 - (cache-ttl -
+   *     주기)}), 제때 돌면 어떤 행도 {@code cache-ttl}을 넘겨 남지 않고 아직 유효한 행이 최대 한 주기 일찍 사라진다. 서버가 꺼져 있거나 1분을 못
+   *     버티고 다시 뜨면 저장할 때의 정리만 남는다. 0 이하면 서버가 뜨지 않는다(값은 {@code SearchProviderResponseCleaner}의
    *     {@code @Scheduled}가 같은 키로 읽는다).
    */
   public record Search(

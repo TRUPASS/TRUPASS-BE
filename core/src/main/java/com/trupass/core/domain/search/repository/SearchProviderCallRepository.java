@@ -54,11 +54,16 @@ public class SearchProviderCallRepository {
   }
 
   /**
-   * 유효기간이 지난 같은 공급사 행을 지우고 지운 행 수를 준다. 새 호출이 없어도 남지 않게 주기 작업({@code
-   * SearchProviderResponseCleaner})이 부른다. 조건만으로 지우므로 여러 인스턴스가 함께 불러도 결과가 같다.
+   * 지금부터 {@code ahead} 안에 유효기간이 끝날 같은 공급사 행까지 지우고 지운 행 수를 준다. 주기 작업({@code
+   * SearchProviderResponseCleaner})이 정리 주기를 넘겨 부르므로, 제때 돌면 어떤 행도 유효기간을 넘겨 남지 않는다. 대신 아직 유효한 행이 최대
+   * {@code ahead}만큼 일찍 사라진다. {@code ahead}가 유효기간 이상이면 지금까지 저장한 행을 모두 지운다. 조건만으로 지우므로 여러 인스턴스가 함께
+   * 불러도 결과가 같다.
    */
-  public int deleteExpired(Policy policy) {
-    return deleteExpired(policy.provider(), clock.instant().minus(policy.cacheTtl()));
+  public int deleteExpiring(Policy policy, Duration ahead) {
+    Instant now = clock.instant();
+    Instant cutoff =
+        ahead.compareTo(policy.cacheTtl()) >= 0 ? now : now.minus(policy.cacheTtl()).plus(ahead);
+    return deleteExpired(policy.provider(), cutoff);
   }
 
   private int deleteExpired(String provider, Instant cutoff) {
