@@ -37,6 +37,8 @@ import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchCl
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
 import com.trupass.core.domain.search.client.paid.PaidFlightSearchClient;
+import com.trupass.core.domain.search.client.paid.PaidStaySearchClient;
+import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
@@ -68,6 +70,8 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.search.myrealtrip.enabled} = true면 항공·숙소 검색에 마이리얼트립을 더한다.
  *   <li>{@code trupass.search.ignav.enabled} = true이고 키가 있으면 항공 검색에 Ignav(유료)를 더한다. 같은 조건은 캐시하고 한도를
  *       넘으면 부르지 않는다.
+ *   <li>{@code trupass.search.serpapi.enabled} = true이고 키가 있으면 숙소 검색에 Google Hotels(SerpApi, 유료)를
+ *       더한다. 같은 조건은 캐시하고 한도를 넘으면 부르지 않는다.
  * </ul>
  *
  * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
@@ -191,7 +195,9 @@ public class ClientConfig {
   StaySearchClient staySearchClient(
       TrupassProperties properties,
       RestClient.Builder restClientBuilder,
-      ObjectProvider<MyRealTripMcp> myRealTripMcp) {
+      ObjectProvider<MyRealTripMcp> myRealTripMcp,
+      ObjectProvider<SearchProviderCallRepository> providerCalls,
+      Clock clock) {
     var search = properties.search();
     StaySearchClient primary =
         switch (properties.clients().staySearch()) {
@@ -206,6 +212,26 @@ public class ClientConfig {
         };
     List<StaySearchClient> clients = new ArrayList<>(List.of(primary));
     myRealTripMcp.ifAvailable(mcp -> clients.add(new MyRealTripStaySearchClient(mcp)));
+    TrupassProperties.SerpApi serp = search.serpapi();
+    if (paidProviderOn("SerpApi", serp.enabled(), serp.apiKey())) {
+      SerpApiStaySearchClient client =
+          new SerpApiStaySearchClient(
+              searchRestClient(restClientBuilder, properties, serp.baseUrl(), serp.timeout()),
+              serp.apiKey(),
+              clock);
+      clients.add(
+          new PaidStaySearchClient(
+              client,
+              providerCalls.getObject(),
+              new SearchProviderCallRepository.Policy(
+                  "serpapi",
+                  serp.cacheTtl(),
+                  Integer.MAX_VALUE,
+                  serp.monthlyLimit(),
+                  serp.dailyLimit(),
+                  serp.hourlyLimit()),
+              client::available));
+    }
     return clients.size() == 1 ? primary : new CompositeStaySearchClient(clients);
   }
 

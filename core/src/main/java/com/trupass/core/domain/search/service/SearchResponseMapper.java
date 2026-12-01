@@ -5,6 +5,7 @@ import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
+import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
@@ -255,6 +256,7 @@ final class SearchResponseMapper {
       case LiteApiStaySearchClient.SOURCE -> "LiteAPI";
       case KiwiFlightSearchClient.SOURCE -> "Kiwi.com";
       case IgnavFlightSearchClient.SOURCE -> "Ignav";
+      case SerpApiStaySearchClient.SOURCE -> "Google Hotels(SerpApi)";
       // 항공과 숙소가 같은 코드를 쓴다(MyRealTripStaySearchClient.SOURCE).
       case MyRealTripFlightSearchClient.SOURCE -> "마이리얼트립";
       default -> source;
