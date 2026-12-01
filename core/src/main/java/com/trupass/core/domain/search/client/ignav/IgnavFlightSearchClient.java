@@ -22,7 +22,6 @@ import java.util.Currency;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,7 +40,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>{@code POST /fares/round-trip}에 한국 시장({@code market=KR})·일반석으로 묻는다. 스키마가 모르는 필드를 받지 않아서 정한
  *       필드만 보낸다.
- *   <li>도시 코드(예: {@code SEL})를 받지 않으면 대표 공항(인천)으로 한 번 다시 부르고, 그 도시는 다음부터 처음부터 대표 공항으로 보낸다.
+ *   <li>공항이 여럿인 도시는 대표 공항으로 묻는다(서울 → 인천, 도쿄 → 나리타). 도시 코드({@code SEL→TYO})를 보내면 200으로 과금되지만 김포·하네다
+ *       사이 항공권만 몇 건 온다(2026-12 실제 호출: 9건, {@code ICN→NRT}는 1,089건). 공항 조합마다 부르면 검색 한 번에 과금이 여러 번이라
+ *       대표 공항 한 쌍만 부른다.
  *   <li>가격은 일행 전체 합계다. 인원수를 곱하지 않는다. 원화로 바꿀 수 없는 통화의 항공권은 버린다.
  *   <li>키·결제 오류(401, 402, 이메일 미인증 403, 월 지출 한도 429)를 받으면 다시 시작할 때까지 부르지 않는다.
  * </ul>
@@ -50,22 +51,15 @@ public final class IgnavFlightSearchClient implements FlightSearchClient {
   public static final String SOURCE = "IGNAV";
   static final int MAX_RESULTS = 200;
 
-  /** 한 검색에서 부를 수 있는 최대 횟수(처음 + 도시 코드를 대표 공항으로 바꾼 재시도 둘). */
-  private static final int MAX_CALLS = 3;
-
   private static final Pattern CARRIER = Pattern.compile("[A-Z0-9]{2,3}");
   private static final Pattern AIRPORT = Pattern.compile("[A-Z]{3}");
   private static final Pattern NUMBER = Pattern.compile("[0-9]{1,5}[A-Z]?");
-  private static final String INVALID_AIRPORT_CODE = "invalid_airport_code";
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Logger log = LoggerFactory.getLogger(IgnavFlightSearchClient.class);
 
   private final RestClient restClient;
   private final boolean configured;
   private final Set<String> convertible;
-
-  /** 도시 코드를 거절당한 도시. 다음부터는 대표 공항 코드로 보낸다. */
-  private final Set<String> metroRejected = ConcurrentHashMap.newKeySet();
 
   /** 키·결제 오류로 멈췄는지. 다시 시작할 때까지 유지한다. */
   private volatile boolean disabled;
@@ -91,42 +85,21 @@ public final class IgnavFlightSearchClient implements FlightSearchClient {
     if (!configured || disabled) {
       throw new GeneralException(SearchErrorCode.SEARCH_NOT_CONFIGURED);
     }
-    String origin = request.originCityCode();
-    String destination = request.destinationCityCode();
-    String sendOrigin = initialCode(origin);
-    String sendDestination = initialCode(destination);
-    byte[] body = null;
-    for (int call = 1; ; call++) {
-      try {
-        body = post(toRequest(request, sendOrigin, sendDestination));
-        break;
-      } catch (RestClientResponseException e) {
-        ErrorBody error = errorBody(e);
-        if (call < MAX_CALLS
-            && e.getStatusCode().value() == 400
-            && INVALID_AIRPORT_CODE.equals(error.code())) {
-          boolean originSide = !"destination".equals(error.field());
-          boolean destinationSide = !"origin".equals(error.field());
-          boolean changed = false;
-          if (originSide && sentAsMetro(origin, sendOrigin)) {
-            sendOrigin = rejectMetro(origin);
-            changed = true;
-          }
-          if (destinationSide && sentAsMetro(destination, sendDestination)) {
-            sendDestination = rejectMetro(destination);
-            changed = true;
-          }
-          if (changed) {
-            continue;
-          }
-        }
-        return onError(e, error);
-      } catch (ResourceAccessException e) {
-        throw new GeneralException(SearchErrorCode.SEARCH_TIMEOUT, e);
-      } catch (RestClientException e) {
-        log.warn("ignav search failed: {}", e.getClass().getSimpleName());
-        throw new GeneralException(SearchErrorCode.FLIGHT_SEARCH_FAILED, e);
-      }
+    byte[] body;
+    try {
+      body =
+          post(
+              toRequest(
+                  request,
+                  CityAirports.primary(request.originCityCode()),
+                  CityAirports.primary(request.destinationCityCode())));
+    } catch (RestClientResponseException e) {
+      return onError(e, errorBody(e));
+    } catch (ResourceAccessException e) {
+      throw new GeneralException(SearchErrorCode.SEARCH_TIMEOUT, e);
+    } catch (RestClientException e) {
+      log.warn("ignav search failed: {}", e.getClass().getSimpleName());
+      throw new GeneralException(SearchErrorCode.FLIGHT_SEARCH_FAILED, e);
     }
     Response response;
     try {
@@ -175,35 +148,6 @@ public final class IgnavFlightSearchClient implements FlightSearchClient {
         "economy",
         maxConnections > 2 ? null : Math.max(0, maxConnections),
         "KR");
-  }
-
-  /** 처음 보낼 코드. 거절당한 도시나 공항 코드가 다른 단일 공항 도시(SPK→CTS)는 대표 공항, 나머지는 받은 코드 그대로다. */
-  private String initialCode(String city) {
-    if (metroRejected.contains(city)) {
-      return CityAirports.primary(city);
-    }
-    List<String> airports = CityAirports.all(city);
-    if (airports.size() == 1 && !airports.getFirst().equals(city)) {
-      return airports.getFirst();
-    }
-    return city;
-  }
-
-  /** 공항이 여럿이고 대표 공항 코드와 다른 도시 코드(SEL, TYO, OSA)인지. */
-  private static boolean isMetro(String city) {
-    List<String> airports = CityAirports.all(city);
-    return airports.size() > 1 && !airports.getFirst().equals(city);
-  }
-
-  private static boolean sentAsMetro(String city, String sent) {
-    return isMetro(city) && city.equals(sent);
-  }
-
-  private String rejectMetro(String city) {
-    String primary = CityAirports.primary(city);
-    metroRejected.add(city);
-    log.info("ignav does not accept city code {}, using {} from now on", city, primary);
-    return primary;
   }
 
   /** 응답 본문은 로그에 남기지 않는다. 상태·오류 코드·필드만 남긴다. */

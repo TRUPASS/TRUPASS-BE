@@ -5,8 +5,8 @@ import java.util.Map;
 
 /**
  * IATA 도시 코드의 공항 목록. 도시 코드를 받지 않고 공항 코드만 받는 공급사(마이리얼트립 MCP)가 쓴다. Kiwi.com은 도시 코드를 그대로 받아서 쓰지 않는다.
- * Ignav는 도시 코드를 받지 않을 수 있어 대표 공항(primary)으로 다시 부른다. 앞에 있는 공항이 국제선 대표 공항이다. 목록은 {@code CityCatalog}의
- * 도시와 맞춘다.
+ * Ignav는 도시 코드로 물으면 일부 공항 사이 항공권만 주어서 처음부터 대표 공항(primary)으로 묻는다. 앞에 있는 공항이 국제선 대표 공항이다. 목록은 {@code
+ * CityCatalog}의 도시와 맞춘다.
  */
 public final class CityAirports {
 

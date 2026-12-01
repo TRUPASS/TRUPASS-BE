@@ -51,7 +51,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Ignav 문서 예시 응답과 그 예시를 고친 합성 데이터로 요청 모양·매핑·오류 처리를 확인한다. synthetic이 붙은 픽스처, 테스트 안에서 고친 항공권,
- * invalid_airport_code(origin) 외의 오류 본문은 문서 형식을 따른 합성이다.
+ * invalid_airport_code(origin) 외의 오류 본문은 문서 형식을 따른 합성이다. live가 붙은 픽스처는 2026-12 실제 응답(ICN→NRT, 성인
+ * 2명)에서 항공권 세 개만 남기고 줄인 것이다.
  */
 class IgnavFlightSearchClientTest {
   private static final String BASE = "https://ignav.test/api";
@@ -60,6 +61,7 @@ class IgnavFlightSearchClientTest {
   private static final String DOCS = "fixtures/ignav/round_trip_sfo_lhr.json";
   private static final String KRW_SYNTHETIC =
       "fixtures/ignav/round_trip_sfo_lhr_krw_synthetic.json";
+  private static final String KRW_LIVE = "fixtures/ignav/round_trip_icn_nrt_krw_live.json";
   private static final String DOCS_ID = "a1b2c3d4e5f6789012345678abcdef01";
   private static final String EMPTY = "{\"itineraries\":[]}";
   private static final String ORIGIN_REJECTED =
@@ -273,62 +275,63 @@ class IgnavFlightSearchClientTest {
   }
 
   @Test
-  void 도시_코드를_받지_않으면_대표_공항으로_다시_부르고_기억한다() {
-    expectFares("SEL", "TYO")
-        .andRespond(
-            withStatus(HttpStatus.BAD_REQUEST)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(ORIGIN_REJECTED));
-    expectFares("ICN", "TYO")
-        .andRespond(
-            withStatus(HttpStatus.BAD_REQUEST)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(error("invalid_airport_code", "destination")));
+  void 실제_원화_응답을_직항_먼저_싼_순으로_바꾼다() {
+    // 2026-12 실제 응답(ICN→NRT, 성인 2명). 가격은 일행 전체 합계다.
+    IgnavFlightSearchClient krwOnly = new IgnavFlightSearchClient(builder.build(), KEY, Set.of());
+    expectFares("ICN", "NRT")
+        .andRespond(withSuccess(fixture(KRW_LIVE), MediaType.APPLICATION_JSON));
+
+    List<SearchClientResDTO.FlightOffer> offers = krwOnly.search(request("SEL", "TYO", 2));
+
+    server.verify();
+    assertThat(offers).hasSize(3);
+    assertThat(offers)
+        .extracting(SearchClientResDTO.FlightOffer::price)
+        .containsExactly(Money.krw(1_069_200), Money.krw(1_069_200), Money.krw(1_599_200));
+    SearchClientResDTO.FlightOffer first = offers.getFirst();
+    assertThat(first.offerId()).isEqualTo("a46836d818ef5eedb10470b3c2e198e3");
+    assertThat(first.ownerCode()).isEqualTo("KE");
+    assertThat(first.ownerName()).isEqualTo("대한항공");
+    assertThat(first.checkedBags()).isEqualTo(1);
+    assertThat(first.slices().getFirst().segments().getFirst().flightNumber()).isEqualTo("KE715");
+    // 일본항공은 오는 편이 나고야(NGO) 1회 경유라 직항 둘 뒤에 온다.
+    SearchClientResDTO.FlightOffer connecting = offers.getLast();
+    assertThat(connecting.ownerCode()).isEqualTo("JL");
+    assertThat(connecting.slices().get(1).segments()).hasSize(2);
+  }
+
+  @Test
+  void 공항이_여럿인_도시는_처음부터_대표_공항으로_묻는다() {
     expectFares("ICN", "NRT").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
-    // 두 번째 검색은 처음부터 대표 공항으로 보낸다.
-    expectFares("ICN", "NRT").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
+    expectFares("KIX", "BKK").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
 
     assertThat(client.search(request("SEL", "TYO", 1))).isEmpty();
-    assertThat(client.search(request("SEL", "TYO", 1))).isEmpty();
+    assertThat(client.search(request("OSA", "BKK", 1))).isEmpty();
 
     server.verify();
   }
 
   @Test
-  void 어느_쪽인지_모르면_양쪽_도시_코드를_함께_바꾼다() {
-    expectFares("SEL", "TYO")
-        .andRespond(
-            withStatus(HttpStatus.BAD_REQUEST)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(error("invalid_airport_code", null)));
-    expectFares("ICN", "NRT").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
-
-    assertThat(client.search(request("SEL", "TYO", 1))).isEmpty();
-
-    server.verify();
-  }
-
-  @Test
-  void 공항이_하나뿐이거나_대표_공항_코드인_도시는_공항_코드로_보낸다() {
+  void 공항이_하나뿐인_도시는_그_공항_코드로_보낸다() {
     expectFares("PUS", "CTS").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
-    expectFares("SEL", "BKK").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
+    expectFares("ICN", "DAD").andRespond(withSuccess(EMPTY, MediaType.APPLICATION_JSON));
 
     client.search(request("PUS", "SPK", 1));
-    client.search(request("SEL", "BKK", 1));
+    client.search(request("ICN", "DAD", 1));
 
     server.verify();
   }
 
   @Test
-  void 공항이_여럿인_도시가_아니면_공항_코드를_거절당해도_다시_부르지_않는다() {
-    expectFares("PUS", "CJU")
+  void 공항_코드를_거절당하면_다시_부르지_않고_항공_검색_실패다() {
+    expectFares("ICN", "NRT")
         .andRespond(
             withStatus(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(ORIGIN_REJECTED));
 
     assertFails(
-        () -> client.search(request("PUS", "CJU", 1)), SearchErrorCode.FLIGHT_SEARCH_FAILED);
+        () -> client.search(request("SEL", "TYO", 1)), SearchErrorCode.FLIGHT_SEARCH_FAILED);
 
     server.verify();
   }
