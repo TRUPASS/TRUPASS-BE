@@ -114,6 +114,8 @@ public class LiveFxRates implements DisposableBean {
           if (table != null && acceptable(table, now)) {
             source.kept = table;
             source.nextAttemptAt = now.plus(TTL);
+            // 다음 공급원을 기다리는 동안에도 current()가 새 표 기준 값을 주게 바로 다시 만든다.
+            rebuild(now);
           } else {
             source.nextAttemptAt = now.plus(RETRY);
             log.info("fx source unavailable: {}", source.client.source());

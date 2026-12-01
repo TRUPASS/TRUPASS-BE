@@ -202,6 +202,41 @@ class LiveFxRatesTest {
   }
 
   @Test
+  void 다음_공급원을_기다리는_동안에도_새로_받은_표를_쓴다() {
+    Instant expiry = AS_OF.plus(LiveFxRates.MAX_AGE);
+    Instant freshAsOf = expiry.minus(Duration.ofHours(1));
+    FakeClient frankfurter = new FakeClient("FRANKFURTER", () -> table("FRANKFURTER", "1333.43"));
+    FakeClient er = new FakeClient("EXCHANGERATE_API", Optional::empty);
+    LiveFxRates rates = live(frankfurter, er);
+    rates.onReady();
+    executor.runAll();
+    assertThat(rates.current().rate("USD")).hasValueSatisfying(is("1333.43"));
+
+    // 처음 받은 표가 만료되기 직전에 다시 받기 시작한다.
+    clock.set(expiry.minus(Duration.ofMinutes(1)));
+    frankfurter.next =
+        () ->
+            Optional.of(
+                new FxClientResDTO.UsdRates(
+                    "FRANKFURTER",
+                    freshAsOf,
+                    Map.of("USD", BigDecimal.ONE, "KRW", new BigDecimal("1350")),
+                    null));
+    BigDecimal[] seen = new BigDecimal[1];
+    er.next =
+        () -> {
+          // 두 번째 공급원을 기다리는 사이 처음 표가 만료된다.
+          clock.set(expiry.plusSeconds(1));
+          seen[0] = rates.current().rate("USD").orElseThrow();
+          return Optional.empty();
+        };
+    rates.current();
+    executor.runAll();
+
+    assertThat(seen[0]).isEqualByComparingTo("1350");
+  }
+
+  @Test
   void 받는_중이면_또_부르지_않는다() {
     FakeClient frankfurter = new FakeClient("FRANKFURTER", () -> table("FRANKFURTER", "1333.43"));
     LiveFxRates rates = live(frankfurter);
