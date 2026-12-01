@@ -2,6 +2,9 @@ package com.trupass.core.domain.place.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.trupass.core.domain.place.dto.PlaceResDTO;
+import com.trupass.core.domain.place.entity.PlaceRecommendationItem;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PlaceRecommendationMapperTest {
@@ -28,5 +31,50 @@ class PlaceRecommendationMapperTest {
     // 모르는 도시면 도시 이름 없이 찾는다
     assertThat(PlaceRecommendationMapper.mapUrl("Somewhere", "ZZZ", "Main St", 1.0, 2.0))
         .isEqualTo("https://www.google.com/maps/search/?api=1&query=Somewhere+Main+St");
+  }
+
+  @Test
+  void 대표_사진은_원본이_있으면_원본을_쓰고_없으면_썸네일을_쓴다() {
+    PlaceRecommendationItem item = item();
+    item.changePhoto(
+        "https://img.example/a.jpg", "https://search1.kakaocdn.net/a", "https://blog.example/a");
+    PlaceResDTO.RecommendedPlace place = PlaceRecommendationMapper.toPlace(item, "TYO", List.of());
+    assertThat(place.photoUrl()).isEqualTo("https://img.example/a.jpg");
+    assertThat(place.photoThumbnailUrl()).isEqualTo("https://search1.kakaocdn.net/a");
+    assertThat(place.photoPageUrl()).isEqualTo("https://blog.example/a");
+
+    // 원본이 https가 아니어서 비워 두었으면 썸네일을 쓴다
+    item.changePhoto(null, "https://search1.kakaocdn.net/b", null);
+    place = PlaceRecommendationMapper.toPlace(item, "TYO", List.of());
+    assertThat(place.photoUrl()).isEqualTo("https://search1.kakaocdn.net/b");
+    assertThat(place.photoPageUrl()).isNull();
+
+    // 사진이 없으면 모두 null
+    place = PlaceRecommendationMapper.toPlace(item(), "TYO", List.of());
+    assertThat(place.photoUrl()).isNull();
+    assertThat(place.photoThumbnailUrl()).isNull();
+    assertThat(place.photoPageUrl()).isNull();
+  }
+
+  private static PlaceRecommendationItem item() {
+    return new PlaceRecommendationItem(
+        1L,
+        "sight",
+        1,
+        1L,
+        "r-1",
+        "国立西洋美術館",
+        "국립서양미술관",
+        null,
+        "미술관",
+        "이유",
+        null,
+        "art_museum",
+        35.7154,
+        139.7758,
+        437,
+        null,
+        null,
+        List.of());
   }
 }

@@ -274,7 +274,7 @@ class PlaceRecommendationServiceTest {
     assertThat(service.latest(7L, 1L, 1).recommendationNo()).isEqualTo(2);
     verify(reviewFinder, never()).find(any(), org.mockito.ArgumentMatchers.anyBoolean());
     verify(store, never())
-        .replaceReviews(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
+        .replaceReviews(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
   }
 
   @Test
@@ -282,13 +282,15 @@ class PlaceRecommendationServiceTest {
     given(store.latest(10L)).willReturn(Optional.of(expiredLoaded()));
     given(store.claimReviewRefresh(99L, NOW, NOW.plus(Duration.ofMinutes(2)))).willReturn(true);
     given(reviewFinder.<Long>find(any(), eq(true)))
-        .willReturn(new PlaceReviewFinder.Found<>(Map.of(), 1));
-    given(store.replaceReviews(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
+        .willReturn(new PlaceReviewFinder.Found<>(Map.of(), 1, Map.of()));
+    given(
+            store.replaceReviews(
+                any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
         .willReturn(Map.of());
 
     PlaceResDTO.Recommendation response = service.latest(7L, 1L, 1);
 
-    verify(store).replaceReviews(99L, Map.of(), 1, NOW, NOW.plus(Duration.ofMinutes(10)));
+    verify(store).replaceReviews(99L, Map.of(), Map.of(), 1, NOW, NOW.plus(Duration.ofMinutes(10)));
     assertThat(response.notices()).containsExactly("후기 검색에 실패한 장소가 1곳 있습니다.");
   }
 

@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,6 +27,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
@@ -102,6 +104,7 @@ class PlaceRecommendationFlowTest {
   @MockitoBean PlaceWebSearchClients webSearchClients;
   @MockitoBean ReviewLinkClient reviewLinkClient;
   @MockitoBean LinkPreviewClient linkPreviewClient;
+  @MockitoBean PlaceImageClient placeImageClient;
   @MockitoBean PlaceSelectionClient selectionClient;
 
   /** 가짜 후기 검색이 받은 검색어 */
@@ -204,6 +207,8 @@ class PlaceRecommendationFlowTest {
                   null));
         });
     given(linkPreviewClient.imageOf(anyString())).willReturn(Optional.empty());
+    given(placeImageClient.search(anyString()))
+        .willAnswer(invocation -> Optional.of(photo(invocation.getArgument(0), "")));
     given(selectionClient.enabled()).willReturn(true);
     // agent는 받은 후보 key로 고른다: 요청 맞춤 = 국립서양미술관, 명소 = 동물원, 음식점 = 라멘집(후보에 있을 때만). 쇼핑은 고르지 않는다.
     given(selectionClient.select(any()))
@@ -274,6 +279,16 @@ class PlaceRecommendationFlowTest {
         .andExpect(jsonPath("$.result.groups[0].places[0].reviews[0].title").value("도쿄 국립서양미술관 후기"))
         .andExpect(
             jsonPath("$.result.groups[0].places[0].reviews[0].thumbnailSource").value("search"))
+        // 대표 사진: 후기와 같은 검색어로 찾은 것을 그대로 보여 준다
+        .andExpect(
+            jsonPath("$.result.groups[0].places[0].photoUrl")
+                .value(photo("도쿄 국립서양미술관", "").imageUrl()))
+        .andExpect(
+            jsonPath("$.result.groups[0].places[0].photoThumbnailUrl")
+                .value(photo("도쿄 국립서양미술관", "").thumbnailUrl()))
+        .andExpect(
+            jsonPath("$.result.groups[0].places[0].photoPageUrl")
+                .value(photo("도쿄 국립서양미술관", "").pageUrl()))
         // 근거: 발췌 없이 제목·링크만, 타베로그는 LINK_ONLY
         .andExpect(
             jsonPath(
@@ -302,9 +317,60 @@ class PlaceRecommendationFlowTest {
         .andExpect(jsonPath("$.result.groups[0].places[0].name").value("국립서양미술관"))
         .andExpect(jsonPath("$.result.groups[0].places[0].reviews", hasSize(1)))
         .andExpect(jsonPath("$.result.groups[0].places[0].evidenceNos", hasItem(1)))
+        .andExpect(
+            jsonPath("$.result.groups[0].places[0].photoUrl")
+                .value(photo("도쿄 국립서양미술관", "").imageUrl()))
         .andExpect(jsonPath("$.result.placeCount").value(5));
     verify(selectionClient, never()).select(any());
     verify(reviewLinkClient, never()).search(any());
+  }
+
+  @Test
+  void 후기를_다시_찾을_때_사진도_바꾸고_사진_검색이_실패한_장소는_앞_사진을_지운다() throws Exception {
+    String token = accessToken("sub-place-photo");
+    CompletedSearch search = completedSearch("sub-place-photo");
+    recommend(token, search, null).andExpect(status().isOk());
+
+    expireReviews(search);
+    // 미술관은 사진 검색이 실패하고, 동물원은 결과가 없고, 나머지는 새 사진이다
+    willAnswer(
+            invocation -> {
+              String query = invocation.getArgument(0);
+              if (query.equals("도쿄 국립서양미술관")) {
+                throw new GeneralException(PlaceErrorCode.PHOTO_SEARCH_FAILED);
+              }
+              if (query.equals("도쿄 우에노 동물원")) {
+                return Optional.empty();
+              }
+              return Optional.of(photo(query, "new-"));
+            })
+        .given(placeImageClient)
+        .search(anyString());
+
+    // 응답과 다시 읽은 값이 같다(저장도 했다)
+    for (int i = 0; i < 2; i++) {
+      latest(token, search)
+          .andExpect(status().isOk())
+          // 사진 검색이 실패한 미술관은 앞 사진을 남기지 않는다
+          .andExpect(jsonPath("$.result.groups[0].places[0].photoUrl").value(nullValue()))
+          .andExpect(jsonPath("$.result.groups[0].places[0].photoThumbnailUrl").value(nullValue()))
+          .andExpect(jsonPath("$.result.groups[0].places[0].photoPageUrl").value(nullValue()))
+          .andExpect(jsonPath("$.result.groups[1].places[0].photoUrl").value(nullValue()))
+          .andExpect(jsonPath("$.result.groups[1].places[0].photoThumbnailUrl").value(nullValue()))
+          .andExpect(
+              jsonPath("$.result.groups[2].places[0].photoUrl")
+                  .value(photo("도쿄 하카타 라멘 나가하마야", "new-").imageUrl()))
+          // 사진 검색 실패는 후기 실패 안내에 넣지 않는다
+          .andExpect(jsonPath("$.result.notices", empty()));
+    }
+  }
+
+  private static PlaceClientResDTO.PlaceImage photo(String query, String tag) {
+    int id = Math.abs(query.hashCode());
+    return new PlaceClientResDTO.PlaceImage(
+        "https://img.example/" + tag + id + ".jpg",
+        "https://search1.kakaocdn.net/" + tag + id,
+        "https://blog.example/" + tag + id);
   }
 
   @Test

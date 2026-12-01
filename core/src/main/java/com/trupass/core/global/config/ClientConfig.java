@@ -12,13 +12,16 @@ import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.exa.ExaPlaceWebSearchClient;
+import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
 import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.mock.MockReviewLinkClient;
@@ -72,7 +75,7 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.clients.flight-search} = duffel (기본 공급사)
  *   <li>{@code trupass.clients.stay-search} = liteapi (기본 공급사)
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
- *   <li>{@code trupass.clients.review-link} = mock | kakao
+ *   <li>{@code trupass.clients.review-link} = mock | kakao (후기와 장소 대표 사진을 함께 고른다. 같은 카카오 키를 쓴다)
  *   <li>{@code trupass.clients.place-selection} = agent | mock
  *   <li>{@code trupass.search.kiwi.enabled} = true면 항공 검색에 Kiwi.com을 더한다.
  *   <li>{@code trupass.search.myrealtrip.enabled} = true면 항공·숙소 검색에 마이리얼트립을 더한다.
@@ -364,6 +367,21 @@ public class ClientConfig {
       case MOCK -> new MockReviewLinkClient();
       case KAKAO ->
           new KakaoReviewLinkClient(
+              restClient(
+                  restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
+              places.kakao().restApiKey());
+    };
+  }
+
+  /** 장소 대표 사진(카카오 이미지 검색). 후기와 같은 설정({@code review-link})과 키를 쓴다. */
+  @Bean
+  PlaceImageClient placeImageClient(
+      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+    var places = properties.places();
+    return switch (properties.clients().reviewLink()) {
+      case MOCK -> new MockPlaceImageClient();
+      case KAKAO ->
+          new KakaoPlaceImageClient(
               restClient(
                   restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
               places.kakao().restApiKey());
