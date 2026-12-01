@@ -193,7 +193,9 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
         .andExpect(jsonPath("$.result.conditions[0].label").value("구간"))
         .andExpect(jsonPath("$.result.conditions[0].value").value("인천, 김포 → 오사카 (간사이, 이타미)"))
-        .andExpect(jsonPath("$.result.conditions[*].label").value(hasItem("예산")));
+        .andExpect(jsonPath("$.result.conditions[*].label").value(hasItem("예산")))
+        // 외교부 키를 비워 두었으므로 여행 정보는 없다
+        .andExpect(jsonPath("$.result.destinationInfo").isEmpty());
 
     // 결과 화면: 항공 순위마다 그 일정의 숙소 순위. 첫 검색이라 isNew는 비어 있다.
     String offers =

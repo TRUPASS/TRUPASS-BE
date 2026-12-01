@@ -23,6 +23,7 @@ import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClient;
 import com.trupass.core.domain.search.client.FxRateClients;
 import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.TravelInfoClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
@@ -302,5 +303,15 @@ class ClientConfigTest {
         .withPropertyValues(
             "trupass.search.ignav.enabled=true", "trupass.search.ignav.api-key=test-key")
         .run(context -> assertThat(context.getStartupFailure()).isNotNull());
+  }
+
+  @Test
+  void 여행_정보_client는_키가_없어도_뜨고_부르지_않는다() {
+    runner
+        .withPropertyValues("trupass.search.mofa.service-key=")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(TravelInfoClient.class).configured()).isFalse();
+        });
   }
 }

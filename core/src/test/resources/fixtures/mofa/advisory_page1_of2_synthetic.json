@@ -1,0 +1,4 @@
+{"currentCount":2,"data":[
+{"alarm_lvl":3,"country_iso_alp2":"JP","country_nm":"일본","region_ty":"일부","remark":"후쿠시마 원전 반경 30km 이내"},
+{"alarm_lvl":1,"country_iso_alp2":"VN","country_nm":"베트남","region_ty":"전체","remark":"전 지역"}],
+"numOfRows":2,"pageNo":1,"resultCode":0,"resultMsg":"정상","totalCount":3}

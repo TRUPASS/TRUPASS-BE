@@ -1,0 +1,5 @@
+{"response":{"header":{"resultCode":"00","resultMsg":"정상"},"body":{"dataType":"JSON","items":{"item":[
+{"alarm_lvl":"3","country_eng_nm":"Thailand","country_iso_alp2":"TH","country_nm":"태국","region_ty":"일부","remark":"송클라 주 남부 말레이시아 접경지역, 파타니 주, 나라티왓 주, 얄라 주, 태국-캄보디아 국경 50km 이내","written_dt":""},
+{"alarm_lvl":"2","country_eng_nm":"Thailand","country_iso_alp2":"TH","country_nm":"태국","region_ty":"일부","remark":"딱 주","written_dt":""},
+{"alarm_lvl":"1","country_eng_nm":"Thailand","country_iso_alp2":"TH","country_nm":"태국","region_ty":"일부","remark":"2.3단계 및 특별여행주의보 발령 지역을 제외한 지역","written_dt":""}]},
+"numOfRows":300,"pageNo":1,"totalCount":3}}}
