@@ -105,6 +105,38 @@ class SearchProviderCallRepositoryTest {
   }
 
   @Test
+  void 경계에서_늦게_온_이전_기간_예약은_최근_기간_한도를_다시_열지_않는다() {
+    Policy policy = policy(Integer.MAX_VALUE, 1, 1, 1);
+    // 한국 시간으로 2027-01-01 00:00이다. 새 달·새 날·새 시간의 한도를 모두 쓴다.
+    clock.set(Instant.parse("2026-12-31T15:00:00Z"));
+    assertThat(repository.reserve(policy)).isPresent();
+
+    // 그보다 앞서 키를 계산한 요청이 늦게 도착한 것과 같다.
+    clock.set(Instant.parse("2026-12-31T14:59:59Z"));
+    assertThat(repository.reserve(policy)).isEmpty();
+
+    clock.set(Instant.parse("2026-12-31T15:10:00Z"));
+    assertThat(repository.reserve(policy)).isEmpty();
+    String keys =
+        jdbc.queryForObject(
+            "SELECT month_key || '|' || day_key || '|' || hour_key FROM search_provider_budgets"
+                + " WHERE provider = ?",
+            String.class,
+            provider);
+    assertThat(keys).isEqualTo("2027-01|2027-01-01|2027-01-01T00");
+  }
+
+  @Test
+  void 늦게_온_이전_기간_예약은_최근_기간에_센다() {
+    Policy policy = policy(Integer.MAX_VALUE, 5, 5, 5);
+    clock.set(Instant.parse("2026-12-31T15:00:00Z"));
+    assertThat(repository.reserve(policy)).contains(new Usage(1, 1, 1, 1));
+
+    clock.set(Instant.parse("2026-12-31T14:59:59Z"));
+    assertThat(repository.reserve(policy)).contains(new Usage(2, 2, 2, 2));
+  }
+
+  @Test
   void 달이_바뀌면_월_한도가_다시_찬다() {
     Policy policy = policy(Integer.MAX_VALUE, 1, Integer.MAX_VALUE, Integer.MAX_VALUE);
     clock.set(Instant.parse("2026-12-31T14:30:00Z"));

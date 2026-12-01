@@ -73,7 +73,10 @@ public class SearchProviderCallRepository {
         .update();
   }
 
-  /** 한도 안이면 1회를 잡고 잡은 뒤의 사용량을 준다. 한도 중 하나라도 0 이하이거나 찼으면 비어 있다. */
+  /**
+   * 한도 안이면 1회를 잡고 잡은 뒤의 사용량을 준다. 한도 중 하나라도 0 이하이거나 찼으면 비어 있다. 기간 키는 같은 길이의 숫자 문자열이라 크기로 비교할 수 있다.
+   * 경계에서 늦게 도착한 이전 기간의 예약은 더 최근 기간에 센다.
+   */
   public Optional<Usage> reserve(Policy policy) {
     if (policy.totalLimit() <= 0
         || policy.monthlyLimit() <= 0
@@ -91,17 +94,17 @@ public class SearchProviderCallRepository {
             VALUES (:provider, 1, :month, 1, :day, 1, :hour, 1, :now)
             ON CONFLICT (provider) DO UPDATE SET
                 total_used = b.total_used + 1,
-                month_key = EXCLUDED.month_key,
-                month_used = CASE WHEN b.month_key = EXCLUDED.month_key THEN b.month_used + 1 ELSE 1 END,
-                day_key = EXCLUDED.day_key,
-                day_used = CASE WHEN b.day_key = EXCLUDED.day_key THEN b.day_used + 1 ELSE 1 END,
-                hour_key = EXCLUDED.hour_key,
-                hour_used = CASE WHEN b.hour_key = EXCLUDED.hour_key THEN b.hour_used + 1 ELSE 1 END,
+                month_key = GREATEST(b.month_key, EXCLUDED.month_key),
+                month_used = CASE WHEN EXCLUDED.month_key > b.month_key THEN 1 ELSE b.month_used + 1 END,
+                day_key = GREATEST(b.day_key, EXCLUDED.day_key),
+                day_used = CASE WHEN EXCLUDED.day_key > b.day_key THEN 1 ELSE b.day_used + 1 END,
+                hour_key = GREATEST(b.hour_key, EXCLUDED.hour_key),
+                hour_used = CASE WHEN EXCLUDED.hour_key > b.hour_key THEN 1 ELSE b.hour_used + 1 END,
                 updated_at = EXCLUDED.updated_at
             WHERE b.total_used < :totalLimit
-              AND (b.month_key <> EXCLUDED.month_key OR b.month_used < :monthlyLimit)
-              AND (b.day_key <> EXCLUDED.day_key OR b.day_used < :dailyLimit)
-              AND (b.hour_key <> EXCLUDED.hour_key OR b.hour_used < :hourlyLimit)
+              AND (EXCLUDED.month_key > b.month_key OR b.month_used < :monthlyLimit)
+              AND (EXCLUDED.day_key > b.day_key OR b.day_used < :dailyLimit)
+              AND (EXCLUDED.hour_key > b.hour_key OR b.hour_used < :hourlyLimit)
             RETURNING total_used, month_used, day_used, hour_used
             """)
         .param("provider", policy.provider())
