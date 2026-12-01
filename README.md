@@ -26,6 +26,8 @@ cp .env.example .env
 
 `POSTGRES_PASSWORD`와 외부 API 테스트 키는 **노션**에서 받아 채운다. `.env`는 절대 커밋하지 않는다(`.gitignore`에 있음).
 
+> 운영 키(`IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`)는 로컬 `.env`나 테스트 셸에 두지 않는다. 테스트는 Gradle이 비우지만, 로컬 실행(bootRun)은 그대로 유료 API를 부른다.
+
 ### 3. 전체 실행
 
 ```bash

@@ -61,7 +61,14 @@ import org.testcontainers.utility.DockerImageName;
  * FE 흐름 그대로: 로그인 → 검색 시작 → 진행 상태 폴링 → 요청 표 · 후보 · 조합 → 조합 변경. AI · Duffel · LiteAPI만 가짜로 바꾸고 실제 DB
  * · Redis를 쓴다.
  */
-@SpringBootTest(properties = "trupass.search.daily-limit=3")
+@SpringBootTest(
+    properties = {
+      "trupass.search.daily-limit=3",
+      "trupass.search.ignav.enabled=false",
+      "trupass.search.serpapi.enabled=false",
+      "trupass.search.fx.enabled=false",
+      "trupass.search.mofa.service-key="
+    })
 @AutoConfigureMockMvc
 @Testcontainers
 class SearchFlowTest {
