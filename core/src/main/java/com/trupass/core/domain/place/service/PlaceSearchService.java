@@ -54,11 +54,22 @@ public class PlaceSearchService {
   private static final int FIT_SUB_LENGTH = 30;
   private static final int WEB_REQUEST_LENGTH = 200;
   private static final String FIT = "fit";
-  private static final Map<String, String> CITY_JA = Map.of("TYO", "東京", "OSA", "大阪", "FUK", "福岡");
+  private static final Map<String, String> CITY_JA =
+      Map.of("TYO", "東京", "OSA", "大阪", "FUK", "福岡", "SPK", "札幌", "NGO", "名古屋");
+  private static final CityCatalog CITIES = new CityCatalog();
 
-  /** 도시의 일본어 이름(東京). 모르는 도시면 빈 문자열. */
-  static String cityJa(String cityCode) {
-    return CITY_JA.getOrDefault(cityCode, "");
+  /** 일본 도시인지. 일본어 검색어와 동네 이름(일본 주소에서 읽는다)은 일본 도시에서만 쓴다. */
+  static boolean inJapan(CityCatalog.City city) {
+    return "JP".equals(city.countryCode());
+  }
+
+  /** 검색어·지도 링크에 붙일 현지 도시 이름. 일본 도시는 일본어(東京), 다른 도시는 영문명(Da Nang). 모르는 도시면 빈 문자열. */
+  static String cityLocal(String cityCode) {
+    String ja = CITY_JA.get(cityCode);
+    if (ja != null) {
+      return ja;
+    }
+    return CITIES.byCode(cityCode).map(CityCatalog.City::nameEn).orElse("");
   }
 
   static final String DATA_NOTICE =
@@ -208,7 +219,7 @@ public class PlaceSearchService {
   }
 
   /** 검색어 하나. {@code fromRequest}면 그 근거에 나온 장소를 "요청 맞춤"으로 본다. */
-  private record SearchQuery(String text, String language, boolean fromRequest) {}
+  record SearchQuery(String text, String language, boolean fromRequest) {}
 
   private record QueryOutcome(
       SearchQuery query, List<PlaceClientResDTO.WebDocument> documents, String errorCode) {}
@@ -324,9 +335,13 @@ public class PlaceSearchService {
     Map<GroupSpec, List<PlaceCandidate>> candidates =
         loadCandidates(city.code(), query.latitude(), query.longitude());
     long candidatesMs = millisSince(candidatesStarted);
+    // 동네 이름은 일본 주소에서만 읽는다. 다른 나라 주소(중국어 등)는 잘못 읽을 수 있어서 쓰지 않는다.
     String area =
-        PlaceAreaNames.nearestArea(candidates.values().stream().flatMap(List::stream).toList())
-            .orElse(null);
+        inJapan(city)
+            ? PlaceAreaNames.nearestArea(
+                    candidates.values().stream().flatMap(List::stream).toList())
+                .orElse(null)
+            : null;
 
     // 2. 웹 근거
     long webSearchStarted = System.nanoTime();
@@ -384,15 +399,26 @@ public class PlaceSearchService {
   }
 
   /**
-   * 직접 준 검색어가 없으면 만든다. 일본어 글에는 일본어 장소 이름이 나와서 이름 대조가 되므로 일본어 검색어를 중심에 둔다.
+   * 직접 준 검색어가 없으면 만든다. 현지 글에는 현지 장소 이름이 나와서 이름 대조가 되므로 현지 말 검색어를 중심에 둔다.
+   *
+   * <p>일본 도시:
    *
    * <ol>
    *   <li>요청 문장 그대로(한국어). 한국어 후기는 한국어 장소 이름을 써서 이름 대조는 잘 안 되지만, LLM이 읽는 근거가 된다.
    *   <li>요청 낱말의 일본어(東京 上野 美術館 建築). 요청과 맞는 장소를 찾는다.
    *   <li>동네 명소·음식 추천(東京 上野 観光 おすすめ). 요청과 상관없는 인기 신호다.
    * </ol>
+   *
+   * <p>다른 나라 도시(다낭 등)는 일본어를 쓰지 않는다. 장소 데이터 이름이 대개 현지어·영어라서 영어로 찾고, 한국인이 많이 가는 곳은 한국어로 찾는다.
+   *
+   * <ol>
+   *   <li>요청 문장 그대로(한국어).
+   *   <li>한국어 인기 신호(다낭 가볼만한 곳 · 다낭 맛집).
+   *   <li>요청 낱말의 영어(Da Nang art museum recommended).
+   *   <li>영어 인기 신호(Da Nang things to do · Da Nang best local food).
+   * </ol>
    */
-  private static List<SearchQuery> queries(
+  static List<SearchQuery> queries(
       PlaceQuery query, CityCatalog.City city, String area, List<Keyword> keywords) {
     if (query.customQueries() != null && !query.customQueries().isEmpty()) {
       return query.customQueries().stream()
@@ -400,13 +426,27 @@ public class PlaceSearchService {
               new SearchQuery(q.text().strip(), q.language() == null ? "ko" : q.language(), true))
           .toList();
     }
-    String place =
-        CITY_JA.getOrDefault(city.code(), city.nameEn()) + (area == null ? "" : " " + area);
+    String areaPart = area == null ? "" : " " + area;
     List<SearchQuery> queries = new ArrayList<>();
     String webRequest = webRequest(query);
     if (!webRequest.isEmpty()) {
       queries.add(new SearchQuery(city.nameKo() + " " + webRequest, "ko", true));
     }
+    if (!inJapan(city)) {
+      String korean = city.nameKo() + areaPart;
+      String english = city.nameEn() + areaPart;
+      queries.add(new SearchQuery(korean + " 가볼만한 곳", "ko", false));
+      queries.add(new SearchQuery(korean + " 맛집", "ko", false));
+      if (!keywords.isEmpty()) {
+        String words =
+            String.join(" ", keywords.stream().map(Keyword::english).distinct().toList());
+        queries.add(new SearchQuery(english + " " + words + " recommended", "en", true));
+      }
+      queries.add(new SearchQuery(english + " things to do", "en", false));
+      queries.add(new SearchQuery(english + " best local food", "en", false));
+      return queries;
+    }
+    String place = cityLocal(city.code()) + areaPart;
     if (!keywords.isEmpty()) {
       String japanese =
           String.join(" ", keywords.stream().map(Keyword::japanese).distinct().toList());

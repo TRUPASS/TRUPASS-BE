@@ -36,6 +36,7 @@ dependencies {
 tasks.withType(Test).configureEach {
     environment 'IGNAV_API_KEY', ''
     environment 'SERPAPI_API_KEY', ''
+    environment 'GOOGLE_PLACES_API_KEY', ''
     environment 'DATA_GO_KR_SERVICE_KEY', ''
     environment 'TRUPASS_SEARCH_IGNAV_ENABLED', 'false'
     environment 'TRUPASS_SEARCH_SERPAPI_ENABLED', 'false'

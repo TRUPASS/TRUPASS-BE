@@ -258,4 +258,7 @@ public final class SearchClientResDTO {
           at);
     }
   }
+
+  /** 이름으로 찾은 숙소 위치. 좌표만 담는다(Google 약관상 잠시(30일까지) 저장할 수 있는 것은 좌표뿐이라 이름·주소는 받지도 저장하지도 않는다). */
+  public record StayLocation(double latitude, double longitude) {}
 }

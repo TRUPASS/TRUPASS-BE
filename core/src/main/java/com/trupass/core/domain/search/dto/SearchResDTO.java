@@ -252,7 +252,28 @@ public final class SearchResDTO {
       Long budgetGap,
       String currency,
       Instant selectedAt,
-      Instant updatedAt) {}
+      Instant updatedAt) {
+
+    /** 숙소만 바꾼 사본. */
+    public Combination withStay(CombinationStay newStay) {
+      return new Combination(
+          combinationId,
+          searchId,
+          versionNo,
+          flight,
+          newStay,
+          addons,
+          flightAmount,
+          stayAmount,
+          addonAmount,
+          totalAmount,
+          budgetAmount,
+          budgetGap,
+          currency,
+          selectedAt,
+          updatedAt);
+    }
+  }
 
   /**
    * @param outboundFlightNo 가는 편 편명(예: {@code "KE 703"}). 경유면 쉼표로 잇는다.
@@ -266,8 +287,35 @@ public final class SearchResDTO {
       String cabinClass,
       int passengerCount) {}
 
+  /**
+   * 고른 숙소.
+   *
+   * @param roomType 객실 이름. 공급사가 주지 않았으면 null.
+   * @param latitude 숙소 위도. 공급사가 주지 않았고 이름으로도 찾지 못했으면 null.
+   * @param longitude 숙소 경도. {@code latitude}와 함께 null이거나 함께 값이 있다.
+   * @param address 공급사가 준 숙소 주소. 모르면 null(이름으로 찾은 위치의 주소는 쓰지 않는다).
+   */
   public record CombinationStay(
-      Long stayOfferId, String hotelName, String roomType, int nights, boolean breakfastIncluded) {}
+      Long stayOfferId,
+      String hotelName,
+      @Schema(nullable = true) String roomType,
+      int nights,
+      boolean breakfastIncluded,
+      @Schema(nullable = true, example = "35.6812") Double latitude,
+      @Schema(nullable = true, example = "139.7671") Double longitude,
+      @Schema(nullable = true) String address) {
+
+    /** 좌표가 있는지. */
+    public boolean located() {
+      return latitude != null && longitude != null;
+    }
+
+    /** 찾은 좌표를 넣은 사본. 주소는 공급사가 준 값을 그대로 둔다. */
+    public CombinationStay withLocation(double lat, double lon) {
+      return new CombinationStay(
+          stayOfferId, hotelName, roomType, nights, breakfastIncluded, lat, lon, address);
+    }
+  }
 
   /**
    * 고른 추가 선택 하나(아직 고를 수 있는 추가 선택이 없어 늘 빈 목록이다). 자리만 잡아 둔다.
@@ -377,6 +425,8 @@ public final class SearchResDTO {
    * @param hotelId 출처의 호텔 id. 날짜가 달라도 같은 호텔이면 같다.
    * @param reviewScore 10점 만점.
    * @param area 짧은 위치 설명. 아직 없어서 null이다(FE는 address를 쓴다).
+   * @param latitude 숙소 위도. 공급사가 주지 않았으면 null(이 목록에는 채우지 않는다. 이름으로 찾은 좌표는 조합 응답에만 채운다).
+   * @param longitude 숙소 경도. {@code latitude}와 함께 null이거나 함께 값이 있다.
    * @param refundable 환불 가능 여부. 모르면 null.
    * @param cancelPolicy 무료 취소 기한 한 줄(한국 시간, 예: "12월 18일 15:00까지 무료 취소"). 기한을 모르면 null.
    * @param imageUrl 대표 사진(https). 없으면 null.
@@ -395,6 +445,8 @@ public final class SearchResDTO {
       Double reviewScore,
       Integer reviewCount,
       String address,
+      @Schema(nullable = true, example = "35.6812") Double latitude,
+      @Schema(nullable = true, example = "139.7671") Double longitude,
       String area,
       String roomType,
       boolean breakfastIncluded,

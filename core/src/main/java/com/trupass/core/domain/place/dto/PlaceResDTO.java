@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
@@ -59,7 +60,7 @@ public final class PlaceResDTO {
    * 장소 하나.
    *
    * @param no 지도 번호(묶음을 이어서 1부터).
-   * @param name 현지 이름(장소 데이터 그대로, 대개 일본어).
+   * @param name 현지 이름(장소 데이터 그대로, 일본은 대개 일본어, 다른 나라는 현지어·영어).
    * @param nameKo LLM이 붙인 한국어 이름. 점수 순으로 골랐으면 {@code null}.
    * @param kind 한국어 종류(LLM 또는 분류 표).
    * @param why 한 줄 이유(LLM 또는 규칙 문장).
@@ -189,14 +190,16 @@ public final class PlaceResDTO {
   /**
    * 추천 기준 숙소(지도 가운데 핀).
    *
+   * @param latitude 숙소 위도. 공급사가 좌표를 주지 않았고 위치 검색으로도 찾지 못하면 {@code null}이다.
+   * @param longitude 숙소 경도. 위도와 같다.
    * @param current 지금 고른 조합의 숙소와 같은지.
    */
   public record Hotel(
       Long stayOfferId,
       String name,
       String address,
-      double latitude,
-      double longitude,
+      @Schema(nullable = true, example = "35.7126") Double latitude,
+      @Schema(nullable = true, example = "139.7792") Double longitude,
       boolean current) {}
 
   /**
@@ -213,7 +216,7 @@ public final class PlaceResDTO {
    *
    * @param no 지도 번호(묶음을 이어서 1부터).
    * @param name 화면 이름. AI가 붙인 한국어 이름이고, 없으면 현지 이름이다.
-   * @param localName 현지 이름(대개 일본어).
+   * @param localName 현지 이름(일본은 대개 일본어, 다른 나라는 현지어·영어).
    * @param nameAlt 현지 이름 괄호에 있던 다른 표기(영문 등).
    * @param kind 종류(예: 미술관, 라멘집).
    * @param why 한 줄 이유.

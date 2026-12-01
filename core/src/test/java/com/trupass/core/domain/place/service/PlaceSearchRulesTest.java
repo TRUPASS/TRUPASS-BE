@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.trupass.core.domain.search.service.CityCatalog;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -149,5 +150,74 @@ class PlaceSearchRulesTest {
                     false,
                     false)))
         .isEqualTo("가".repeat(200));
+  }
+
+  @Test
+  void 일본_밖_도시는_일본어_없이_한국어와_영어로_찾는다() {
+    CityCatalog.City danang = new CityCatalog().byCode("DAD").orElseThrow();
+
+    List<PlaceSearchService.SearchQuery> queries =
+        PlaceSearchService.queries(
+            query("DAD", "미술관 위주로"), danang, null, PlaceRequestKeywords.match("미술관 위주로"));
+
+    assertThat(queries)
+        .containsExactly(
+            new PlaceSearchService.SearchQuery("다낭 미술관 위주로", "ko", true),
+            new PlaceSearchService.SearchQuery("다낭 가볼만한 곳", "ko", false),
+            new PlaceSearchService.SearchQuery("다낭 맛집", "ko", false),
+            new PlaceSearchService.SearchQuery("Da Nang art museum recommended", "en", true),
+            new PlaceSearchService.SearchQuery("Da Nang things to do", "en", false),
+            new PlaceSearchService.SearchQuery("Da Nang best local food", "en", false));
+    assertThat(queries)
+        .extracting(PlaceSearchService.SearchQuery::text)
+        .noneMatch(text -> text.codePoints().anyMatch(PlaceSearchRulesTest::japaneseOrKanji));
+  }
+
+  @Test
+  void 요청_낱말이_없으면_영어_요청_검색어는_뺀다() {
+    CityCatalog.City danang = new CityCatalog().byCode("DAD").orElseThrow();
+
+    assertThat(PlaceSearchService.queries(query("DAD", ""), danang, null, List.of()))
+        .extracting(PlaceSearchService.SearchQuery::text)
+        .containsExactly("다낭 가볼만한 곳", "다낭 맛집", "Da Nang things to do", "Da Nang best local food");
+  }
+
+  @Test
+  void 일본_도시는_그대로_일본어로_찾는다() {
+    CityCatalog.City tokyo = new CityCatalog().byCode("TYO").orElseThrow();
+
+    assertThat(
+            PlaceSearchService.queries(
+                query("TYO", "미술관"), tokyo, "上野", PlaceRequestKeywords.match("미술관")))
+        .extracting(PlaceSearchService.SearchQuery::text)
+        .containsExactly("도쿄 미술관", "東京 上野 美術館 おすすめ", "東京 上野 観光 おすすめ スポット", "東京 上野 グルメ おすすめ");
+  }
+
+  @Test
+  void 요청_낱말마다_영어가_있다() {
+    assertThat(PlaceRequestKeywords.match("미술관과 라멘, 시장"))
+        .extracting(PlaceRequestKeywords.Keyword::english)
+        .containsExactlyInAnyOrder("art museum", "ramen", "market");
+  }
+
+  @Test
+  void 현지_도시_이름은_일본은_일본어_다른_곳은_영문명이다() {
+    assertThat(PlaceSearchService.cityLocal("TYO")).isEqualTo("東京");
+    assertThat(PlaceSearchService.cityLocal("NGO")).isEqualTo("名古屋");
+    assertThat(PlaceSearchService.cityLocal("DAD")).isEqualTo("Da Nang");
+    assertThat(PlaceSearchService.cityLocal("ZZZ")).isEmpty();
+  }
+
+  private static PlaceSearchService.PlaceQuery query(String cityCode, String request) {
+    return new PlaceSearchService.PlaceQuery(
+        cityCode, 16.06, 108.22, request, List.of(), null, 3, null, true, false, false);
+  }
+
+  /** 가나 · 한자. */
+  private static boolean japaneseOrKanji(int codePoint) {
+    Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+    return script == Character.UnicodeScript.HIRAGANA
+        || script == Character.UnicodeScript.KATAKANA
+        || script == Character.UnicodeScript.HAN;
   }
 }

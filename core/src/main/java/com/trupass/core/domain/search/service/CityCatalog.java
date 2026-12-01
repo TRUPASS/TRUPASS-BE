@@ -23,24 +23,40 @@ public class CityCatalog {
    * @param code IATA 도시 코드. 공항이 하나뿐인 도시는 공항 코드와 같다.
    * @param nameEn LiteAPI {@code cityName}에 그대로 넣는 이름.
    * @param countryCode ISO 3166-1 alpha-2.
+   * @param latitude 도심 위도. 숙소 위치 검색 결과가 이 도시인지 거리로 볼 때 쓴다.
+   * @param longitude 도심 경도.
    */
-  public record City(String code, String nameKo, String nameEn, String countryCode) {}
+  public record City(
+      String code,
+      String nameKo,
+      String nameEn,
+      String countryCode,
+      double latitude,
+      double longitude) {}
 
   private static final List<Entry> ENTRIES =
       List.of(
-          new Entry(new City("SEL", "서울", "Seoul", "KR"), "인천", "김포", "ICN", "GMP"),
-          new Entry(new City("PUS", "부산", "Busan", "KR"), "김해"),
-          new Entry(new City("CJU", "제주", "Jeju", "KR"), "제주도"),
-          new Entry(new City("OSA", "오사카", "Osaka", "JP"), "간사이", "KIX", "ITM"),
-          new Entry(new City("TYO", "도쿄", "Tokyo", "JP"), "동경", "나리타", "하네다", "NRT", "HND"),
-          new Entry(new City("FUK", "후쿠오카", "Fukuoka", "JP")),
-          new Entry(new City("SPK", "삿포로", "Sapporo", "JP"), "CTS", "신치토세"),
-          new Entry(new City("NGO", "나고야", "Nagoya", "JP")),
-          new Entry(new City("BKK", "방콕", "Bangkok", "TH"), "DMK"),
-          new Entry(new City("TPE", "타이베이", "Taipei", "TW"), "타이페이", "대만", "TSA"),
-          new Entry(new City("HKG", "홍콩", "Hong Kong", "HK")),
-          new Entry(new City("SIN", "싱가포르", "Singapore", "SG"), "싱가폴"),
-          new Entry(new City("DAD", "다낭", "Da Nang", "VN"), "Danang"));
+          new Entry(
+              new City("SEL", "서울", "Seoul", "KR", 37.5665, 126.9780), "인천", "김포", "ICN", "GMP"),
+          new Entry(new City("PUS", "부산", "Busan", "KR", 35.1796, 129.0756), "김해"),
+          new Entry(new City("CJU", "제주", "Jeju", "KR", 33.3800, 126.5500), "제주도"),
+          new Entry(new City("OSA", "오사카", "Osaka", "JP", 34.6937, 135.5023), "간사이", "KIX", "ITM"),
+          new Entry(
+              new City("TYO", "도쿄", "Tokyo", "JP", 35.6812, 139.7671),
+              "동경",
+              "나리타",
+              "하네다",
+              "NRT",
+              "HND"),
+          new Entry(new City("FUK", "후쿠오카", "Fukuoka", "JP", 33.5902, 130.4017)),
+          new Entry(new City("SPK", "삿포로", "Sapporo", "JP", 43.0618, 141.3545), "CTS", "신치토세"),
+          new Entry(new City("NGO", "나고야", "Nagoya", "JP", 35.1815, 136.9066)),
+          new Entry(new City("BKK", "방콕", "Bangkok", "TH", 13.7563, 100.5018), "DMK"),
+          new Entry(
+              new City("TPE", "타이베이", "Taipei", "TW", 25.0330, 121.5654), "타이페이", "대만", "TSA"),
+          new Entry(new City("HKG", "홍콩", "Hong Kong", "HK", 22.3193, 114.1694)),
+          new Entry(new City("SIN", "싱가포르", "Singapore", "SG", 1.3521, 103.8198), "싱가폴"),
+          new Entry(new City("DAD", "다낭", "Da Nang", "VN", 16.0544, 108.2022), "Danang"));
 
   private record Entry(City city, String... extraAliases) {
     Stream<String> aliases() {

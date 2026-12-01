@@ -9,6 +9,8 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 public class SearchProviderCallRepository {
+  private static final Logger log = LoggerFactory.getLogger(SearchProviderCallRepository.class);
   static final ZoneId KST = ZoneId.of("Asia/Seoul");
   private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy-MM");
   private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -50,7 +53,29 @@ public class SearchProviderCallRepository {
         .optional();
   }
 
-  /** 응답을 지금 시각으로 저장한다. 같은 키는 덮어쓰고, 유효기간이 지난 같은 공급사 행은 지운다. */
+  /**
+   * 지금부터 {@code ahead} 안에 유효기간이 끝날 같은 공급사 행까지 지우고 지운 행 수를 준다. {@code ahead}가 0이면 이미 만료된 행만 지운다. 주기
+   * 작업({@code SearchProviderResponseCleaner})은 Google Places에만 정리 주기를 넘겨(주기는 그 {@code cache-ttl}
+   * 이하로 막는다) 제때 돌면 좌표가 유효기간을 넘겨 남지 않게 하고, 나머지 공급사에는 0을 넘긴다. {@code ahead}만큼 아직 유효한 행이 일찍 사라질 수 있고,
+   * {@code ahead}가 유효기간 이상이면 지금까지 저장한 행을 모두 지운다. 조건만으로 지우므로 여러 인스턴스가 함께 불러도 결과가 같다.
+   */
+  public int deleteExpiring(Policy policy, Duration ahead) {
+    Instant now = clock.instant();
+    Instant cutoff =
+        ahead.compareTo(policy.cacheTtl()) >= 0 ? now : now.minus(policy.cacheTtl()).plus(ahead);
+    return deleteExpired(policy.provider(), cutoff);
+  }
+
+  private int deleteExpired(String provider, Instant cutoff) {
+    return jdbc.sql(
+            "DELETE FROM search_provider_responses WHERE provider = :provider AND fetched_at <="
+                + " :cutoff")
+        .param("provider", provider)
+        .param("cutoff", utc(cutoff))
+        .update();
+  }
+
+  /** 응답을 지금 시각으로 저장한다. 같은 키는 덮어쓰고, 유효기간이 지난 같은 공급사 행은 지운다. 지우기가 실패해도 저장은 그대로 두고 주기 작업이 다음에 지운다. */
   public void save(Policy policy, String requestKey, String payload) {
     Instant now = clock.instant();
     jdbc.sql(
@@ -65,12 +90,12 @@ public class SearchProviderCallRepository {
         .param("payload", payload)
         .param("now", utc(now))
         .update();
-    jdbc.sql(
-            "DELETE FROM search_provider_responses WHERE provider = :provider AND fetched_at <="
-                + " :cutoff")
-        .param("provider", policy.provider())
-        .param("cutoff", utc(now.minus(policy.cacheTtl())))
-        .update();
+    try {
+      deleteExpired(policy.provider(), now.minus(policy.cacheTtl()));
+    } catch (RuntimeException e) {
+      log.warn(
+          "{} expired responses not purged: {}", policy.provider(), e.getClass().getSimpleName());
+    }
   }
 
   /**

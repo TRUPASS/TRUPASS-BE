@@ -89,6 +89,7 @@ class PlaceRecommendationStore {
    * 새 추천을 저장한다. 번호는 이 버전의 마지막 번호 + 1이다. 동시에 두 번 저장하면 한쪽이 유일 제약({@value #NUMBER_CONSTRAINT})에
    * 걸린다(부르는 쪽이 {@link #isNumberCollision}으로 가려 한 번 더 시도한다).
    *
+   * @param stay 적을 숙소. 좌표는 공급사가 준 것만 넣는다(Google Places로 찾은 좌표는 {@code null}로 넘긴다).
    * @param reviewsExpireAt 후기를 다시 찾을 시각.
    */
   @Transactional
