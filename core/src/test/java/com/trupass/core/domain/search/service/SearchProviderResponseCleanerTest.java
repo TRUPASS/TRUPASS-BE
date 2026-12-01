@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -16,6 +17,7 @@ import com.trupass.core.global.config.TrupassProperties;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -31,26 +33,30 @@ class SearchProviderResponseCleanerTest {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
     Policy serpApi = policy("serpapi", Duration.ofHours(12));
     Policy places = policy("google_places", Duration.ofDays(30));
-    given(repository.deleteExpiring(serpApi, INTERVAL))
+    given(repository.deleteExpiring(serpApi, Duration.ZERO))
         .willThrow(new DataAccessResourceFailureException("db down"));
     given(repository.deleteExpiring(places, INTERVAL)).willReturn(3);
 
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(serpApi, places), INTERVAL);
+        new SearchProviderResponseCleaner(
+            repository, List.of(serpApi, places), Set.of("google_places"), INTERVAL);
 
     assertThatCode(cleaner::purgeExpired).doesNotThrowAnyException();
     verify(repository).deleteExpiring(places, INTERVAL);
   }
 
   @Test
-  void 정리_주기만큼_앞당겨_지우고_뜬_뒤_1분에_처음_돌아_시작_시각_기준으로_반복한다() throws Exception {
+  void 미리_지우는_공급사만_정리_주기만큼_앞당기고_뜬_뒤_1분에_처음_돌아_시작_시각_기준으로_반복한다() throws Exception {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
+    Policy ignav = policy("ignav", Duration.ofHours(6));
     Policy places = policy("google_places", Duration.ofDays(30));
 
-    new SearchProviderResponseCleaner(repository, List.of(places), Duration.ofMinutes(10))
+    new SearchProviderResponseCleaner(
+            repository, List.of(ignav, places), Set.of("google_places"), Duration.ofMinutes(10))
         .purgeExpired();
 
     verify(repository).deleteExpiring(places, Duration.ofMinutes(10));
+    verify(repository).deleteExpiring(ignav, Duration.ZERO);
     Scheduled scheduled =
         SearchProviderResponseCleaner.class
             .getMethod("purgeExpired")
@@ -62,42 +68,67 @@ class SearchProviderResponseCleanerTest {
   }
 
   @Test
-  void 기본_설정이면_정리_주기_1시간이_모든_공급사_유효기간보다_짧아_만들어지고_세_공급사를_지운다() {
+  void 기본_설정이면_세_공급사를_지우고_Google_Places만_미리_지운다() {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
 
+    // Google Places 키가 비어 있어도 같다
     new SearchProviderResponseCleaner(repository, properties(Map.of())).purgeExpired();
 
-    verify(repository, times(3)).deleteExpiring(any(Policy.class), eq(INTERVAL));
+    verify(repository).deleteExpiring(provider("google_places"), eq(INTERVAL));
+    verify(repository).deleteExpiring(provider("ignav"), eq(Duration.ZERO));
+    verify(repository).deleteExpiring(provider("serpapi"), eq(Duration.ZERO));
+    verify(repository, times(3)).deleteExpiring(any(Policy.class), any(Duration.class));
   }
 
   @Test
-  void 정리_주기가_가장_짧은_공급사_유효기간보다_길면_만들어지지_않는다() {
+  void 정리_주기가_Google_Places_유효기간보다_길면_만들어지지_않는다() {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
 
-    // Ignav 기본 6시간보다 길다
+    // 기본 30일보다 길다
     assertThatThrownBy(() ->
             new SearchProviderResponseCleaner(
                 repository,
-                properties(Map.of("trupass.search.provider-cache-purge-interval", "7h"))))
+                properties(Map.of("trupass.search.provider-cache-purge-interval", "31d"))))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("ignav");
-    // 공급사 유효기간을 기본 주기(1시간)보다 짧게 줄여도 같다
+        .hasMessageContaining("google_places");
+    // Google Places 유효기간을 기본 주기(1시간)보다 짧게 줄여도 같다
     assertThatThrownBy(() ->
             new SearchProviderResponseCleaner(
-                repository, properties(Map.of("trupass.search.serpapi.cache-ttl", "30m"))))
+                repository, properties(Map.of("trupass.search.google-places.cache-ttl", "30m"))))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("serpapi");
+        .hasMessageContaining("google_places");
   }
 
   @Test
-  void 정리_주기가_가장_짧은_공급사_유효기간과_같으면_만들어진다() {
+  void 정리_주기가_다른_공급사_유효기간보다_길어도_만들어지고_그_공급사는_만료된_행만_지운다() {
+    SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
+
+    // Ignav 기본 6시간보다 길다
+    new SearchProviderResponseCleaner(
+            repository, properties(Map.of("trupass.search.provider-cache-purge-interval", "7h")))
+        .purgeExpired();
+    verify(repository).deleteExpiring(provider("ignav"), eq(Duration.ZERO));
+    verify(repository).deleteExpiring(provider("google_places"), eq(Duration.ofHours(7)));
+    // SerpApi 유효기간을 기본 주기(1시간)보다 짧게 줄여도 같다
+    assertThatCode(() ->
+            new SearchProviderResponseCleaner(
+                repository, properties(Map.of("trupass.search.serpapi.cache-ttl", "30m"))))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void 정리_주기가_Google_Places_유효기간과_같으면_만들어진다() {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
 
     assertThatCode(() ->
             new SearchProviderResponseCleaner(
                 repository,
-                properties(Map.of("trupass.search.provider-cache-purge-interval", "6h"))))
+                properties(Map.of("trupass.search.provider-cache-purge-interval", "30d"))))
         .doesNotThrowAnyException();
+  }
+
+  private static Policy provider(String name) {
+    return argThat(policy -> policy != null && policy.provider().equals(name));
   }
 
   /** 설정 값이 실제로 묶이는 방식대로 만든다. 값을 안 주면 application.yml이 아니라 레코드 기본값이다. */

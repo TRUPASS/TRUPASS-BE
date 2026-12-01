@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -258,8 +259,10 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
+    // 미리 지우지 않는 공급사(Ignav, SerpApi)
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofMinutes(10));
+        new SearchProviderResponseCleaner(
+            repository, List.of(policy), Set.of(), Duration.ofMinutes(10));
     Instant savedAt = clock.instant();
     repository.save(policy, "old", "[]");
     clock.set(savedAt.plus(Duration.ofMinutes(50)));
@@ -280,7 +283,7 @@ class SearchProviderCallRepositoryTest {
   }
 
   @Test
-  void 주기_작업은_다음_실행_전에_만료될_행까지_지워_유효기간을_넘겨_남기지_않는다() {
+  void 미리_지우는_공급사는_주기_작업이_다음_실행_전에_만료될_행까지_지워_유효기간을_넘겨_남기지_않는다() {
     Policy policy =
         new Policy(
             provider,
@@ -290,8 +293,9 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
     Duration interval = Duration.ofMinutes(10);
+    // 미리 지우는 공급사(Google Places)
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(policy), interval);
+        new SearchProviderResponseCleaner(repository, List.of(policy), Set.of(provider), interval);
     Instant start = clock.instant();
     for (int minute = 0; minute <= 60; minute += 5) {
       clock.set(start.plus(Duration.ofMinutes(minute)));
@@ -321,7 +325,7 @@ class SearchProviderCallRepositoryTest {
   }
 
   @Test
-  void 정리_주기가_유효기간과_같으면_주기_작업이_저장한_행을_모두_지우고_유효기간을_넘겨_남기지_않는다() {
+  void 미리_지우는_공급사는_정리_주기가_유효기간과_같으면_주기_작업이_저장한_행을_모두_지우고_유효기간을_넘겨_남기지_않는다() {
     Policy policy =
         new Policy(
             provider,
@@ -331,7 +335,8 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofHours(1));
+        new SearchProviderResponseCleaner(
+            repository, List.of(policy), Set.of(provider), Duration.ofHours(1));
     Instant start = clock.instant();
     repository.save(policy, "a", "[]");
     clock.advance(Duration.ofMinutes(1));
@@ -354,6 +359,38 @@ class SearchProviderCallRepositoryTest {
         repository.save(policy, "r" + minute, "[]");
       }
     }
+  }
+
+  @Test
+  void 미리_지우지_않는_공급사는_주기_작업이_유효한_행을_남기고_만료된_행만_지운다() {
+    Policy policy =
+        new Policy(
+            provider,
+            Duration.ofHours(1),
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE);
+    // 정리 주기가 유효기간보다 길어도 만들어진다
+    SearchProviderResponseCleaner cleaner =
+        new SearchProviderResponseCleaner(
+            repository, List.of(policy), Set.of(), Duration.ofHours(2));
+    Instant start = clock.instant();
+    repository.save(policy, "a", "[]");
+    clock.set(start.plus(Duration.ofMinutes(5)));
+    repository.save(policy, "b", "[]");
+
+    // 1분 남은 행도 지우지 않는다
+    clock.set(start.plus(Duration.ofMinutes(59)));
+    cleaner.purgeExpired();
+    assertThat(responseRows()).isEqualTo(2);
+    assertThat(repository.find(policy, "a")).isPresent();
+
+    // 만료된 행만 지운다
+    clock.set(start.plus(Duration.ofMinutes(60)));
+    cleaner.purgeExpired();
+    assertThat(responseRows()).isEqualTo(1);
+    assertThat(repository.find(policy, "b")).isPresent();
   }
 
   /** 남은 행 중 가장 오래된 것의 나이. 없으면 0이다. */
