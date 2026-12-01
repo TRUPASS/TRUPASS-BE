@@ -86,7 +86,7 @@ public class ResultSearcher {
     StayDates requested = new StayDates(criteria.departureDate(), criteria.returnDate());
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       Future<Timed<List<StayOffer>>> baseStays =
-          executor.submit(timed(() -> searchStays(criteria, requested)));
+          executor.submit(timed(() -> searchStays(criteria, requested, true)));
 
       List<FlightOffer> flights;
       List<FlightPick> picks;
@@ -95,7 +95,8 @@ public class ResultSearcher {
             await(
                 executor.submit(
                     timed(() ->
-                        searchFlights(criteria, criteria.departureDate(), criteria.returnDate()))));
+                        searchFlights(
+                            criteria, criteria.departureDate(), criteria.returnDate(), true))));
         timings.put("flightSearch", base.millis());
         flights = new ArrayList<>(base.value());
         widen(criteria, flights, executor, timings);
@@ -150,7 +151,7 @@ public class ResultSearcher {
           continue;
         }
         LocalDate returning = criteria.returnDate().plusDays(shift);
-        round.add(executor.submit(() -> searchFlights(criteria, departure, returning)));
+        round.add(executor.submit(() -> searchFlights(criteria, departure, returning, false)));
       }
       for (Future<List<FlightOffer>> future : round) {
         flights.addAll(bestEffort(future, "flight search (widened dates)"));
@@ -189,7 +190,7 @@ public class ResultSearcher {
     long started = System.nanoTime();
     Map<StayDates, Future<List<StayOffer>>> futures = new LinkedHashMap<>();
     for (StayDates dates : missing) {
-      futures.put(dates, executor.submit(() -> searchStays(criteria, dates)));
+      futures.put(dates, executor.submit(() -> searchStays(criteria, dates, false)));
     }
     futures.forEach(
         (dates, future) -> staysByDates.put(dates, bestEffort(future, "stay search " + dates)));
@@ -200,7 +201,7 @@ public class ResultSearcher {
    * 출발 시간대는 Duffel에 넘기지 않는다. 넘기면 그 시간대에 편이 없을 때 다시 불러야 해서, 넓게 받아 온 뒤 {@link ResultRanker}가 순위로 가린다.
    */
   private List<FlightOffer> searchFlights(
-      SearchCriteria criteria, LocalDate departure, LocalDate returning) {
+      SearchCriteria criteria, LocalDate departure, LocalDate returning, boolean requestedDates) {
     return flightSearchClient.search(
         new SearchClientReqDTO.Flight(
             criteria.origin().code(),
@@ -210,10 +211,12 @@ public class ResultSearcher {
             criteria.adults(),
             null,
             null,
-            TripRecommendationService.MAX_CONNECTIONS));
+            TripRecommendationService.MAX_CONNECTIONS,
+            requestedDates));
   }
 
-  private List<StayOffer> searchStays(SearchCriteria criteria, StayDates dates) {
+  private List<StayOffer> searchStays(
+      SearchCriteria criteria, StayDates dates, boolean requestedDates) {
     return staySearchClient.search(
         new SearchClientReqDTO.Stay(
             criteria.destination().nameEn(),
@@ -222,7 +225,8 @@ public class ResultSearcher {
             dates.checkout(),
             criteria.adults(),
             criteria.minReviewScore(),
-            TripRecommendationService.STAY_LIMIT));
+            TripRecommendationService.STAY_LIMIT,
+            requestedDates));
   }
 
   // ---- 기다리기 ----

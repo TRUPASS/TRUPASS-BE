@@ -185,11 +185,11 @@ public class TossPaymentClient implements PaymentClient {
         return;
       }
       log.warn("toss revokeBillingKey failed: status={} code={}", e.getStatusCode().value(), code);
-      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE, e);
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
     } catch (ResourceAccessException e) {
-      throw new GeneralException(PaymentErrorCode.PG_TIMEOUT, e);
+      throw pgFailure("revokeBillingKey", PaymentErrorCode.PG_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE, e);
+      throw pgFailure("revokeBillingKey", PaymentErrorCode.PG_UNAVAILABLE, e);
     }
   }
 
@@ -217,6 +217,9 @@ public class TossPaymentClient implements PaymentClient {
   /**
    * 토스 응답 에러를 우리 에러 코드로 바꾼다. 4xx는 카드·요청 거절({@code rejected}), 단 401·403은 키 설정 문제라 PG 오류로 본다. 5xx는
    * PG 오류, 연결·읽기 시간 초과는 PG_TIMEOUT이다. 409는 같은 멱등 키의 첫 요청이 아직 처리 중이라는 뜻이라 다시 시도할 수 있는 PG 오류로 본다.
+   *
+   * <p>원래 예외는 원인(cause)으로 붙이지 않는다. 자동결제·삭제는 빌링키가 요청 URL에 들어가고, RestClient 예외 메시지에는 그 URL이 그대로 남는다.
+   * 5xx 에러는 전역 예외 처리에서 원인까지 로그에 찍히므로, 상태·토스 에러 코드·예외 종류만 따로 남긴다.
    */
   private <T> T call(String operation, PaymentErrorCode rejected, Supplier<T> c) {
     try {
@@ -225,14 +228,28 @@ public class TossPaymentClient implements PaymentClient {
       int status = e.getStatusCode().value();
       log.warn("toss {} failed: status={} code={}", operation, status, errorCode(e));
       if (status == 401 || status == 403 || status == 409 || e.getStatusCode().is5xxServerError()) {
-        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE, e);
+        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
       }
-      throw new GeneralException(rejected, e);
+      throw new GeneralException(rejected);
     } catch (ResourceAccessException e) {
-      throw new GeneralException(PaymentErrorCode.PG_TIMEOUT, e);
+      throw pgFailure(operation, PaymentErrorCode.PG_TIMEOUT, e);
     } catch (RestClientException e) {
-      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE, e);
+      throw pgFailure(operation, PaymentErrorCode.PG_UNAVAILABLE, e);
     }
+  }
+
+  /**
+   * 응답을 받지 못한 실패. 예외 메시지에는 빌링키가 든 요청 URL이 있어서 찍지 않고, 가장 안쪽 원인의 종류만 남긴다(예: {@code
+   * HttpTimeoutException}).
+   */
+  private static GeneralException pgFailure(
+      String operation, PaymentErrorCode code, RestClientException e) {
+    Throwable root = e;
+    while (root.getCause() != null && root.getCause() != root) {
+      root = root.getCause();
+    }
+    log.warn("toss {} failed: {} ({})", operation, code.getCode(), root.getClass().getSimpleName());
+    return new GeneralException(code);
   }
 
   private static String errorCode(RestClientResponseException e) {

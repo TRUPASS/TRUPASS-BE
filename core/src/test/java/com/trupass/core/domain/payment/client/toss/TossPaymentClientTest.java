@@ -216,6 +216,43 @@ class TossPaymentClientTest {
   }
 
   @Test
+  void 실패_예외에는_빌링키가_든_요청_URL을_남기지_않는다() {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andExpect(method(HttpMethod.DELETE))
+        .andRespond(withException(new SocketTimeoutException("read timed out")));
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andExpect(method(HttpMethod.POST))
+        .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+    assertThatThrownBy(() ->
+            client.revokeBillingKey(
+                new PaymentClientReqDTO.RevokeBillingKey(BILLING_KEY, CUSTOMER_KEY)))
+        .isInstanceOf(GeneralException.class)
+        .satisfies(e -> assertNoBillingKey(e, PaymentErrorCode.PG_TIMEOUT));
+    assertThatThrownBy(() ->
+            client.approveWithBillingKey(
+                new PaymentClientReqDTO.ApproveWithBillingKey(
+                    BILLING_KEY,
+                    CUSTOMER_KEY,
+                    "chk-0001",
+                    "주문",
+                    Money.krw(15_000),
+                    new IdempotencyKey("chk-0001"))))
+        .isInstanceOf(GeneralException.class)
+        .satisfies(e -> assertNoBillingKey(e, PaymentErrorCode.PG_UNAVAILABLE));
+  }
+
+  /** 전역 예외 처리는 5xx 에러의 원인까지 로그에 찍는다. 원인 체인 어디에도 빌링키가 없어야 한다. */
+  private static void assertNoBillingKey(Throwable e, PaymentErrorCode expected) {
+    assertThat(((GeneralException) e).getErrorCode()).isEqualTo(expected);
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      assertThat(String.valueOf(t.getMessage())).doesNotContain(BILLING_KEY);
+    }
+  }
+
+  @Test
   void 라이브_키면_뜨지_않는다() {
     assertThatThrownBy(() -> new TossPaymentClient(RestClient.create(), "live_sk_x"))
         .isInstanceOf(IllegalStateException.class);

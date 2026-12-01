@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.function.Predicate;
@@ -351,10 +352,12 @@ public class ResultRanker {
       if (isFake(offer)) {
         continue;
       }
-      best.merge(
-          physicalKey(offer),
-          new PricedFlight(offer, krw.toKrw(offer.price())),
-          ResultRanker::cheaper);
+      Optional<Money> price = krw.tryToKrw(offer.price());
+      if (price.isEmpty()) {
+        // 환율이 없는 통화는 비교할 수 없어 뺀다.
+        continue;
+      }
+      best.merge(physicalKey(offer), new PricedFlight(offer, price.get()), ResultRanker::cheaper);
     }
     return List.copyOf(best.values());
   }
@@ -471,7 +474,8 @@ public class ResultRanker {
         offer.price(),
         offer.expiresAt(),
         List.copyOf(slices),
-        offer.checkedBags());
+        offer.checkedBags(),
+        offer.fetchedAt());
   }
 
   private static boolean hasOperator(FlightSegment segment) {
@@ -650,7 +654,11 @@ public class ResultRanker {
       if (!offer.taxesIncluded()) {
         continue;
       }
-      StayChoice choice = new StayChoice(offer, krw.toKrw(offer.price()));
+      Optional<Money> price = krw.tryToKrw(offer.price());
+      if (price.isEmpty()) {
+        continue;
+      }
+      StayChoice choice = new StayChoice(offer, price.get());
       byHotel.merge(
           offer.hotelId(),
           choice,

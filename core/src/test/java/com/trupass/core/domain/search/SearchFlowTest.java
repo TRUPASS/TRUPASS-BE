@@ -26,6 +26,7 @@ import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
@@ -33,9 +34,11 @@ import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -61,7 +64,14 @@ import org.testcontainers.utility.DockerImageName;
  * FE 흐름 그대로: 로그인 → 검색 시작 → 진행 상태 폴링 → 요청 표 · 후보 · 조합 → 조합 변경. AI · Duffel · LiteAPI만 가짜로 바꾸고 실제 DB
  * · Redis를 쓴다.
  */
-@SpringBootTest(properties = "trupass.search.daily-limit=3")
+@SpringBootTest(
+    properties = {
+      "trupass.search.daily-limit=3",
+      "trupass.search.ignav.enabled=false",
+      "trupass.search.serpapi.enabled=false",
+      "trupass.search.fx.enabled=false",
+      "trupass.search.mofa.service-key="
+    })
 @AutoConfigureMockMvc
 @Testcontainers
 class SearchFlowTest {
@@ -87,6 +97,7 @@ class SearchFlowTest {
 
   @Autowired MockMvc mockMvc;
   @Autowired StaleSearchCleaner staleSearchCleaner;
+  @Autowired SearchFlightOfferRepository flightOfferRepository;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean AgentClient agentClient;
@@ -182,7 +193,9 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
         .andExpect(jsonPath("$.result.conditions[0].label").value("구간"))
         .andExpect(jsonPath("$.result.conditions[0].value").value("인천, 김포 → 오사카 (간사이, 이타미)"))
-        .andExpect(jsonPath("$.result.conditions[*].label").value(hasItem("예산")));
+        .andExpect(jsonPath("$.result.conditions[*].label").value(hasItem("예산")))
+        // 외교부 키를 비워 두었으므로 여행 정보는 없다
+        .andExpect(jsonPath("$.result.destinationInfo").isEmpty());
 
     // 결과 화면: 항공 순위마다 그 일정의 숙소 순위. 첫 검색이라 isNew는 비어 있다.
     String offers =
@@ -481,6 +494,45 @@ class SearchFlowTest {
   }
 
   @Test
+  void 외화_요금이_섞이면_결과_안내에_환율_문장을_덧붙인다() throws Exception {
+    // 합성 데이터: 항공은 USD 300.00, 숙소는 원화. 실시간 환율이 꺼져 있어 고정 환율(1400)로 바꾼다.
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(flight("KE", "KE703", new Money(30_000, "USD"), 30));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+    willReturn(List.of(stay("lp1", 380_000, "RO", "Room Only")))
+        .given(staySearchClient)
+        .search(any());
+    String token = accessToken("sub-search-fx");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String body =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights[*].priceAmount").value(contains(420_000)))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    String notice = JsonPath.read(body, "$.result.dataNotice");
+    assertThat(notice).endsWith(" 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.");
+  }
+
+  @Test
   void 남의_검색은_없는_검색처럼_404다() throws Exception {
     String owner = accessToken("sub-search-owner");
     long searchId = startedId(owner);
@@ -573,6 +625,56 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.flights").value(empty()));
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
+  }
+
+  @Test
+  void 캐시에서_꺼낸_요금이_섞이면_요금_조회_시각은_그중_가장_오래된_시각이다() throws Exception {
+    // 합성 데이터: KE 요금만 5시간 전에 조회해 캐시에 있던 것처럼 조회 시각을 붙인다
+    Instant cachedAt = Instant.now().minus(Duration.ofHours(5)).truncatedTo(ChronoUnit.SECONDS);
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(
+            flight("NH", "NH862", 420_000), flight("KE", "KE703", 380_000).withFetchedAt(cachedAt));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+    String token = accessToken("sub-search-cached-fare");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String versionBody =
+        version(token, searchId)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(Instant.parse(JsonPath.read(versionBody, "$.result.priceCheckedAt")))
+        .isEqualTo(cachedAt);
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights[0].outbound.flightNo").value("KE 703"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(Instant.parse(JsonPath.read(offers, "$.result.priceCheckedAt"))).isEqualTo(cachedAt);
+    long keId = id(offers, "$.result.flights[0].flightOfferId");
+    long nhId = id(offers, "$.result.flights[1].flightOfferId");
+    assertThat(flightOfferRepository.findById(keId).orElseThrow().getFetchedAt())
+        .isEqualTo(cachedAt);
+    assertThat(flightOfferRepository.findById(nhId).orElseThrow().getFetchedAt()).isAfter(cachedAt);
   }
 
   @Test
@@ -782,6 +884,11 @@ class SearchFlowTest {
   /** {@code daysLater}일 뒤 09:00 GMP → KIX, 이틀 뒤 18:00 KIX → GMP 직항 왕복. */
   private static SearchClientResDTO.FlightOffer flight(
       String owner, String number, long krw, int daysLater) {
+    return flight(owner, number, Money.krw(krw), daysLater);
+  }
+
+  private static SearchClientResDTO.FlightOffer flight(
+      String owner, String number, Money price, int daysLater) {
     LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(daysLater).atTime(9, 0);
     LocalDateTime back = out.plusDays(2).withHour(18);
     return new SearchClientResDTO.FlightOffer(
@@ -789,7 +896,7 @@ class SearchFlowTest {
         "off_" + number,
         owner,
         owner + " Airways",
-        Money.krw(krw),
+        price,
         null,
         List.of(slice("GMP", "KIX", number, out), slice("KIX", "GMP", number + "R", back)),
         1);

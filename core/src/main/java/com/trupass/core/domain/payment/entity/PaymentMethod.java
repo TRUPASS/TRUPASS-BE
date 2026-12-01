@@ -85,6 +85,21 @@ public class PaymentMethod {
     this.updatedAt = now;
   }
 
+  /** 삭제한다. 행은 지우지 않고 DELETED로 바꾼다(결제·서명 기록이 가리킬 수 있다). 이미 삭제했으면 그대로 둔다. */
+  public void delete(Instant now) {
+    if (status == PaymentMethodStatus.DELETED) {
+      return;
+    }
+    this.status = PaymentMethodStatus.DELETED;
+    this.deletedAt = now;
+    this.updatedAt = now;
+  }
+
+  /** PG에 넘길 결제 토큰(복호화한 값). PG 호출에만 쓰고 응답·로그에 넣지 않는다. */
+  public String billingKeyForPg() {
+    return billingKey;
+  }
+
   public Long getId() {
     return id;
   }

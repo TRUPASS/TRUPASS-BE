@@ -121,13 +121,18 @@ public record TrupassProperties(
   public record Audit(@DefaultValue("./data/audit") Path localDir) {}
 
   /**
-   * 항공·숙소 검색. 키가 비어 있어도 애플리케이션은 뜨고, 검색을 부를 때 실패한다. 테스트·샌드박스 키만 받는다(Duffel {@code duffel_test_},
-   * LiteAPI {@code sand_}).
+   * 항공·숙소 검색. 키가 비어 있어도 애플리케이션은 뜨고, 검색을 부를 때 실패한다. Duffel·LiteAPI는 테스트·샌드박스 키만 받는다(Duffel {@code
+   * duffel_test_}, LiteAPI {@code sand_}). Ignav·SerpApi는 실제 키라 운영에서만 켜고, 키가 비어 있으면 켜도 빠진다.
    *
-   * @param krwRates 통화별 1단위의 원화 값(예: {@code USD: 1400}). MVP는 설정 파일의 고정 환율을 쓴다.
+   * @param krwRates 통화별 1단위의 원화 값(예: {@code USD: 1400}). 실시간 환율을 못 받을 때 쓰는 고정 환율이자 실시간 환율의 ±20% 검사
+   *     기준이다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 외부 API·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    * @param kiwi Duffel과 함께 부르는 항공 공급사. 기본은 꺼짐.
    * @param myrealtrip Duffel·LiteAPI와 함께 부르는 항공·숙소 공급사. 기본은 꺼짐.
+   * @param ignav 실제 운임을 주는 유료 항공 공급사. 기본은 꺼짐이고 운영에서만 켠다.
+   * @param serpapi Google Hotels(SerpApi) 유료 숙소 공급사. 기본은 꺼짐이고 운영에서만 켠다.
+   * @param fx 외화 요금을 원화로 바꿀 실시간 환율. 꺼지면 고정 환율만 쓴다.
+   * @param mofa 목적지 배지에 쓰는 외교부 공공데이터(여행경보·무비자). 키가 비어 있으면 부르지 않는다.
    */
   public record Search(
       @DefaultValue Duffel duffel,
@@ -136,7 +141,11 @@ public record TrupassProperties(
       Map<String, BigDecimal> krwRates,
       @DefaultValue("30") int dailyLimit,
       @DefaultValue Kiwi kiwi,
-      @DefaultValue MyRealTrip myrealtrip) {
+      @DefaultValue MyRealTrip myrealtrip,
+      @DefaultValue Ignav ignav,
+      @DefaultValue SerpApi serpapi,
+      @DefaultValue Fx fx,
+      @DefaultValue Mofa mofa) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
@@ -172,6 +181,52 @@ public record TrupassProperties(
       @DefaultValue("https://mcp-servers.myrealtrip.com") String baseUrl,
       @DefaultValue("10s") Duration timeout,
       @DefaultValue("4") int requestsPerMinute) {}
+
+  /**
+   * Ignav 항공 운임 API(유료). 무료 1,000회는 한 번뿐이고 HTTP 200마다(결과가 비어도) 1회 차감된다.
+   *
+   * @param cacheTtl 같은 조건의 응답을 다시 쓰는 시간.
+   * @param totalLimit 지금까지 부를 수 있는 전체 횟수. 0 이하면 부르지 않는다.
+   * @param dailyLimit 하루(한국 시간)에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
+   */
+  public record Ignav(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://ignav.com/api") String baseUrl,
+      @DefaultValue("") String apiKey,
+      @DefaultValue("20s") Duration timeout,
+      @DefaultValue("6h") Duration cacheTtl,
+      @DefaultValue("800") int totalLimit,
+      @DefaultValue("60") int dailyLimit) {}
+
+  /**
+   * SerpApi Google Hotels 검색(유료). 무료 플랜은 월 250회·시간당 50회다.
+   *
+   * @param monthlyLimit 한 달(한국 시간)에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
+   * @param dailyLimit 하루에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
+   * @param hourlyLimit 한 시간에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
+   */
+  public record SerpApi(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://serpapi.com") String baseUrl,
+      @DefaultValue("") String apiKey,
+      @DefaultValue("10s") Duration timeout,
+      @DefaultValue("12h") Duration cacheTtl,
+      @DefaultValue("200") int monthlyLimit,
+      @DefaultValue("30") int dailyLimit,
+      @DefaultValue("15") int hourlyLimit) {}
+
+  /** 실시간 환율(키 없음). Frankfurter를 먼저 쓰고, 없으면 ExchangeRate-API(출처 표시 필수)를 쓴다. */
+  public record Fx(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue("https://api.frankfurter.dev") String frankfurterBaseUrl,
+      @DefaultValue("https://open.er-api.com") String erApiBaseUrl,
+      @DefaultValue("3s") Duration timeout) {}
+
+  /** 외교부 공공데이터(공공데이터포털). 일반 인증키는 Encoding·Decoding 어느 쪽이든 받는다. */
+  public record Mofa(
+      @DefaultValue("https://apis.data.go.kr/1262000") String baseUrl,
+      @DefaultValue("") String serviceKey,
+      @DefaultValue("10s") Duration timeout) {}
 
   /**
    * 장소 추천 검색(domain/place). 키나 주소가 비어 있어도 애플리케이션은 뜬다. 그 엔진을 부를 때만 {@code PLACE503_1}로 실패하고,
