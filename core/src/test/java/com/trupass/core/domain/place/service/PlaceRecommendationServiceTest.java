@@ -139,7 +139,7 @@ class PlaceRecommendationServiceTest {
   }
 
   @Test
-  void 위치를_찾지_못하면_잠그기_전에_PLACE422_2다() {
+  void 위치를_찾지_못하면_횟수를_세지_않고_PLACE422_2다() {
     SelectedStay noLocation =
         new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", null, null, null);
     given(finder.find(7L, 1L, 1)).willReturn(noLocation);
@@ -149,8 +149,31 @@ class PlaceRecommendationServiceTest {
         .isInstanceOfSatisfying(
             GeneralException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.STAY_LOCATION_MISSING));
-    verify(lock, never()).tryLock(anyLong());
     verify(rateLimiter, never()).acquire(anyLong());
+    verify(search, never()).find(any());
+    verify(lock).unlock(held);
+  }
+
+  @Test
+  void 지원하지_않는_도시나_이미_만들고_있는_버전이면_유료_위치_찾기를_부르지_않는다() {
+    SelectedStay noLocation =
+        new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", null, null, null);
+    given(finder.find(7L, 1L, 1)).willReturn(noLocation);
+    org.mockito.BDDMockito.willThrow(new GeneralException(PlaceErrorCode.PLACES_NOT_LOADED))
+        .willDoNothing()
+        .given(search)
+        .checkCity("TYO");
+    given(lock.tryLock(10L)).willReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.PLACES_NOT_LOADED));
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.RECOMMENDATION_CONFLICT));
+    verify(geocoder, never()).fill(any(SelectedStay.class));
   }
 
   @Test

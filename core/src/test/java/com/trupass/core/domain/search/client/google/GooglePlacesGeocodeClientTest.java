@@ -52,7 +52,7 @@ class GooglePlacesGeocodeClientTest {
   }
 
   @Test
-  void 키와_필드_마스크를_헤더에_싣고_첫_결과의_좌표와_주소를_준다() {
+  void 키와_필드_마스크를_헤더에_싣고_첫_결과의_좌표만_준다() {
     server
         .expect(requestTo(BASE + GooglePlacesGeocodeClient.PATH))
         .andExpect(method(HttpMethod.POST))
@@ -70,10 +70,8 @@ class GooglePlacesGeocodeClientTest {
     Optional<SearchClientResDTO.StayLocation> found =
         client(KEY).geocode("  Hotel Da Nang Bay Da Nang ", "VN");
 
-    assertThat(found)
-        .contains(
-            new SearchClientResDTO.StayLocation(
-                16.0544, 108.2022, "베트남 다낭 하이쩌우", "Hotel Da Nang Bay"));
+    // 응답에 이름·주소가 섞여 와도 좌표만 담는다
+    assertThat(found).contains(new SearchClientResDTO.StayLocation(16.0544, 108.2022));
     server.verify();
   }
 
@@ -90,10 +88,9 @@ class GooglePlacesGeocodeClientTest {
   }
 
   @Test
-  void 필드_마스크는_좌표_주소_이름만_받는다() {
-    // 이 세 칸만 받아야 가장 싼 등급(Text Search Pro)으로 센다
-    assertThat(GooglePlacesGeocodeClient.FIELD_MASK)
-        .isEqualTo("places.location,places.formattedAddress,places.displayName");
+  void 필드_마스크는_좌표만_받는다() {
+    // Google 약관상 잠시 저장할 수 있는 것은 좌표뿐이라 이름·주소는 받지 않는다
+    assertThat(GooglePlacesGeocodeClient.FIELD_MASK).isEqualTo("places.location");
   }
 
   @Test
@@ -116,28 +113,34 @@ class GooglePlacesGeocodeClientTest {
             withSuccess(
                 "{\"places\":[{\"location\":{\"latitude\":91,\"longitude\":10}}]}",
                 MediaType.APPLICATION_JSON));
-    server
-        .expect(requestTo(BASE + GooglePlacesGeocodeClient.PATH))
-        .andRespond(withSuccess("not json", MediaType.APPLICATION_JSON));
     GooglePlacesGeocodeClient client = client(KEY);
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
       assertThat(client.geocode("Hotel Nowhere", "JP")).isEmpty();
     }
     server.verify();
   }
 
   @Test
-  void 주소_이름이_없어도_좌표만으로_준다() {
+  void 읽을_수_없거나_빈_응답은_못_찾은_결과가_아니라_STAY_SEARCH_FAILED다() {
+    // 빈 값으로 돌려주면 유료 캐시가 못 찾은 결과로 30일 저장한다
     server
         .expect(requestTo(BASE + GooglePlacesGeocodeClient.PATH))
-        .andRespond(
-            withSuccess(
-                "{\"places\":[{\"location\":{\"latitude\":35.6812,\"longitude\":139.7671}}]}",
-                MediaType.APPLICATION_JSON));
+        .andRespond(withSuccess("not json", MediaType.APPLICATION_JSON));
+    server
+        .expect(requestTo(BASE + GooglePlacesGeocodeClient.PATH))
+        .andRespond(withSuccess("", MediaType.APPLICATION_JSON));
+    GooglePlacesGeocodeClient client = client(KEY);
 
-    assertThat(client(KEY).geocode("Tokyo Station Hotel", "JP"))
-        .contains(new SearchClientResDTO.StayLocation(35.6812, 139.7671, null, null));
+    for (int i = 0; i < 2; i++) {
+      assertThatThrownBy(() -> client.geocode("Hotel Nowhere", "JP"))
+          .isInstanceOfSatisfying(
+              GeneralException.class,
+              e -> assertThat(e.getErrorCode()).isEqualTo(SearchErrorCode.STAY_SEARCH_FAILED));
+    }
+    // 잠깐의 오류라서 막지 않는다
+    assertThat(client.available()).isTrue();
+    server.verify();
   }
 
   @Test

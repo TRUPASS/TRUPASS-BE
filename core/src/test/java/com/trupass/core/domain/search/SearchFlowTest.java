@@ -543,7 +543,7 @@ class SearchFlowTest {
   }
 
   @Test
-  void 좌표가_없는_숙소는_조합을_읽을_때_이름으로_위치를_찾아_저장한다() throws Exception {
+  void 좌표가_없는_숙소는_조합을_읽을_때_이름으로_위치를_찾아_채운다() throws Exception {
     given(staySearchClient.search(any()))
         .willReturn(
             List.of(
@@ -551,9 +551,7 @@ class SearchFlowTest {
                 unlocated(stay("lp2", 250_000, "RO", "Room Only"))));
     given(stayGeocodeClient.enabled()).willReturn(true);
     given(stayGeocodeClient.geocode("Hotel lp2 Osaka", "JP"))
-        .willReturn(
-            Optional.of(
-                new SearchClientResDTO.StayLocation(34.6687, 135.5013, "일본 오사카 주오구", "Hotel lp2")));
+        .willReturn(Optional.of(new SearchClientResDTO.StayLocation(34.6687, 135.5013)));
     given(stayGeocodeClient.geocode("Hotel lp1 Osaka", "JP")).willReturn(Optional.empty());
     String token = accessToken("sub-search-geocode");
     long searchId = startedId(token);
@@ -566,12 +564,10 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.stay.hotelName").value("Hotel lp2"))
         .andExpect(jsonPath("$.result.stay.latitude").value(34.6687))
         .andExpect(jsonPath("$.result.stay.longitude").value(135.5013))
-        .andExpect(jsonPath("$.result.stay.address").value("일본 오사카 주오구"));
-    // 찾은 위치는 숙소 행에 적었으므로 다시 읽어도 부르지 않는다
-    combination(token, searchId)
-        .andExpect(jsonPath("$.result.stay.latitude").value(34.6687))
-        .andExpect(jsonPath("$.result.stay.address").value("일본 오사카 주오구"));
-    verify(stayGeocodeClient, times(1)).geocode("Hotel lp2 Osaka", "JP");
+        .andExpect(jsonPath("$.result.stay.address").doesNotExist());
+    // 찾은 좌표는 숙소 행에 적지 않으므로(Google 약관) 다시 읽으면 다시 찾는다. 운영에서는 유료 캐시(30일)가 받는다
+    combination(token, searchId).andExpect(jsonPath("$.result.stay.latitude").value(34.6687));
+    verify(stayGeocodeClient, times(2)).geocode("Hotel lp2 Osaka", "JP");
 
     // 조합을 바꿀 때도 찾는다. 못 찾으면 좌표 없이 그대로 준다
     String offers =

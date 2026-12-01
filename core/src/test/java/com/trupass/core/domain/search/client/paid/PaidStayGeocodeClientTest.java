@@ -1,6 +1,7 @@
 package com.trupass.core.domain.search.client.paid;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -12,10 +13,12 @@ import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.search.client.StayGeocodeClient;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
+import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository.CachedResponse;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository.Policy;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository.Usage;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -35,7 +38,7 @@ class PaidStayGeocodeClientTest {
           Integer.MAX_VALUE,
           Integer.MAX_VALUE);
   private static final SearchClientResDTO.StayLocation FOUND =
-      new SearchClientResDTO.StayLocation(16.0544, 108.2022, "베트남 다낭", "Hotel Han River");
+      new SearchClientResDTO.StayLocation(16.0544, 108.2022);
 
   private final Map<String, CachedResponse> store = new HashMap<>();
   private final StayGeocodeClient delegate = mock(StayGeocodeClient.class);
@@ -72,6 +75,24 @@ class PaidStayGeocodeClientTest {
     verify(delegate, times(1)).geocode(anyString(), any());
     verify(repository, times(1)).reserve(POLICY);
     assertThat(store).containsOnlyKeys(PaidCallGate.requestKey("G|VN|hotel han river da nang"));
+    // 캐시에는 좌표만 남는다(Google 약관: 이름·주소는 저장하지 않는다)
+    assertThat(store.values().iterator().next().payload())
+        .isEqualTo("[{\"latitude\":16.0544,\"longitude\":108.2022}]");
+  }
+
+  @Test
+  void 공급사가_실패하면_캐시에_남기지_않고_다음에_다시_부른다() {
+    given(delegate.geocode(anyString(), any()))
+        .willThrow(new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED))
+        .willReturn(Optional.of(FOUND));
+    PaidStayGeocodeClient client =
+        new PaidStayGeocodeClient(delegate, repository, POLICY, () -> true);
+
+    assertThatThrownBy(() -> client.geocode("Hotel Han River Da Nang", "VN"))
+        .isInstanceOf(GeneralException.class);
+    assertThat(store).isEmpty();
+    assertThat(client.geocode("Hotel Han River Da Nang", "VN")).contains(FOUND);
+    verify(delegate, times(2)).geocode(anyString(), any());
   }
 
   @Test

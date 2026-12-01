@@ -82,26 +82,26 @@ public class PlaceRecommendationService {
    *
    * <ul>
    *   <li>남의 검색이거나 없는 검색이면 {@code SEARCH404_1}, 검색이 끝나지 않아 조합이 없으면 {@code COMBINATION404_1}.
-   *   <li>숙소 좌표가 없으면 먼저 호텔 이름으로 찾는다(Google Places, 키가 있을 때). 그래도 없으면 {@code PLACE422_2}, 장소 데이터가 없는
-   *       도시면 {@code PLACE422_1} · {@code PLACE404_1}.
+   *   <li>장소 데이터가 없는 도시면 {@code PLACE422_1} · {@code PLACE404_1}.
    *   <li>같은 버전에 이미 만들고 있으면 {@code PLACE409_1}.
+   *   <li>숙소 좌표가 없으면 호텔 이름으로 찾는다(Google Places, 키가 있을 때). 유료라서 위의 거절을 모두 지난 뒤에 부른다. 그래도 없으면 {@code
+   *       PLACE422_2}.
    *   <li>하루 횟수를 넘으면 {@code PLACE429_1}. 위의 거절은 횟수에 세지 않는다.
    * </ul>
    */
   public PlaceResDTO.Recommendation recommend(
       Long userId, Long searchId, int versionNo, PlaceReqDTO.Recommend request) {
-    SelectedStay stay = selectedStayFinder.find(userId, searchId, versionNo);
-    if (stay.latitude() == null || stay.longitude() == null) {
-      stay = stayGeocoder.fill(stay);
-    }
-    if (stay.latitude() == null || stay.longitude() == null) {
-      throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
-    }
-    placeSearchService.checkCity(stay.cityCode());
+    SelectedStay found = selectedStayFinder.find(userId, searchId, versionNo);
+    placeSearchService.checkCity(found.cityCode());
     PlaceRecommendationLock.Held held =
-        lock.tryLock(stay.searchVersionId())
+        lock.tryLock(found.searchVersionId())
             .orElseThrow(() -> new GeneralException(PlaceErrorCode.RECOMMENDATION_CONFLICT));
     try {
+      SelectedStay stay =
+          found.latitude() == null || found.longitude() == null ? stayGeocoder.fill(found) : found;
+      if (stay.latitude() == null || stay.longitude() == null) {
+        throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
+      }
       rateLimiter.acquire(userId);
       String revision =
           request == null

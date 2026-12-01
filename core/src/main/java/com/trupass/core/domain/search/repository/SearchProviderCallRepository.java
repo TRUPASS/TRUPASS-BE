@@ -9,6 +9,8 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -24,17 +26,26 @@ public class SearchProviderCallRepository {
   private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
   private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH");
 
+  /** 유효기간이 지난 행을 지우는 간격. 새 호출이 없어도 지난 행이 남지 않게 조회 때 이 간격으로 한 번씩 지운다. */
+  static final Duration PURGE_INTERVAL = Duration.ofHours(1);
+
   private final JdbcClient jdbc;
   private final Clock clock;
+  private final ConcurrentMap<String, Instant> lastPurge = new ConcurrentHashMap<>();
 
   public SearchProviderCallRepository(JdbcTemplate jdbcTemplate, Clock clock) {
     this.jdbc = JdbcClient.create(jdbcTemplate);
     this.clock = clock;
   }
 
-  /** 유효기간 안에 저장한 응답. 없거나 지났으면 비어 있다. */
+  /**
+   * 유효기간 안에 저장한 응답. 없거나 지났으면 비어 있다. 같은 공급사의 지난 행은 {@link #PURGE_INTERVAL}마다 한 번 여기서도 지운다(새 호출이 없어
+   * {@link #save}가 돌지 않아도 유효기간 뒤에는 남지 않게).
+   */
   public Optional<CachedResponse> find(Policy policy, String requestKey) {
-    Instant cutoff = clock.instant().minus(policy.cacheTtl());
+    Instant now = clock.instant();
+    Instant cutoff = now.minus(policy.cacheTtl());
+    purgeExpired(policy, now, cutoff);
     return jdbc.sql(
             """
             SELECT payload, fetched_at FROM search_provider_responses
@@ -48,6 +59,28 @@ public class SearchProviderCallRepository {
                 rs.getString("payload"),
                 rs.getObject("fetched_at", OffsetDateTime.class).toInstant()))
         .optional();
+  }
+
+  private void purgeExpired(Policy policy, Instant now, Instant cutoff) {
+    Instant last = lastPurge.get(policy.provider());
+    if (last != null && last.plus(PURGE_INTERVAL).isAfter(now)) {
+      return;
+    }
+    if (last == null
+        ? lastPurge.putIfAbsent(policy.provider(), now) != null
+        : !lastPurge.replace(policy.provider(), last, now)) {
+      return; // 다른 요청이 막 지웠다
+    }
+    deleteExpired(policy.provider(), cutoff);
+  }
+
+  private void deleteExpired(String provider, Instant cutoff) {
+    jdbc.sql(
+            "DELETE FROM search_provider_responses WHERE provider = :provider AND fetched_at <="
+                + " :cutoff")
+        .param("provider", provider)
+        .param("cutoff", utc(cutoff))
+        .update();
   }
 
   /** 응답을 지금 시각으로 저장한다. 같은 키는 덮어쓰고, 유효기간이 지난 같은 공급사 행은 지운다. */
@@ -65,12 +98,7 @@ public class SearchProviderCallRepository {
         .param("payload", payload)
         .param("now", utc(now))
         .update();
-    jdbc.sql(
-            "DELETE FROM search_provider_responses WHERE provider = :provider AND fetched_at <="
-                + " :cutoff")
-        .param("provider", policy.provider())
-        .param("cutoff", utc(now.minus(policy.cacheTtl())))
-        .update();
+    deleteExpired(policy.provider(), now.minus(policy.cacheTtl()));
   }
 
   /**

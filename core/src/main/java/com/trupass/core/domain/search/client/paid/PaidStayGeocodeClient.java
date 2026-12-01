@@ -9,7 +9,12 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import tools.jackson.core.type.TypeReference;
 
-/** 유료 위치 검색을 캐시·한도로 감싼다. 같은 검색어는 저장한 결과(못 찾은 결과 포함)를 쓴다. */
+/**
+ * 유료 위치 검색을 캐시·한도로 감싼다. 같은 검색어는 저장한 결과(못 찾은 결과 포함)를 쓴다.
+ *
+ * <p>저장하는 것은 좌표(위도·경도)뿐이고 {@code cache-ttl}(기본 30일)이 지나면 버린다(지난 행은 저장할 때와 조회할 때 한 시간에 한 번 지운다).
+ * Google 약관이 좌표만 30일까지 잠시 저장하도록 허용해서 이름·주소는 담지 않는다({@link SearchClientResDTO.StayLocation}).
+ */
 public final class PaidStayGeocodeClient implements StayGeocodeClient {
   private final StayGeocodeClient delegate;
   private final PaidCallGate<SearchClientResDTO.StayLocation> gate;

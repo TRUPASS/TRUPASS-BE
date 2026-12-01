@@ -27,17 +27,19 @@ import tools.jackson.databind.json.JsonMapper;
  * Google Places API(New) Text Search로 숙소 위치를 찾는다(유료).
  *
  * <ul>
- *   <li>{@code POST /v1/places:searchText}에 검색어 하나를 보내고 첫 결과만 쓴다. 필드 마스크로 좌표·주소·이름만 받아서 가장 싼
- *       등급(Text Search Pro)으로 센다.
+ *   <li>{@code POST /v1/places:searchText}에 검색어 하나를 보내고 첫 결과만 쓴다. 필드 마스크로 좌표만 받는다(Text Search Pro).
+ *       Google 약관상 잠시(30일까지) 저장할 수 있는 것은 좌표뿐이라 이름·주소는 받지 않는다.
  *   <li>숙소({@code lodging})만 받고, 목적지 나라 코드를 {@code regionCode}로 보낸다. 이름이 흔한 호텔이 다른 장소나 다른 나라 호텔로
  *       잡히는 일을 줄인다.
  *   <li>키는 헤더({@code X-Goog-Api-Key})에 싣는다. 예외에 원인을 싣지 않고 키를 남기지 않는다.
  *   <li>401·403·429를 받으면 한 시간 동안 부르지 않는다. 키가 틀렸거나 한도를 다 쓴 경우라서 다시 불러도 같다.
+ *   <li>200인데 본문이 비었거나 읽을 수 없으면 {@code STAY_SEARCH_FAILED}다. 못 찾은 결과로 보면 캐시에 30일 남기 때문이다. 결과가 없는 정상
+ *       응답({@code {}})만 빈 값이다.
  * </ul>
  */
 public final class GooglePlacesGeocodeClient implements StayGeocodeClient {
   static final String PATH = "/v1/places:searchText";
-  static final String FIELD_MASK = "places.location,places.formattedAddress,places.displayName";
+  static final String FIELD_MASK = "places.location";
   static final Duration BLOCK_AFTER_DENIED = Duration.ofHours(1);
   static final String INCLUDED_TYPE = "lodging";
 
@@ -117,14 +119,22 @@ public final class GooglePlacesGeocodeClient implements StayGeocodeClient {
       log.warn("google places search failed: {}", e.getClass().getSimpleName());
       throw new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED);
     }
+    if (body == null || body.length == 0) {
+      log.warn("google places response empty");
+      throw new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED);
+    }
     Response response;
     try {
-      response = body == null || body.length == 0 ? null : JSON.readValue(body, Response.class);
+      response = JSON.readValue(body, Response.class);
     } catch (JacksonException e) {
       log.warn("google places response unreadable");
-      return Optional.empty();
+      throw new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED);
     }
-    return response == null ? Optional.empty() : first(response);
+    if (response == null) {
+      log.warn("google places response unreadable");
+      throw new GeneralException(SearchErrorCode.STAY_SEARCH_FAILED);
+    }
+    return first(response);
   }
 
   /** 요청 본문. 숙소만 받고, 나라 코드를 알면 함께 보낸다. */
@@ -161,24 +171,15 @@ public final class GooglePlacesGeocodeClient implements StayGeocodeClient {
         || (lat == 0 && lon == 0)) {
       return Optional.empty();
     }
-    String address = blankToNull(place.formattedAddress());
-    String name = place.displayName() == null ? null : blankToNull(place.displayName().text());
-    return Optional.of(new SearchClientResDTO.StayLocation(lat, lon, address, name));
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isBlank() ? null : value.strip();
+    return Optional.of(new SearchClientResDTO.StayLocation(lat, lon));
   }
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Response(List<Place> places) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  record Place(Location location, String formattedAddress, DisplayName displayName) {}
+  record Place(Location location) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Location(Double latitude, Double longitude) {}
-
-  @JsonIgnoreProperties(ignoreUnknown = true)
-  record DisplayName(String text) {}
 }

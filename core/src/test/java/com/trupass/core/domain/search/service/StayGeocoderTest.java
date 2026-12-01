@@ -2,11 +2,8 @@ package com.trupass.core.domain.search.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyDouble;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -17,7 +14,6 @@ import com.trupass.core.domain.search.client.StayGeocodeClient;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
-import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
@@ -31,15 +27,14 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** 좌표가 없는 숙소의 위치 찾기. 외부 호출과 저장소는 가짜다. */
+/** 좌표가 없는 숙소의 위치 찾기. 외부 호출은 가짜다. */
 class StayGeocoderTest {
   private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
   private static final Duration MISS_TTL = Duration.ofHours(1);
   private static final SearchClientResDTO.StayLocation FOUND =
-      new SearchClientResDTO.StayLocation(16.0544, 108.2022, "베트남 다낭 하이쩌우", "Da Nang Bay Hotel");
+      new SearchClientResDTO.StayLocation(16.0544, 108.2022);
 
   private final StayGeocodeClient client = mock(StayGeocodeClient.class);
-  private final SearchStayOfferRepository repository = mock(SearchStayOfferRepository.class);
   private final MutableClock clock = new MutableClock(NOW);
   private StayGeocoder geocoder;
 
@@ -48,7 +43,7 @@ class StayGeocoderTest {
     TrupassProperties properties = mock(TrupassProperties.class, RETURNS_DEEP_STUBS);
     given(properties.search().googlePlaces().missTtl()).willReturn(MISS_TTL);
     given(client.enabled()).willReturn(true);
-    geocoder = new StayGeocoder(client, repository, new CityCatalog(), clock, properties);
+    geocoder = new StayGeocoder(client, new CityCatalog(), clock, properties);
   }
 
   @Test
@@ -62,7 +57,7 @@ class StayGeocoderTest {
   }
 
   @Test
-  void 찾은_위치를_숙소_행에_적고_고른_숙소에_채운다() {
+  void 찾은_좌표를_고른_숙소에_채운다() {
     given(client.geocode("Hotel Han River Da Nang", "VN")).willReturn(Optional.of(FOUND));
     SelectedStay stay = stay(null, null, null);
 
@@ -70,10 +65,20 @@ class StayGeocoderTest {
 
     assertThat(filled.latitude()).isEqualTo(16.0544);
     assertThat(filled.longitude()).isEqualTo(108.2022);
-    assertThat(filled.address()).isEqualTo("베트남 다낭 하이쩌우");
+    assertThat(filled.address()).isNull();
     assertThat(filled.stayOfferId()).isEqualTo(100L);
     assertThat(filled.hotelName()).isEqualTo("Hotel Han River");
-    verify(repository).locate(100L, 16.0544, 108.2022, "베트남 다낭 하이쩌우");
+  }
+
+  @Test
+  void 찾은_좌표는_저장하지_않아서_다음_요청도_위치_검색_client에서_다시_받는다() {
+    // 운영에서는 유료 캐시(30일)가 받아서 한도를 쓰지 않는다
+    given(client.geocode("Hotel Han River Da Nang", "VN")).willReturn(Optional.of(FOUND));
+    SelectedStay stay = stay(null, null, null);
+
+    assertThat(geocoder.fill(stay).latitude()).isEqualTo(16.0544);
+    assertThat(geocoder.fill(stay).latitude()).isEqualTo(16.0544);
+    verify(client, times(2)).geocode("Hotel Han River Da Nang", "VN");
   }
 
   @Test
@@ -108,7 +113,6 @@ class StayGeocoderTest {
     assertThat(geocoder.fill(stay)).isSameAs(stay);
     assertThat(geocoder.fill(stay)).isSameAs(stay);
     verify(client, times(1)).geocode(anyString(), any());
-    verify(repository, never()).locate(anyLong(), anyDouble(), anyDouble(), any());
 
     clock.advance(MISS_TTL);
     geocoder.fill(stay);
@@ -140,21 +144,16 @@ class StayGeocoderTest {
 
     assertThat(geocoder.fill(stay).latitude()).isEqualTo(16.0544);
     verify(client, times(2)).geocode(anyString(), any());
-    verify(repository).locate(100L, 16.0544, 108.2022, "베트남 다낭 하이쩌우");
   }
 
   @Test
-  void 목적지에서_먼_곳은_버리고_적지_않는다() {
+  void 목적지에서_먼_곳은_버린다() {
     // 같은 이름의 호텔이 하노이에서 잡힌 경우
     given(client.geocode(anyString(), any()))
-        .willReturn(
-            Optional.of(
-                new SearchClientResDTO.StayLocation(
-                    21.0285, 105.8542, "베트남 하노이", "Hotel Han River")));
+        .willReturn(Optional.of(new SearchClientResDTO.StayLocation(21.0285, 105.8542)));
     SelectedStay stay = stay(null, null, null);
 
     assertThat(geocoder.fill(stay)).isSameAs(stay);
-    verify(repository, never()).locate(anyLong(), anyDouble(), anyDouble(), any());
     // 못 찾은 것으로 기억한다
     geocoder.fill(stay);
     verify(client, times(1)).geocode(anyString(), any());
@@ -197,27 +196,6 @@ class StayGeocoderTest {
   }
 
   @Test
-  void 저장에_실패해도_이번_응답에는_쓴다() {
-    given(client.geocode(anyString(), any())).willReturn(Optional.of(FOUND));
-    willThrow(new IllegalStateException("db down"))
-        .given(repository)
-        .locate(anyLong(), anyDouble(), anyDouble(), any());
-
-    assertThat(geocoder.fill(stay(null, null, null)).latitude()).isEqualTo(16.0544);
-  }
-
-  @Test
-  void 긴_주소는_300자로_잘라_저장한다() {
-    String longAddress = "가".repeat(350);
-    given(client.geocode(anyString(), any()))
-        .willReturn(
-            Optional.of(new SearchClientResDTO.StayLocation(16.0544, 108.2022, longAddress, null)));
-
-    assertThat(geocoder.fill(stay(null, null, null)).address()).hasSize(300);
-    verify(repository).locate(100L, 16.0544, 108.2022, "가".repeat(300));
-  }
-
-  @Test
   void 조합의_숙소에도_좌표를_채운다() {
     given(client.geocode("Hotel Han River Da Nang", "VN")).willReturn(Optional.of(FOUND));
     SearchResDTO.Combination combination =
@@ -230,7 +208,7 @@ class StayGeocoderTest {
     assertThat(filled.stay())
         .isEqualTo(
             new SearchResDTO.CombinationStay(
-                100L, "Hotel Han River", null, 2, false, 16.0544, 108.2022, "베트남 다낭 하이쩌우"));
+                100L, "Hotel Han River", null, 2, false, 16.0544, 108.2022, null));
     assertThat(filled.totalAmount()).isEqualTo(combination.totalAmount());
     assertThat(filled.combinationId()).isEqualTo(combination.combinationId());
   }
@@ -256,17 +234,12 @@ class StayGeocoderTest {
             new SearchResDTO.CombinationStay(1L, "Hotel", null, 2, false, 1.0, null, null)
                 .located())
         .isFalse();
-    SearchResDTO.CombinationStay located = stay.withLocation(16.0, 108.0, "찾은 주소");
+    SearchResDTO.CombinationStay located = stay.withLocation(16.0, 108.0);
     assertThat(located.located()).isTrue();
     assertThat(located.latitude()).isEqualTo(16.0);
     assertThat(located.longitude()).isEqualTo(108.0);
-    // 공급사 주소가 있으면 그대로 둔다
+    // 주소는 공급사가 준 값 그대로다
     assertThat(located.address()).isEqualTo("공급사 주소");
-    assertThat(
-            new SearchResDTO.CombinationStay(1L, "Hotel", null, 2, false, null, null, " ")
-                .withLocation(16.0, 108.0, "찾은 주소")
-                .address())
-        .isEqualTo("찾은 주소");
   }
 
   private static SelectedStay stay(Double latitude, Double longitude, String address) {

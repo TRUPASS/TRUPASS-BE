@@ -246,6 +246,33 @@ class SearchProviderCallRepositoryTest {
     assertThat(repository.find(policy, "new")).isPresent();
   }
 
+  @Test
+  void 새_호출이_없어도_조회할_때_한_시간에_한_번_지난_응답을_지운다() {
+    Policy policy =
+        new Policy(
+            provider,
+            Duration.ofHours(1),
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE);
+    Instant savedAt = clock.instant();
+    repository.save(policy, "old", "[]");
+
+    clock.set(savedAt.plus(Duration.ofMinutes(10)));
+    assertThat(repository.find(policy, "old")).isPresent();
+    assertThat(responseRows()).isEqualTo(1);
+
+    // 마지막으로 지운 뒤 한 시간이 안 됐으면 지난 행이어도 아직 두고, 지나면 조회만으로 지운다
+    clock.set(savedAt.plus(Duration.ofMinutes(65)));
+    assertThat(repository.find(policy, "other")).isEmpty();
+    assertThat(responseRows()).isEqualTo(1);
+
+    clock.set(savedAt.plus(Duration.ofMinutes(70)));
+    assertThat(repository.find(policy, "other")).isEmpty();
+    assertThat(responseRows()).isZero();
+  }
+
   private Integer responseRows() {
     return jdbc.queryForObject(
         "SELECT count(*) FROM search_provider_responses WHERE provider = ?",

@@ -3,7 +3,7 @@ package com.trupass.core.domain.search.client;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import java.util.Optional;
 
-/** 숙소 이름으로 위치(좌표·주소)를 찾는다. 좌표를 주지 않는 숙소 공급사(SerpApi 등)를 메운다. */
+/** 숙소 이름으로 위치(좌표만)를 찾는다. 좌표를 주지 않는 숙소 공급사(SerpApi 등)를 메운다. */
 public interface StayGeocodeClient {
 
   /** 키가 있어서 부를 수 있는지. false면 {@link #geocode}를 부르지 않는다. */
