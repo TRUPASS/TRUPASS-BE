@@ -19,6 +19,7 @@ import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -32,8 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class SearchQueryService {
   private static final String CURRENCY = "KRW";
 
-  /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. */
-  private static final Map<String, String> COUNTRY_NAMES =
+  /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. 해외 나라는 여행 정보 조회 표에도 넣는다. */
+  static final Map<String, String> COUNTRY_NAMES =
       Map.of(
           "KR", "대한민국",
           "JP", "일본",
@@ -53,6 +54,7 @@ public class SearchQueryService {
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
+  private final DestinationInfoService destinationInfo;
 
   public SearchQueryService(
       SearchVersionFinder finder,
@@ -64,7 +66,8 @@ public class SearchQueryService {
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
-      StaySearchClient staySearchClient) {
+      StaySearchClient staySearchClient,
+      DestinationInfoService destinationInfo) {
     this.finder = finder;
     this.conditionRepository = conditionRepository;
     this.combinationRepository = combinationRepository;
@@ -75,6 +78,7 @@ public class SearchQueryService {
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
     this.staySearchClient = staySearchClient;
+    this.destinationInfo = destinationInfo;
   }
 
   /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
@@ -123,6 +127,8 @@ public class SearchQueryService {
         conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(v.getId()).stream()
             .map(SearchResponseMapper::condition)
             .toList();
+    String destinationCode =
+        cities.byCode(v.getDestinationCityCode()).map(CityCatalog.City::countryCode).orElse(null);
     return new SearchResDTO.VersionDetail(
         searchId,
         v.getVersionNo(),
@@ -140,7 +146,8 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         v.getPriceCheckedAt(),
         v.getStartedAt(),
-        v.getCompletedAt());
+        v.getCompletedAt(),
+        destinationInfo.lookup(destinationCode, countryName(destinationCode)));
   }
 
   /** 지금 선택한 조합. 검색이 끝나면 1순위 추천이 기본으로 들어가 있다. 끝나기 전이나 실패했으면 {@code COMBINATION404_1}. */
@@ -167,10 +174,11 @@ public class SearchQueryService {
    */
   public SearchResDTO.Offers offers(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
-    List<SearchResDTO.OfferFlight> ranked =
+    RankedView view =
         v.getStatus() == SearchStatus.COMPLETED
             ? rankedFlights(v.getId(), previousHotelIds(searchId, versionNo))
-            : List.of();
+            : RankedView.EMPTY;
+    List<SearchResDTO.OfferFlight> ranked = view.flights();
     return new SearchResDTO.Offers(
         searchId,
         v.getVersionNo(),
@@ -180,7 +188,7 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         CURRENCY,
         v.getPriceCheckedAt(),
-        SearchResponseMapper.dataNotice(ranked),
+        SearchResponseMapper.dataNotice(ranked, view.converted()),
         v.getNotices(),
         ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
         ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList());
@@ -205,31 +213,48 @@ public class SearchQueryService {
    *
    * @param previousHotelIds 앞 버전 추천에 있던 호텔 id. 첫 검색이면 null.
    */
-  private List<SearchResDTO.OfferFlight> rankedFlights(
-      Long versionId, Set<String> previousHotelIds) {
+  private RankedView rankedFlights(Long versionId, Set<String> previousHotelIds) {
     List<SearchFlightOffer> flights =
         flightOfferRepository.findBySearchVersionIdAndResultRankNotNullOrderByResultRankAsc(
             versionId);
     Map<Long, List<SearchFlightStay>> linksByFlight = linksByFlight(versionId);
     Map<Long, SearchStayOffer> staysById = linkedStays(linksByFlight);
-    return flights.stream()
-        .map(flight -> {
-          List<SearchResDTO.OfferStay> stays =
-              linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
-                  .filter(link -> staysById.containsKey(link.getStayOfferId()))
-                  .map(link ->
-                      SearchResponseMapper.offerStay(
-                          flight.getResultRank(),
-                          link,
-                          staysById.get(link.getStayOfferId()),
-                          previousHotelIds))
-                  .toList();
-          return SearchResponseMapper.offerFlight(
-              flight,
-              stays.stream().filter(stay -> stay.rank() <= ResultRanker.STAY_RANKS).toList(),
-              stays.stream().filter(stay -> stay.rank() > ResultRanker.STAY_RANKS).toList());
-        })
-        .toList();
+    boolean converted =
+        flights.stream().anyMatch(flight -> !CURRENCY.equals(flight.getPriceCurrency()))
+            || flights.stream()
+                .flatMap(flight -> linksByFlight.getOrDefault(flight.getId(), List.of()).stream())
+                .map(link -> staysById.get(link.getStayOfferId()))
+                .filter(Objects::nonNull)
+                .anyMatch(stay -> !CURRENCY.equals(stay.getPriceCurrency()));
+    List<SearchResDTO.OfferFlight> ranked =
+        flights.stream()
+            .map(flight -> {
+              List<SearchResDTO.OfferStay> stays =
+                  linksByFlight.getOrDefault(flight.getId(), List.of()).stream()
+                      .filter(link -> staysById.containsKey(link.getStayOfferId()))
+                      .map(link ->
+                          SearchResponseMapper.offerStay(
+                              flight.getResultRank(),
+                              link,
+                              staysById.get(link.getStayOfferId()),
+                              previousHotelIds))
+                      .toList();
+              return SearchResponseMapper.offerFlight(
+                  flight,
+                  stays.stream().filter(stay -> stay.rank() <= ResultRanker.STAY_RANKS).toList(),
+                  stays.stream().filter(stay -> stay.rank() > ResultRanker.STAY_RANKS).toList());
+            })
+            .toList();
+    return new RankedView(ranked, converted);
+  }
+
+  /**
+   * 순위가 있는 항공 전부와, 그중 환율로 원화로 바꾼 요금이 있는지.
+   *
+   * @param converted 순위가 있는 항공이나 그 항공에 붙은 숙소 중 원화가 아닌 요금이 있으면 true.
+   */
+  record RankedView(List<SearchResDTO.OfferFlight> flights, boolean converted) {
+    static final RankedView EMPTY = new RankedView(List.of(), false);
   }
 
   /**

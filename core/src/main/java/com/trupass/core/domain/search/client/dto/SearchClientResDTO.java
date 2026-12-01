@@ -10,7 +10,7 @@ import java.util.List;
  * 검색 client가 돌려주는 offer. 소스와 상관없는 모양이다. 금액은 소스가 준 통화 그대로 두고, 원화 환산은 service가 한다.
  *
  * <p>가격으로 바로 예약할 수는 없다. Duffel 테스트 모드·LiteAPI 샌드박스는 테스트 요금이라 실제 판매가가 아니고, Kiwi.com·마이리얼트립은 조회 시점의
- * 참고 가격이다.
+ * 참고 가격이다. Ignav·Google Hotels(SerpApi)는 실제 판매처의 조회 시점 참고 가격이다.
  */
 public final class SearchClientResDTO {
   private SearchClientResDTO() {}
@@ -23,6 +23,7 @@ public final class SearchClientResDTO {
    * @param expiresAt 이 시각이 지나면 소스에서 offer가 사라진다. 주지 않는 소스면 {@code null}.
    * @param slices 가는 편, 오는 편 순서.
    * @param checkedBags 1인 위탁 수하물 개수. 구간마다 다르면 가장 적은 값. 모르면 {@code null}.
+   * @param fetchedAt 공급사가 요금을 조회한 시각. 모르면 null이고, 그때는 검색 시각을 쓴다.
    */
   public record FlightOffer(
       String source,
@@ -32,7 +33,27 @@ public final class SearchClientResDTO {
       Money price,
       Instant expiresAt,
       List<FlightSlice> slices,
-      Integer checkedBags) {
+      Integer checkedBags,
+      Instant fetchedAt) {
+
+    /** 조회 시각을 모를 때. {@code fetchedAt}은 null이다. */
+    public FlightOffer(
+        String source,
+        String offerId,
+        String ownerCode,
+        String ownerName,
+        Money price,
+        Instant expiresAt,
+        List<FlightSlice> slices,
+        Integer checkedBags) {
+      this(source, offerId, ownerCode, ownerName, price, expiresAt, slices, checkedBags, null);
+    }
+
+    /** 조회 시각만 바꾼 사본. */
+    public FlightOffer withFetchedAt(Instant at) {
+      return new FlightOffer(
+          source, offerId, ownerCode, ownerName, price, expiresAt, slices, checkedBags, at);
+    }
 
     /**
      * 화면에 보여 줄 항공사. 가는 편 첫 구간의 운항 항공사 → 편명 항공사 → 판매 항공사({@code owner}) 순으로 고른다.
@@ -146,7 +167,9 @@ public final class SearchClientResDTO {
    * @param taxesIncluded 세금·수수료가 {@code price}에 모두 들어 있는지.
    * @param price 숙박 전체 기간, 전체 인원 합계.
    * @param photoUrl 대표 사진 주소. 없으면 {@code null}.
+   * @param refundable 환불 가능한지. null이면 공급사가 알려 주지 않았다.
    * @param freeCancelUntil 이 시각까지 취소하면 전액 환불. 환불 불가이거나 모르면 {@code null}.
+   * @param fetchedAt 공급사가 요금을 조회한 시각. 모르면 null이고, 그때는 검색 시각을 쓴다.
    */
   public record StayOffer(
       String source,
@@ -162,9 +185,77 @@ public final class SearchClientResDTO {
       String roomName,
       String boardType,
       String boardName,
-      boolean refundable,
+      Boolean refundable,
       boolean taxesIncluded,
       Money price,
       String photoUrl,
-      Instant freeCancelUntil) {}
+      Instant freeCancelUntil,
+      Instant fetchedAt) {
+
+    /** 조회 시각을 모를 때. {@code fetchedAt}은 null이다. */
+    public StayOffer(
+        String source,
+        String hotelId,
+        String offerId,
+        String name,
+        Integer stars,
+        Double reviewScore,
+        Integer reviewCount,
+        String address,
+        Double latitude,
+        Double longitude,
+        String roomName,
+        String boardType,
+        String boardName,
+        Boolean refundable,
+        boolean taxesIncluded,
+        Money price,
+        String photoUrl,
+        Instant freeCancelUntil) {
+      this(
+          source,
+          hotelId,
+          offerId,
+          name,
+          stars,
+          reviewScore,
+          reviewCount,
+          address,
+          latitude,
+          longitude,
+          roomName,
+          boardType,
+          boardName,
+          refundable,
+          taxesIncluded,
+          price,
+          photoUrl,
+          freeCancelUntil,
+          null);
+    }
+
+    /** 조회 시각만 바꾼 사본. */
+    public StayOffer withFetchedAt(Instant at) {
+      return new StayOffer(
+          source,
+          hotelId,
+          offerId,
+          name,
+          stars,
+          reviewScore,
+          reviewCount,
+          address,
+          latitude,
+          longitude,
+          roomName,
+          boardType,
+          boardName,
+          refundable,
+          taxesIncluded,
+          price,
+          photoUrl,
+          freeCancelUntil,
+          at);
+    }
+  }
 }

@@ -1,0 +1,216 @@
+{
+  "search_metadata": {
+    "id": "655335bab68f8b5cf2b314a3",
+    "status": "Success",
+    "json_endpoint": "https://serpapi.com/searches/7e9e85e70fe7f094/655335bab68f8b5cf2b314a3.json",
+    "created_at": "2023-11-14 08:54:18 UTC",
+    "processed_at": "2023-11-14 08:54:18 UTC",
+    "google_hotels_url": "https://www.google.com/_/TravelFrontendUi/data/batchexecute?rpcids=AtySUc&source-path=/travel/search&hl=en&gl=us&rt=c&soc-app=162&soc-platform=1&soc-device=1",
+    "raw_html_file": "https://serpapi.com/searches/7e9e85e70fe7f094/655335bab68f8b5cf2b314a3.html",
+    "prettify_html_file": "https://serpapi.com/searches/7e9e85e70fe7f094/655335bab68f8b5cf2b314a3.prettify",
+    "total_time_taken": 3.34
+  },
+  "search_parameters": {
+    "engine": "google_hotels",
+    "q": "Bali Resorts",
+    "gl": "us",
+    "hl": "en",
+    "currency": "USD",
+    "check_in_date": "2026-11-20",
+    "check_out_date": "2026-11-22",
+    "adults": 2,
+    "children": 0
+  },
+  "search_information": {
+    "total_results": 15000
+  },
+  "ads": [
+    {
+      "name": "Jannata Resort and Spa Ubud",
+      "source": "Booking.com",
+      "source_icon": "https://www.gstatic.com/travel-hotels/branding/icon_184.png",
+      "link": "https://www.google.com/aclk?sa=l&ai=DChsSEwjbwuj-7vWWAxWhNQgFHW1wJBMYACICCAEQDxoCbWQ&co=1&gclid=EAIaIQobChMI28Lo_u71lgMVoTUIBR1tcCQTEA0YASABEgJVLfD_BwE&cid=CAASuwHkaB3BTnwrhfhMh9TXqsjwunwNUErpeOADg7y3GQumv-k1Zy7rC7BZPgyqlBgmYUs3ak7lShhy842aBpZKQU_RWYnD1jInzRS9Xb-NV5NvFdMqOJgLt-SyqdfDG52ee-MHhMtejps5M_bYR6EfZv7oXw8knf1G9lZ8LKbU3XCuaXy_7OXA1loxIoBLFoy4uCGZEofDDQX3JHlIgppEhBp9wkTaVTq8UkAwD8afghl53hvRR7c07Ncgdhyj&sig=AOD64_24elbSZtvxpmy4MTNXZZRQiIRMdA&adurl=",
+      "property_token": "CgoIidiWh7iY7MVPEAE",
+      "serpapi_property_details_link": "https://serpapi.com/search.json?adults=2&check_in_date=2026-11-20&check_out_date=2026-11-22&children=0&currency=USD&engine=google_hotels&gl=us&hl=en&property_token=CgoIidiWh7iY7MVPEAE&q=Bali+Resorts",
+      "gps_coordinates": {
+        "latitude": -8.482618,
+        "longitude": 115.25817900000001
+      },
+      "hotel_class": 5,
+      "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQh0pbqUVypuMqbXaA0ASZZXm9g7-kWpIFCmZnmGxKZ09soaw&s=10",
+      "overall_rating": 4.7,
+      "reviews": 1122,
+      "price": "$104",
+      "extracted_price": 104,
+      "amenities": ["Spa", "Pool"],
+      "free_cancellation": true
+    }
+  ],
+  "properties": [
+    {
+      "type": "hotel",
+      "name": "RIMBA by AYANA Bali",
+      "description": "Modern rooms & suites in a sleek property with 30 dining & bar options, an outdoor pool & a spa.",
+      "link": "https://www.ayana.com/bali/rimba-by-ayana/",
+      "property_token": "ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ",
+      "serpapi_property_details_link": "https://serpapi.com/search.json?adults=2&check_in_date=2026-11-20&check_out_date=2026-11-22&children=0&currency=USD&engine=google_hotels&gl=us&hl=en&property_token=ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ&q=Bali+Resorts",
+      "gps_coordinates": {
+        "latitude": -8.7934334,
+        "longitude": 115.13946729999999
+      },
+      "check_in_time": "3:00 PM",
+      "check_out_time": "12:00 PM",
+      "rate_per_night": {
+        "display_price": "$154",
+        "extracted_display_price": 154,
+        "lowest": "$187",
+        "extracted_lowest": 187,
+        "before_taxes_fees": "$154",
+        "extracted_before_taxes_fees": 154,
+        "after_taxes_fees": "$187",
+        "extracted_after_taxes_fees": 187
+      },
+      "total_rate": {
+        "display_price": "$309",
+        "extracted_display_price": 309,
+        "lowest": "$374",
+        "extracted_lowest": 374,
+        "before_taxes_fees": "$309",
+        "extracted_before_taxes_fees": 309,
+        "after_taxes_fees": "$374",
+        "extracted_after_taxes_fees": 374
+      },
+      "nearby_places": [
+        {
+          "name": "Jimbaran Beach",
+          "transportations": [{ "type": "Taxi", "duration": "10 min" }]
+        },
+        {
+          "name": "I Gusti Ngurah Rai International Airport",
+          "transportations": [{ "type": "Taxi", "duration": "25 min" }]
+        }
+      ],
+      "hotel_class": "5-star hotel",
+      "extracted_hotel_class": 5,
+      "images": [
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/gps-cs-s/AHRPTWmIcy8lYVJQx7vONPC7Ucu4lffr_EsUhS9bE3Vll9WeGSOjKEkmlxSQmptgnXWtJKANVVJqvp3aOK4v76vyVMbFENrv6ChaukOZUPmfKvNmllo_AQ_wmvHTn_mz2bPFYpHgnB3cLA=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://lh3.googleusercontent.com/gps-cs-s/AHRPTWmIcy8lYVJQx7vONPC7Ucu4lffr_EsUhS9bE3Vll9WeGSOjKEkmlxSQmptgnXWtJKANVVJqvp3aOK4v76vyVMbFENrv6ChaukOZUPmfKvNmllo_AQ_wmvHTn_mz2bPFYpHgnB3cLA=s10000"
+        }
+      ],
+      "overall_rating": 4.7,
+      "reviews": 6589,
+      "ratings": [
+        { "stars": 5, "count": 5406 },
+        { "stars": 4, "count": 750 },
+        { "stars": 3, "count": 167 },
+        { "stars": 2, "count": 64 },
+        { "stars": 1, "count": 202 }
+      ],
+      "location_rating": 3.7,
+      "reviews_breakdown": [
+        {
+          "name": "Property",
+          "description": "Property",
+          "total_mentioned": 657,
+          "positive": 590,
+          "negative": 44,
+          "neutral": 23,
+          "category_token": "qPRjhHica1yRnFiSmp5fVDl5RUBRfkFqUUklI5wFANGQDTY",
+          "serpapi_link": "https://serpapi.com/search.json?category_token=qPRjhHica1yRnFiSmp5fVDl5RUBRfkFqUUklI5wFANGQDTY&engine=google_hotels_reviews&hl=en&property_token=ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ"
+        }
+      ],
+      "amenities": ["Air conditioning", "Airport shuttle"],
+      "eco_certified": true,
+      "serpapi_google_hotels_reviews_link": "https://serpapi.com/search.json?engine=google_hotels_reviews&hl=en&property_token=ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ",
+      "serpapi_google_hotels_photos_link": "https://serpapi.com/search.json?engine=google_hotels_photos&property_token=ChgI56qezNac0-O6ARoLL20vMDEyc250MTkQAQ"
+    },
+    {
+      "type": "hotel",
+      "name": "TanaDewa Resort Ubud Bali by Cross Collection",
+      "description": "Polished hotel featuring jungle & rice paddy views, plus dining, a gym & an infinity pool.",
+      "link": "https://www.tanadewaubud.com/",
+      "property_token": "ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB",
+      "serpapi_property_details_link": "https://serpapi.com/search.json?adults=2&check_in_date=2026-11-20&check_out_date=2026-11-22&children=0&currency=USD&engine=google_hotels&gl=us&hl=en&property_token=ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB&q=Bali+Resorts",
+      "gps_coordinates": {
+        "latitude": -8.544117199999999,
+        "longitude": 115.2504635
+      },
+      "check_in_time": "2:00 PM",
+      "check_out_time": "12:00 PM",
+      "rate_per_night": {
+        "display_price": "$85",
+        "extracted_display_price": 85,
+        "lowest": "$93",
+        "extracted_lowest": 93,
+        "before_taxes_fees": "$85",
+        "extracted_before_taxes_fees": 85,
+        "after_taxes_fees": "$93",
+        "extracted_after_taxes_fees": 93
+      },
+      "total_rate": {
+        "display_price": "$170",
+        "extracted_display_price": 170,
+        "lowest": "$186",
+        "extracted_lowest": 186,
+        "before_taxes_fees": "$170",
+        "extracted_before_taxes_fees": 170,
+        "after_taxes_fees": "$186",
+        "extracted_after_taxes_fees": 186
+      },
+      "nearby_places": [
+        {
+          "name": "I Gusti Ngurah Rai International Airport",
+          "transportations": [{ "type": "Taxi", "duration": "59 min" }]
+        },
+        {
+          "name": "TanaRasa Restaurant Ubud",
+          "transportations": [{ "type": "Walking", "duration": "2 min" }]
+        }
+      ],
+      "hotel_class": "5-star hotel",
+      "extracted_hotel_class": 5,
+      "images": [
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/gps-cs-s/AHRPTWmNQoCVqHh4NpYpKfD-AggMZVA55i6Vwo5T2gw9s-KkhGurA1o_xyj7LFq4YjwcdwiKtLd3vC1HIqkBPOG-D0uirIR28SMQTW8C28J9flKieeVcsHIC8tGWW-to1-05HF3tWB3-=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://lh3.googleusercontent.com/gps-cs-s/AHRPTWmNQoCVqHh4NpYpKfD-AggMZVA55i6Vwo5T2gw9s-KkhGurA1o_xyj7LFq4YjwcdwiKtLd3vC1HIqkBPOG-D0uirIR28SMQTW8C28J9flKieeVcsHIC8tGWW-to1-05HF3tWB3-=s10000"
+        },
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/proxy/ullrTNw_Qq8WRE3o6l3qhZmN0D6HnZS549-U-IrCcmCg4Zyl4ZpXtrXsGSDqLQznAcXBlvbjk9n8mJ5Whhl_VCjsadydk5f4PSC9QkEEEFdgyfZmmqZc7O0Vri6F3uYKrrUEyBTsGvY0waxxsegZGjJy_kh9Qn0=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://www.iceportal.com/data/2813-188788-f91891024_XXLejpg/Indonesia/Ubud-Gianyar/Tanadewa-Resort-Ubud-Bali-by-Cross-Collection/Photo/Tanadewa-Resort-Ubud-Bali-by-Cross-Collection-Ubud-Gianyar-Undefined-Library.jpg"
+        }
+      ],
+      "overall_rating": 4.8,
+      "reviews": 2455,
+      "ratings": [
+        { "stars": 5, "count": 2209 },
+        { "stars": 4, "count": 172 },
+        { "stars": 3, "count": 33 },
+        { "stars": 2, "count": 10 },
+        { "stars": 1, "count": 31 }
+      ],
+      "location_rating": 3.5,
+      "reviews_breakdown": [
+        {
+          "name": "Service",
+          "description": "Service",
+          "total_mentioned": 621,
+          "positive": 604,
+          "negative": 12,
+          "neutral": 5,
+          "category_token": "DZ7RYHica1yRnFiSmp5fVDl5eXBqUVlmciojjAEAtX8MDA",
+          "serpapi_link": "https://serpapi.com/search.json?category_token=DZ7RYHica1yRnFiSmp5fVDl5eXBqUVlmciojjAEAtX8MDA&engine=google_hotels_reviews&hl=en&property_token=ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB"
+        }
+      ],
+      "amenities": ["Air conditioning", "Restaurant"],
+      "serpapi_google_hotels_reviews_link": "https://serpapi.com/search.json?engine=google_hotels_reviews&hl=en&property_token=ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB",
+      "serpapi_google_hotels_photos_link": "https://serpapi.com/search.json?engine=google_hotels_photos&property_token=ChoI95zfzdSX6cb5ARoNL2cvMTFkeGRtX2RxcRAB"
+    }
+  ],
+  "serpapi_pagination": {
+    "current_from": 1,
+    "current_to": 20,
+    "next_page_token": "CBI=",
+    "next": "https://serpapi.com/search.json?adults=2&check_in_date=2026-11-20&check_out_date=2026-11-22&children=0&currency=USD&engine=google_hotels&gl=us&hl=en&next_page_token=CBI%3D&q=Bali+Resorts"
+  }
+}

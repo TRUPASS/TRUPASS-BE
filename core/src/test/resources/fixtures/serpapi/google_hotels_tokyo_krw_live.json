@@ -1,0 +1,110 @@
+{
+  "search_metadata": {
+    "status": "Success",
+    "processed_at": "2026-12-01T07:05:01.717Z"
+  },
+  "search_parameters": {
+    "engine": "google_hotels",
+    "q": "도쿄 hotels",
+    "gl": "kr",
+    "hl": "ko",
+    "currency": "KRW",
+    "check_in_date": "2027-01-15",
+    "check_out_date": "2027-01-19",
+    "adults": 2,
+    "children": 0,
+    "geo_search": true
+  },
+  "properties": [
+    {
+      "type": "hotel",
+      "name": "HOTEL MYSTAYS Kamata",
+      "property_token": "ChcInqPe1az5lrVxGgsvZy8xdGRwMGZmNxAB",
+      "gps_coordinates": {
+        "latitude": 35.5600069,
+        "longitude": 139.7159891
+      },
+      "rate_per_night": {
+        "display_price": "₩70,832",
+        "extracted_display_price": 70832,
+        "lowest": "₩70,832",
+        "extracted_lowest": 70832
+      },
+      "total_rate": {
+        "display_price": "₩283,328",
+        "extracted_display_price": 283328,
+        "lowest": "₩283,328",
+        "extracted_lowest": 283328
+      },
+      "extracted_hotel_class": 3,
+      "overall_rating": 4,
+      "reviews": 707,
+      "images": [
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/grass-cs/AABkmLd4i2i-05U8ShNl1pjbMJTmu1v5P14idMjUzYnGRyqqMSPCXCpdqAC5XFMgZQsst_Fu8h7ggyjfN0y-KMDgx5w67TMaqS18QS50oW0y9Iuv8Iejt8JySEcNlbk2Z6aOSGed4Guaa4CAQz50=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://lh3.googleusercontent.com/grass-cs/AABkmLd4i2i-05U8ShNl1pjbMJTmu1v5P14idMjUzYnGRyqqMSPCXCpdqAC5XFMgZQsst_Fu8h7ggyjfN0y-KMDgx5w67TMaqS18QS50oW0y9Iuv8Iejt8JySEcNlbk2Z6aOSGed4Guaa4CAQz50=s10000"
+        }
+      ]
+    },
+    {
+      "type": "hotel",
+      "name": "Sakura Cross Hotel Ueno Okachimachi",
+      "property_token": "ChoIkvzxgs6Y6Li2ARoNL2cvMTFnbWZ4cnpwNBAB",
+      "gps_coordinates": {
+        "latitude": 35.7055922,
+        "longitude": 139.783345
+      },
+      "rate_per_night": {
+        "display_price": "₩117,574",
+        "extracted_display_price": 117574,
+        "lowest": "₩117,574",
+        "extracted_lowest": 117574
+      },
+      "total_rate": {
+        "display_price": "₩470,298",
+        "extracted_display_price": 470298,
+        "lowest": "₩470,298",
+        "extracted_lowest": 470298
+      },
+      "extracted_hotel_class": 3,
+      "overall_rating": 4.8,
+      "reviews": 1278,
+      "images": [
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/grass-cs/AABkmLd118SrVdKPFm5i4IX6A17nfLubukXIVcuECwtk9iz0-uoSOsovd5eG8ms90-jyEgGYqOle8lxqwQyF4gmfMZsAyOhLlyB82F9oAv05BBGlhTqYPd2Z7TbhElK9sOVhf8-WXDj16lMkkBw=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://lh3.googleusercontent.com/grass-cs/AABkmLd118SrVdKPFm5i4IX6A17nfLubukXIVcuECwtk9iz0-uoSOsovd5eG8ms90-jyEgGYqOle8lxqwQyF4gmfMZsAyOhLlyB82F9oAv05BBGlhTqYPd2Z7TbhElK9sOVhf8-WXDj16lMkkBw=s10000"
+        }
+      ]
+    },
+    {
+      "type": "hotel",
+      "name": "THE KANZASHI TOKYO ASAKUSA",
+      "property_token": "ChoIir28qKWR6s7vARoNL2cvMTFtOV81ZnFiZBAB",
+      "gps_coordinates": {
+        "latitude": 35.7164206,
+        "longitude": 139.7952283
+      },
+      "rate_per_night": {
+        "display_price": "₩121,484",
+        "extracted_display_price": 121484,
+        "lowest": "₩121,484",
+        "extracted_lowest": 121484
+      },
+      "total_rate": {
+        "display_price": "₩485,936",
+        "extracted_display_price": 485936,
+        "lowest": "₩485,936",
+        "extracted_lowest": 485936
+      },
+      "extracted_hotel_class": 3,
+      "overall_rating": 4.3,
+      "reviews": 899,
+      "images": [
+        {
+          "thumbnail": "https://lh3.googleusercontent.com/grass-cs/AABkmLdH-ASa5aRuSPxV-xfG_tL1pMU5j52VUBYCzy0Bii5sFeKrGCgrwCcaKxGxtJbmZ56ZT0eqwj_RJxEHcBGl5OPOjJg9-qa6FFAwBhNung24xwXqxfbXbWu7DGWJoCnnlDS_TOzScQ=s287-w287-h192-n-k-no-v1",
+          "original_image": "https://lh3.googleusercontent.com/grass-cs/AABkmLdH-ASa5aRuSPxV-xfG_tL1pMU5j52VUBYCzy0Bii5sFeKrGCgrwCcaKxGxtJbmZ56ZT0eqwj_RJxEHcBGl5OPOjJg9-qa6FFAwBhNung24xwXqxfbXbWu7DGWJoCnnlDS_TOzScQ=s10000"
+        }
+      ]
+    }
+  ]
+}

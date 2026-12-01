@@ -3,10 +3,12 @@ package com.trupass.core.domain.search.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
+import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
@@ -69,6 +71,7 @@ class SearchResponseMapperTest {
         .isEqualTo("마이리얼트립");
     assertThat(SearchResponseMapper.sourceName(MyRealTripStaySearchClient.SOURCE))
         .isEqualTo("마이리얼트립");
+    assertThat(SearchResponseMapper.sourceName(IgnavFlightSearchClient.SOURCE)).isEqualTo("Ignav");
     assertThat(SearchResponseMapper.sourceName("OTHER")).isEqualTo("OTHER");
     assertThat(SearchResponseMapper.sourceName(null)).isNull();
   }
@@ -86,6 +89,17 @@ class SearchResponseMapperTest {
   }
 
   @Test
+  void 외화를_원화로_바꾼_요금이_있으면_환율_문장을_덧붙인다() {
+    var flights = List.of(offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(flights, true))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE + " 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.")
+        .endsWith(SearchResponseMapper.FX_NOTICE);
+    assertThat(SearchResponseMapper.dataNotice(flights, false))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE);
+  }
+
+  @Test
   void 다른_출처_요금이_섞이면_출처_이름을_한_번씩_이름순으로_덧붙인다() {
     // 마이리얼트립은 더보기 숙소에만 있다. 더보기까지 본다.
     var flights =
@@ -96,6 +110,40 @@ class SearchResponseMapperTest {
 
     assertThat(SearchResponseMapper.dataNotice(flights))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " Kiwi.com·마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void Ignav_요금이_섞이면_참고_가격이라고_덧붙인다() {
+    var flights =
+        List.of(
+            offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()),
+            offerFlight("Ignav", List.of(offerStay("LiteAPI")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(flights))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE + " Ignav 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void 구글_호텔_요금이_섞이면_참고_가격이라고_덧붙인다() {
+    assertThat(SearchResponseMapper.sourceName(SerpApiStaySearchClient.SOURCE))
+        .isEqualTo("Google Hotels(SerpApi)");
+    // 숙소가 LiteAPI 와 Google Hotels(SerpApi) 로 섞인 경우
+    var mixed =
+        List.of(
+            offerFlight(
+                "Duffel",
+                List.of(offerStay("LiteAPI"), offerStay("Google Hotels(SerpApi)")),
+                List.of()));
+    // LiteAPI 가 실패해 숙소는 모두 Google Hotels(SerpApi) 요금
+    var serpOnlyStays =
+        List.of(offerFlight("Duffel", List.of(offerStay("Google Hotels(SerpApi)")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(mixed))
+        .isEqualTo(
+            TripRecommendationService.DATA_NOTICE + " Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
+    assertThat(SearchResponseMapper.dataNotice(serpOnlyStays))
+        .isEqualTo(
+            "항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다. Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
   }
 
   @Test

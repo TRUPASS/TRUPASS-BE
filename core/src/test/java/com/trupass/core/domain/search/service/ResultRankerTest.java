@@ -23,6 +23,7 @@ import com.trupass.core.domain.search.service.ResultRanker.StayRanking;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -167,6 +168,25 @@ class ResultRankerTest {
   }
 
   @Test
+  void 환율이_없는_통화의_항공은_빼고_나머지로_순위를_정한다() {
+    // 고정 환율은 USD만 있다. 바트 요금은 비교할 수 없어 빼고, 검색은 실패하지 않는다.
+    List<FlightPick> picks =
+        ranker.rankFlights(
+            List.of(
+                flight("TG", new Money(500_000, "THB"), "TG659", LocalTime.of(8, 0)),
+                flight("KE", "300", "KE703", LocalTime.of(9, 0)),
+                flight("OZ", "250", "OZ112", LocalTime.of(10, 0))),
+            criteria());
+
+    assertThat(picks)
+        .extracting(ResultRankerTest::number)
+        .containsExactlyInAnyOrder("KE703", "OZ112");
+    assertThat(picks)
+        .extracting(FlightPick::priceKrw)
+        .allMatch(p -> Money.KRW.equals(p.currency()));
+  }
+
+  @Test
   void 공동운항_편명으로_판_같은_비행기는_하나만_남기고_값이_같으면_운항사_편명을_남긴다() {
     LocalDateTime departs = DEPARTURE.atTime(9, 0);
     FlightOffer operated = roundTrip("KE703", "300", departs, RETURN);
@@ -227,6 +247,19 @@ class ResultRankerTest {
   }
 
   @Test
+  void 운항_항공사를_채워도_조회_시각을_잃지_않는다() {
+    LocalDateTime departs = DEPARTURE.atTime(9, 0);
+    Instant fetchedAt = Instant.parse("2026-11-27T22:00:00Z");
+    FlightOffer known = codeshare("JL5256", "300", departs);
+    FlightOffer cached = mixed("JL5256", "JL5256R", "290", departs).withFetchedAt(fetchedAt);
+
+    List<FlightOffer> filled = ResultRanker.fillOperators(List.of(known, cached));
+
+    assertThat(operators(filled.get(1))).containsExactly("KE", "KE");
+    assertThat(filled.get(1).fetchedAt()).isEqualTo(fetchedAt);
+  }
+
+  @Test
   void 맞춤_문구는_날짜_차이와_시간대를_말한다() {
     assertThat(ResultRanker.fitText(LocalDateTime.of(2026, 12, 20, 9, 10), 0, true, false))
         .isEqualTo("요청한 12월 20일 오전 9:10 출발");
@@ -259,6 +292,31 @@ class ResultRankerTest {
 
     assertThat(picked).extracting(c -> c.offer().hotelId()).containsExactly("H1", "H2", "H3");
     assertThat(notes).isEmpty();
+  }
+
+  @Test
+  void 환율이_없는_통화의_숙소는_뺀다() {
+    List<StayChoice> picked =
+        ranker
+            .rankStays(
+                List.of(
+                    stay("H1", new Money(9_000_000, "THB"), 9.9, 500), // 환율 없음
+                    stay("H2", 250_000, 8.5, 50),
+                    stay("H3", new Money(10_000, "USD"), 8.0, 60), // 100달러 = 140,000원
+                    stay("H4", 120_000, 6.0, 40)),
+                Money.krw(140_000),
+                null,
+                null,
+                Set.of(),
+                notes)
+            .top();
+
+    assertThat(picked).extracting(c -> c.offer().hotelId()).doesNotContain("H1");
+    assertThat(picked).extracting(c -> c.offer().hotelId()).containsExactly("H2", "H3", "H4");
+    assertThat(picked)
+        .filteredOn(c -> c.offer().hotelId().equals("H3"))
+        .extracting(StayChoice::priceKrw)
+        .containsExactly(Money.krw(140_000));
   }
 
   @Test

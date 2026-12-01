@@ -28,14 +28,34 @@ final class SearchFixtures {
 
   /** 직항 왕복. 가는 편은 {@code departs}에 GMP → KIX, 오는 편은 12-22 10:00 KIX → GMP. */
   static FlightOffer flight(String ownerCode, String usd, String flightNumber, LocalTime departs) {
+    return flight(
+        ownerCode,
+        Money.fromDecimal(new BigDecimal(usd), "USD"),
+        "off_" + flightNumber + "_" + usd,
+        flightNumber,
+        departs);
+  }
+
+  /** {@link #flight(String, String, String, LocalTime)}와 같고 요금 통화를 직접 정한다. */
+  static FlightOffer flight(String ownerCode, Money price, String flightNumber, LocalTime departs) {
+    return flight(
+        ownerCode,
+        price,
+        "off_" + flightNumber + "_" + price.currency() + price.amount(),
+        flightNumber,
+        departs);
+  }
+
+  private static FlightOffer flight(
+      String ownerCode, Money price, String offerId, String flightNumber, LocalTime departs) {
     LocalDateTime out = DEPARTURE.atTime(departs);
     LocalDateTime back = RETURN.atTime(10, 0);
     return new FlightOffer(
         "DUFFEL_TEST",
-        "off_" + flightNumber + "_" + usd,
+        offerId,
         ownerCode,
         ownerCode + " Airways",
-        Money.fromDecimal(new BigDecimal(usd), "USD"),
+        price,
         null,
         List.of(
             slice("GMP", "KIX", flightNumber, out, Duration.ofMinutes(110)),
@@ -61,6 +81,16 @@ final class SearchFixtures {
 
   static StayOffer stay(
       String hotelId, long krw, Double score, Integer reviews, boolean taxesIncluded) {
+    return stay(hotelId, Money.krw(krw), score, reviews, taxesIncluded);
+  }
+
+  /** 요금 통화를 직접 정하는 숙소(세금 포함). */
+  static StayOffer stay(String hotelId, Money price, Double score, Integer reviews) {
+    return stay(hotelId, price, score, reviews, true);
+  }
+
+  static StayOffer stay(
+      String hotelId, Money price, Double score, Integer reviews, boolean taxesIncluded) {
     return new StayOffer(
         "LITEAPI_SANDBOX",
         hotelId,
@@ -77,7 +107,7 @@ final class SearchFixtures {
         "Room Only",
         true,
         taxesIncluded,
-        Money.krw(krw),
+        price,
         null,
         null);
   }

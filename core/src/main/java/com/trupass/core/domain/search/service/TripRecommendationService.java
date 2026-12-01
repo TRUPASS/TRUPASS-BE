@@ -297,7 +297,7 @@ public class TripRecommendationService {
                     c.priceKrw().amount(),
                     c.offer().roomName(),
                     c.offer().boardName(),
-                    c.offer().refundable(),
+                    Boolean.TRUE.equals(c.offer().refundable()),
                     c.offer().address()))
             .toList();
     return new AgentClientReqDTO.Recommend(trip, flights, stays, MAX_OPTIONS);
@@ -417,7 +417,7 @@ public class TripRecommendationService {
         offer.roomName(),
         offer.boardType(),
         offer.boardName(),
-        offer.refundable(),
+        Boolean.TRUE.equals(offer.refundable()),
         offer.price().toDecimal().toPlainString(),
         offer.price().currency(),
         candidate.priceKrw().amount());

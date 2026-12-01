@@ -279,6 +279,8 @@ class TripRecommendationServiceTest {
     assertThat(flightRequest.departureTimeFrom()).isNull();
     assertThat(flightRequest.departureTimeTo()).isNull();
     assertThat(flightRequest.maxConnections()).isEqualTo(TripRecommendationService.MAX_CONNECTIONS);
+    // 동기 추천은 유료 공급사를 부르지 않는다.
+    assertThat(flightRequest.requestedDates()).isFalse();
 
     SearchClientReqDTO.Stay stayRequest = stayRequests.getFirst();
     assertThat(stayRequest.cityName()).isEqualTo("Osaka");
@@ -286,11 +288,52 @@ class TripRecommendationServiceTest {
     // 후기 4.5점(5점 만점) → 리뷰 점수 9.0점(10점 만점)
     assertThat(stayRequest.minReviewScore()).isEqualTo(9.0);
     assertThat(stayRequest.limit()).isEqualTo(TripRecommendationService.STAY_LIMIT);
+    assertThat(stayRequest.requestedDates()).isFalse();
 
     // 오후 편이 없어 시간대 조건을 풀었다는 안내가 조건 변환 안내 뒤에 붙는다.
     assertThat(result.assumptions())
         .containsExactly(
             "후기 4.5점(5점 만점)을 숙소 리뷰 점수 9.0점(10점 만점) 이상으로 바꿔 적용했습니다.",
             "원하는 출발 시간대에 맞는 항공편이 없어 시간대 조건 없이 골랐습니다.");
+  }
+
+  @Test
+  void 환불_여부를_모르는_숙소도_AI에_넘기고_조합에_넣는다() {
+    StayOffer known = stay("keihan", 153_477, 8.4, 2100);
+    stayResults = List.of(unknownRefund(stay("citadines", 388_805, 9.2, 5037)), known);
+    agent.options = List.of(option("F1", "S2"));
+
+    SearchResDTO.Recommendation result = service.recommend(REQUEST);
+
+    AgentClientReqDTO.StayCandidate sent = agent.lastRecommend.stays().get(1);
+    assertThat(sent.key()).isEqualTo("S2");
+    assertThat(sent.refundable()).isFalse();
+    assertThat(result.options()).hasSize(1);
+    SearchResDTO.Stay chosen = result.options().getFirst().stay();
+    assertThat(chosen.hotelId()).isEqualTo("citadines");
+    assertThat(chosen.refundable()).isFalse();
+  }
+
+  /** 공급사가 환불 여부를 알려 주지 않은 숙소. */
+  private static StayOffer unknownRefund(StayOffer offer) {
+    return new StayOffer(
+        offer.source(),
+        offer.hotelId(),
+        offer.offerId(),
+        offer.name(),
+        offer.stars(),
+        offer.reviewScore(),
+        offer.reviewCount(),
+        offer.address(),
+        offer.latitude(),
+        offer.longitude(),
+        offer.roomName(),
+        offer.boardType(),
+        offer.boardName(),
+        null,
+        offer.taxesIncluded(),
+        offer.price(),
+        offer.photoUrl(),
+        offer.freeCancelUntil());
   }
 }

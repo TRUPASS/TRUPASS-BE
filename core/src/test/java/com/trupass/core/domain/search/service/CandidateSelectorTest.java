@@ -41,6 +41,27 @@ class CandidateSelectorTest {
   }
 
   @Test
+  void 환율이_없는_통화의_후보는_뺀다() {
+    // 고정 환율은 USD만 있다. 바트 요금 항공·숙소는 비교할 수 없어 빼고, 나머지로 고른다.
+    List<FlightCandidate> flights =
+        selector.selectFlights(
+            List.of(
+                flight("TG", new Money(1_000_000, "THB"), "TG659", LocalTime.of(8, 0)),
+                flight("NH", "401.40", "NH862", LocalTime.of(7, 45))),
+            criteria(),
+            notes);
+    List<StayCandidate> stays =
+        selector.selectStays(
+            List.of(stay("H1", new Money(500_000, "THB"), 9.5, 300), stay("H2", 250_000, 8.5, 50)),
+            criteria(),
+            notes);
+
+    assertThat(flights).extracting(c -> c.offer().ownerCode()).containsExactly("NH");
+    assertThat(flights.getFirst().priceKrw()).isEqualTo(Money.krw(561_960));
+    assertThat(stays).extracting(c -> c.offer().hotelId()).containsExactly("H2");
+  }
+
+  @Test
   void 테스트_모드_가짜_항공사는_뺀다() {
     List<FlightCandidate> picked =
         selector.selectFlights(
