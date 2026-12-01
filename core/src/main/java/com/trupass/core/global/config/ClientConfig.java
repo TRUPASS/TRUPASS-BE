@@ -30,17 +30,22 @@ import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
+import com.trupass.core.domain.search.client.paid.PaidFlightSearchClient;
+import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.annotation.Bean;
@@ -61,6 +66,8 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.clients.place-selection} = agent | mock
  *   <li>{@code trupass.search.kiwi.enabled} = true면 항공 검색에 Kiwi.com을 더한다.
  *   <li>{@code trupass.search.myrealtrip.enabled} = true면 항공·숙소 검색에 마이리얼트립을 더한다.
+ *   <li>{@code trupass.search.ignav.enabled} = true이고 키가 있으면 항공 검색에 Ignav(유료)를 더한다. 같은 조건은 캐시하고 한도를
+ *       넘으면 부르지 않는다.
  * </ul>
  *
  * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
@@ -69,6 +76,7 @@ import org.springframework.web.client.RestClient;
  */
 @Configuration(proxyBeanMethods = false)
 public class ClientConfig {
+  private static final Logger log = LoggerFactory.getLogger(ClientConfig.class);
 
   @Bean
   MerchantClient merchantClient(
@@ -130,7 +138,8 @@ public class ClientConfig {
   FlightSearchClient flightSearchClient(
       TrupassProperties properties,
       RestClient.Builder restClientBuilder,
-      ObjectProvider<MyRealTripMcp> myRealTripMcp) {
+      ObjectProvider<MyRealTripMcp> myRealTripMcp,
+      ObjectProvider<SearchProviderCallRepository> providerCalls) {
     var search = properties.search();
     FlightSearchClient primary =
         switch (properties.clients().flightSearch()) {
@@ -152,6 +161,26 @@ public class ClientConfig {
                   properties,
                   search.kiwi().baseUrl(),
                   search.kiwi().timeout())));
+    }
+    TrupassProperties.Ignav ignav = search.ignav();
+    if (paidProviderOn("Ignav", ignav.enabled(), ignav.apiKey())) {
+      IgnavFlightSearchClient client =
+          new IgnavFlightSearchClient(
+              searchRestClient(restClientBuilder, properties, ignav.baseUrl(), ignav.timeout()),
+              ignav.apiKey(),
+              search.krwRates().keySet());
+      clients.add(
+          new PaidFlightSearchClient(
+              client,
+              providerCalls.getObject(),
+              new SearchProviderCallRepository.Policy(
+                  "ignav",
+                  ignav.cacheTtl(),
+                  ignav.totalLimit(),
+                  Integer.MAX_VALUE,
+                  ignav.dailyLimit(),
+                  Integer.MAX_VALUE),
+              client::available));
     }
     myRealTripMcp.ifAvailable(mcp -> clients.add(new MyRealTripFlightSearchClient(mcp)));
     return clients.size() == 1 ? primary : new CompositeFlightSearchClient(clients);
@@ -190,6 +219,18 @@ public class ClientConfig {
         searchRestClient(restClientBuilder, properties, myrealtrip.baseUrl(), myrealtrip.timeout()),
         myrealtrip.requestsPerMinute(),
         clock);
+  }
+
+  /** 유료 공급사를 켤지 정한다. 켰는데 키가 비어 있으면 WARN 한 줄을 남기고 빼서 애플리케이션은 그대로 뜬다. */
+  static boolean paidProviderOn(String name, boolean enabled, String apiKey) {
+    if (!enabled) {
+      return false;
+    }
+    if (apiKey == null || apiKey.isBlank()) {
+      log.warn("{} enabled but api key is blank; provider skipped", name);
+      return false;
+    }
+    return true;
   }
 
   private static RestClient searchRestClient(

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
@@ -253,6 +254,7 @@ final class SearchResponseMapper {
       case DuffelFlightSearchClient.SOURCE -> "Duffel";
       case LiteApiStaySearchClient.SOURCE -> "LiteAPI";
       case KiwiFlightSearchClient.SOURCE -> "Kiwi.com";
+      case IgnavFlightSearchClient.SOURCE -> "Ignav";
       // 항공과 숙소가 같은 코드를 쓴다(MyRealTripStaySearchClient.SOURCE).
       case MyRealTripFlightSearchClient.SOURCE -> "마이리얼트립";
       default -> source;
