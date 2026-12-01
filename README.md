@@ -209,6 +209,38 @@ cloudflared tunnel --url http://localhost:8080
 
 터널 URL은 실행할 때마다 바뀌므로 PG 콘솔도 다시 등록해야 한다. 테스트 키로만 쓴다.
 
+## 유료 검색 공급사 · 환율 · 여행 정보 (운영)
+
+**키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.
+키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
+
+**사용량**
+
+```sql
+select provider,total_used,month_key,month_used,day_key,day_used,hour_key,hour_used from search_provider_budgets;
+```
+
+**캐시 비우기** (예: 응답 매핑을 고친 뒤)
+
+```sql
+DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'ignav'
+```
+
+**플래그를 켜기 전에**
+
+1. 로그에서 `api_key`, `serviceKey`를 `grep`해 아무것도 나오지 않는지 본다(요청 로그는 쿼리 문자열을 지운다).
+2. Ignav는 성인 1명과 2명으로 한 번씩, SerpApi는 검색 한 번을 손으로 불러 본다.
+3. 키만 먼저 `/opt/trupass/.env`에 넣고 재배포해 달라진 게 없는지 본 뒤, 플래그를 켜고 다시 재배포한다.
+4. 하루 동안 로그(`paid call made`, `paid call skipped: limit reached`)와 위 사용량 표를 본다.
+
+**데모 전 미리 데우기**
+
+1. 데모 1~2시간 전에 운영에서 데모 문장을 하나씩 한 번 검색하고, 로그에 `paid call made`가 찍히는지 본다.
+2. 한 문장을 다시 검색해 `cache hit`이 찍히는지 본다.
+3. 캐시는 Ignav 6시간 · SerpApi 12시간이라 6시간보다 일찍 데우지 않는다. 자동으로 데우는 작업은 없다.
+
+> 운영 키를 로컬 `.env`나 테스트 셸에 넣지 않는다. `test`는 Gradle이 키를 비워 두지만, `bootRun`은 실제로 과금되는 호출을 한다.
+
 ## 배포
 
 - **0단계:** 로컬 `infra/docker-compose.yml`
