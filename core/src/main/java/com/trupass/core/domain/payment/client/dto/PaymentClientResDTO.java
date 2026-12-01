@@ -24,4 +24,26 @@ public final class PaymentClientResDTO {
   }
 
   public record WebhookEvent(String paymentId, WebhookEventType type, Instant occurredAt) {}
+
+  public enum CardType {
+    CREDIT,
+    CHECK
+  }
+
+  /**
+   * 발급된 결제 토큰과 카드 정보. 카드 번호 전체는 PG가 주지 않는다.
+   *
+   * @param billingKey 이후 자동 결제에 쓰는 토큰. 저장할 때 암호화하고 응답에 넣지 않는다.
+   * @param cardLast4 카드 번호 끝 4자리.
+   * @param expiryMonth 유효기간 월. PG가 주지 않으면 null.
+   * @param expiryYear 유효기간 연(4자리). PG가 주지 않으면 null.
+   */
+  public record BillingKey(
+      String billingKey,
+      String cardCompany,
+      CardType cardType,
+      String cardLast4,
+      Integer expiryMonth,
+      Integer expiryYear,
+      Instant issuedAt) {}
 }

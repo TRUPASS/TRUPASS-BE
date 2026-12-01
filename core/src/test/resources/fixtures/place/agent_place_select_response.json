@@ -1,0 +1,34 @@
+{
+  "phrases": [
+    "미술관",
+    "건축물 탐방",
+    "조용한 식당"
+  ],
+  "area_ko": "우에노",
+  "picks": [
+    {
+      "key": "P1",
+      "group": "fit",
+      "name_ko": "국립서양미술관",
+      "kind": "미술관",
+      "reason": "르 코르뷔지에가 설계한 본관",
+      "fit_phrase": "건축물 탐방",
+      "evidence": [
+        1,
+        2
+      ]
+    },
+    {
+      "key": "P2",
+      "group": "sight",
+      "name_ko": "우에노 동물원",
+      "kind": "동물원",
+      "reason": "우에노 관광 글에 함께 나오는 동물원",
+      "fit_phrase": null,
+      "evidence": []
+    }
+  ],
+  "llm_called": true,
+  "prompt_tokens": 1830,
+  "output_tokens": 412
+}

@@ -39,6 +39,9 @@ class AccessTokenRevocationStoreTest {
                 null,
                 new TrupassProperties.Jwt(
                     null, null, "trupass", Duration.ofMinutes(30), Duration.ofDays(14))),
+            null,
+            null,
+            null,
             null);
     store = new AccessTokenRevocationStore(redis, properties);
   }

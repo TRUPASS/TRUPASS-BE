@@ -356,6 +356,10 @@
         "iata_code": "7C",
         "name": "Jeju Air"
        },
+       "operating_carrier": {
+        "iata_code": "7C",
+        "name": "Jeju Air"
+       },
        "origin": {
         "iata_code": "ICN",
         "name": "Incheon International Airport"
@@ -384,6 +388,10 @@
        "duration": "PT1H55M",
        "marketing_carrier_flight_number": "1326",
        "marketing_carrier": {
+        "iata_code": "7C",
+        "name": "Jeju Air"
+       },
+       "operating_carrier": {
         "iata_code": "7C",
         "name": "Jeju Air"
        },
@@ -431,6 +439,10 @@
         "iata_code": "JL",
         "name": "JAL"
        },
+       "operating_carrier": {
+        "iata_code": "KE",
+        "name": "Korean Air"
+       },
        "origin": {
         "iata_code": "GMP",
         "name": "Gimpo International Airport"
@@ -461,6 +473,10 @@
        "marketing_carrier": {
         "iata_code": "JL",
         "name": "JAL"
+       },
+       "operating_carrier": {
+        "iata_code": "KE",
+        "name": "Korean Air"
        },
        "origin": {
         "iata_code": "KIX",

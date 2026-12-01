@@ -35,7 +35,8 @@ import org.springframework.stereotype.Component;
  *   <li>요청한 날짜의 항공과 숙소를 가상 스레드로 동시에 찾는다.
  *   <li>요청을 지킨 항공(원하는 시간대 안)이 {@value ResultRanker#FLIGHT_RANKS}개보다 적으면 앞뒤 1일, 2일, 3일 순으로 넓혀 찾는다(박
  *       수는 그대로). 오늘이나 지난 날짜는 찾지 않는다.
- *   <li>항공 1–3순위를 정하고, 그 일정 중 숙소를 아직 안 찾은 날짜가 있으면 그 날짜로 숙소를 더 찾는다.
+ *   <li>항공 순위(추천 {@value ResultRanker#FLIGHT_RANKS}건과 더보기 후보)를 정하고, 그 일정 중 숙소를 아직 안 찾은 날짜가 있으면 그
+ *       날짜로 숙소를 더 찾는다. 순위가 앞선 항공의 일정부터, 요청한 일정을 합쳐 {@value #MAX_STAY_DATES}개 일정까지만 찾는다.
  * </ol>
  *
  * <p>요청한 날짜의 검색이 실패하면 그 예외를 그대로 던진다. 넓힌 날짜·추가 숙소 검색은 실패해도 로그만 남기고 있는 결과로 진행한다.
@@ -44,6 +45,12 @@ import org.springframework.stereotype.Component;
 public class ResultSearcher {
   private static final Logger log = LoggerFactory.getLogger(ResultSearcher.class);
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+  /**
+   * 숙소를 찾는 일정(체크인·체크아웃 쌍) 수 상한. 요청한 일정을 포함한다. 날짜를 앞뒤 3일까지 넓히면 일정이 7개까지 생기는데, 숙소 검색 한 번이 수 초 걸리고 공급사
+   * 호출 수도 늘어서 순위가 낮은 일정은 찾지 않는다. 그 일정의 항공은 숙소가 없어 결과에서 빠진다.
+   */
+  static final int MAX_STAY_DATES = 6;
 
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
@@ -152,19 +159,30 @@ public class ResultSearcher {
     timings.put("widenSearch", millisSince(started));
   }
 
-  /** 항공 1–3순위 일정 중 숙소를 아직 안 찾은 날짜를 동시에 찾아 {@code staysByDates}에 넣는다. */
+  /**
+   * 항공 후보 일정 중 숙소를 아직 안 찾은 날짜를 동시에 찾아 {@code staysByDates}에 넣는다. 순위가 앞선 항공의 일정부터 {@value
+   * #MAX_STAY_DATES}개 일정까지만 찾는다.
+   */
   private void searchMissingStays(
       SearchCriteria criteria,
       List<FlightPick> picks,
       Map<StayDates, List<StayOffer>> staysByDates,
       ExecutorService executor,
       Map<String, Long> timings) {
-    List<StayDates> missing =
+    List<StayDates> wanted =
         picks.stream()
             .map(FlightPick::dates)
             .distinct()
             .filter(dates -> !staysByDates.containsKey(dates))
             .toList();
+    List<StayDates> missing =
+        wanted.subList(0, Math.min(wanted.size(), MAX_STAY_DATES - staysByDates.size()));
+    if (missing.size() < wanted.size()) {
+      log.info(
+          "skipping stay search for {} lower-ranked date pairs: {}",
+          wanted.size() - missing.size(),
+          wanted.subList(missing.size(), wanted.size()));
+    }
     if (missing.isEmpty()) {
       return;
     }

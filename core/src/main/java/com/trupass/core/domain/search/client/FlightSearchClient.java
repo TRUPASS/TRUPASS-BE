@@ -12,4 +12,9 @@ public interface FlightSearchClient {
 
   /** 왕복 항공 offer 목록. 결과가 없으면 빈 목록이다. 외부 API가 실패하면 {@code GeneralException}을 던진다. */
   List<SearchClientResDTO.FlightOffer> search(SearchClientReqDTO.Flight request);
+
+  /** 화면에 보여 줄 공급사 이름(예: {@code Duffel(테스트)}). 여러 공급사를 함께 부르는 구현체는 켜진 공급사를 모두 돌려준다. 모르면 빈 목록이다. */
+  default List<String> providerNames() {
+    return List.of();
+  }
 }

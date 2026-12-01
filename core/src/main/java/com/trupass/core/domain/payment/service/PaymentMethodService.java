@@ -1,0 +1,133 @@
+package com.trupass.core.domain.payment.service;
+
+import com.trupass.core.domain.payment.client.PaymentClient;
+import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
+import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
+import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.dto.PaymentMethodResDTO;
+import com.trupass.core.domain.payment.entity.PaymentCustomer;
+import com.trupass.core.domain.payment.entity.PaymentMethod;
+import com.trupass.core.domain.payment.entity.enums.CardType;
+import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
+import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 결제수단(카드) 등록. PG 호출은 {@link PaymentClient}로만 한다.
+ *
+ * <p>PG 호출 동안 DB 트랜잭션을 잡고 있지 않도록 메서드 전체를 트랜잭션으로 묶지 않는다. 조회와 저장은 repository가 각각 트랜잭션을 연다.
+ */
+@Service
+public class PaymentMethodService {
+  private static final Logger log = LoggerFactory.getLogger(PaymentMethodService.class);
+
+  private final PaymentClient paymentClient;
+  private final PaymentCustomerRepository customerRepository;
+  private final PaymentMethodRepository paymentMethodRepository;
+  private final Clock clock;
+
+  public PaymentMethodService(
+      PaymentClient paymentClient,
+      PaymentCustomerRepository customerRepository,
+      PaymentMethodRepository paymentMethodRepository,
+      Clock clock) {
+    this.paymentClient = paymentClient;
+    this.customerRepository = customerRepository;
+    this.paymentMethodRepository = paymentMethodRepository;
+    this.clock = clock;
+  }
+
+  /**
+   * 사용자의 PG 고객 키. 없으면 만든다. FE는 이 값으로 카드 등록창을 열고, 등록 요청에 다시 보낸다({@code GET /payment-methods}에서
+   * 내려준다).
+   */
+  public String customerKey(Long userId) {
+    return customerRepository
+        .findById(userId)
+        .map(PaymentCustomer::getCustomerKey)
+        .orElseGet(() -> {
+          PaymentCustomer created = PaymentCustomer.create(userId, clock.instant());
+          customerRepository.insertIfAbsent(
+              userId, created.getCustomerKey(), created.getCreatedAt());
+          // 동시에 만든 요청이 있으면 먼저 들어간 값이 남는다. 다시 읽어 그 값을 돌려준다.
+          return customerRepository
+              .findById(userId)
+              .map(PaymentCustomer::getCustomerKey)
+              .orElseThrow();
+        });
+  }
+
+  /** 내 카드 목록과 고객 키. 삭제한 카드는 빼고 최근 등록 순으로 준다. 고객 키가 아직 없으면 이때 만든다(여러 번 불러도 같은 값이다). */
+  public PaymentMethodResDTO.PaymentMethods list(Long userId) {
+    String customerKey = customerKey(userId);
+    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다.
+    var paymentMethods =
+        paymentMethodRepository
+            .findAllByUserIdAndStatusOrderByIdDesc(userId, PaymentMethodStatus.ACTIVE)
+            .stream()
+            .map(paymentMethod -> PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false))
+            .toList();
+    return new PaymentMethodResDTO.PaymentMethods(customerKey, paymentMethods);
+  }
+
+  /**
+   * 카드 등록창이 돌려준 authKey로 결제 토큰을 발급받아 카드를 등록한다.
+   *
+   * <p>customerKey는 그 사용자에게 서버가 만들어 준 값이어야 한다. 다른 사람의 고객 키로 발급받은 토큰을 내 카드로 등록하는 것을 막는다.
+   */
+  public PaymentMethodResDTO.PaymentMethodInfo register(
+      Long userId, PaymentMethodReqDTO.Register request) {
+    PaymentCustomer customer =
+        customerRepository
+            .findById(userId)
+            .filter(found -> found.getCustomerKey().equals(request.customerKey()))
+            .orElseThrow(() -> new GeneralException(PaymentErrorCode.INVALID_CUSTOMER_KEY));
+
+    PaymentClientResDTO.BillingKey issued =
+        paymentClient.issueBillingKey(
+            new PaymentClientReqDTO.IssueBillingKey(request.authKey(), customer.getCustomerKey()));
+
+    PaymentMethod paymentMethod =
+        new PaymentMethod(
+            userId,
+            issued.billingKey(),
+            issued.cardCompany(),
+            toCardType(issued.cardType()),
+            issued.cardLast4(),
+            issued.expiryMonth(),
+            issued.expiryYear(),
+            clock.instant());
+    try {
+      paymentMethodRepository.save(paymentMethod);
+    } catch (RuntimeException e) {
+      // 저장하지 못하면 PG에만 남는 토큰이 생긴다. 폐기해 두고 원래 예외를 던진다.
+      revokeQuietly(issued.billingKey(), customer.getCustomerKey());
+      throw e;
+    }
+
+    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다. 새로 등록한 카드는 묶여 있지 않다.
+    return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
+  }
+
+  private void revokeQuietly(String billingKey, String customerKey) {
+    try {
+      paymentClient.revokeBillingKey(
+          new PaymentClientReqDTO.RevokeBillingKey(billingKey, customerKey));
+    } catch (RuntimeException e) {
+      log.warn("저장하지 못한 결제수단의 billing key를 폐기하지 못했습니다.", e);
+    }
+  }
+
+  private static CardType toCardType(PaymentClientResDTO.CardType cardType) {
+    return switch (cardType) {
+      case CREDIT -> CardType.CREDIT;
+      case CHECK -> CardType.CHECK;
+    };
+  }
+}

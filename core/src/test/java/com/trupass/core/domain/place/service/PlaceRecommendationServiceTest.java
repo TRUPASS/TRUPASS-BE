@@ -1,0 +1,300 @@
+package com.trupass.core.domain.place.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+import com.trupass.core.domain.place.dto.PlaceResDTO;
+import com.trupass.core.domain.place.entity.PlaceRecommendation;
+import com.trupass.core.domain.place.entity.enums.PlaceSelectedBy;
+import com.trupass.core.domain.place.exception.PlaceErrorCode;
+import com.trupass.core.domain.search.service.CityCatalog;
+import com.trupass.core.domain.search.service.SelectedStayFinder;
+import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.config.TrupassProperties;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.hibernate.exception.ConstraintViolationException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
+
+/** 저장 재시도와 잠금 순서. 저장소 · 외부 호출은 가짜로 바꾼다(흐름 전체는 PlaceRecommendationFlowTest). */
+class PlaceRecommendationServiceTest {
+  private static final Instant NOW = Instant.parse("2026-11-30T03:00:00Z");
+  private static final SelectedStay STAY =
+      new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", 35.7126, 139.7792, null);
+
+  private final SelectedStayFinder finder = mock(SelectedStayFinder.class);
+  private final PlaceSearchService search = mock(PlaceSearchService.class);
+  private final PlaceRecommendationStore store = mock(PlaceRecommendationStore.class);
+  private final PlaceRecommendationLock lock = mock(PlaceRecommendationLock.class);
+  private final PlaceRateLimiter rateLimiter = mock(PlaceRateLimiter.class);
+  private final PlaceReviewFinder reviewFinder = mock(PlaceReviewFinder.class);
+  private final PlaceRecommendationService service =
+      new PlaceRecommendationService(
+          finder,
+          search,
+          store,
+          lock,
+          rateLimiter,
+          reviewFinder,
+          new CityCatalog(),
+          Clock.fixed(NOW, ZoneOffset.UTC),
+          properties());
+  private final PlaceRecommendationLock.Held held =
+      new PlaceRecommendationLock.Held("place:busy:10", "token");
+
+  @BeforeEach
+  void setUp() {
+    given(finder.find(7L, 1L, 1)).willReturn(STAY);
+    given(lock.tryLock(10L)).willReturn(Optional.of(held));
+    given(store.revisions(10L)).willReturn(List.of());
+    given(search.find(any())).willReturn(result());
+  }
+
+  @Test
+  void 추천_번호가_한_번_겹치면_다시_저장한다() {
+    given(store.save(eq(STAY), any(), any(), any(), any()))
+        .willThrow(collision())
+        .willReturn(loaded());
+
+    assertThat(service.recommend(7L, 1L, 1, null).recommendationNo()).isEqualTo(2);
+    verify(store, times(2)).save(eq(STAY), any(), any(), any(), any());
+    verify(lock).unlock(held);
+  }
+
+  @Test
+  void 두_번_겹치면_PLACE409_1이고_다른_무결성_오류는_그대로_던진다() {
+    given(store.save(eq(STAY), any(), any(), any(), any()))
+        .willThrow(collision())
+        .willThrow(collision());
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.RECOMMENDATION_CONFLICT));
+
+    DataIntegrityViolationException tooLong =
+        new DataIntegrityViolationException(
+            "value too long",
+            new ConstraintViolationException(
+                "value too long", new SQLException("value too long", "22001"), null));
+    given(store.save(eq(STAY), any(), any(), any(), any())).willThrow(tooLong);
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null)).isSameAs(tooLong);
+    // 실패해도 잠금은 푼다
+    verify(lock, times(2)).unlock(held);
+  }
+
+  @Test
+  void 같은_버전을_만들고_있으면_횟수를_세지_않고_PLACE409_1이다() {
+    given(lock.tryLock(10L)).willReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.RECOMMENDATION_CONFLICT));
+    verify(rateLimiter, never()).acquire(anyLong());
+    verify(search, never()).find(any());
+  }
+
+  @Test
+  void 장소_데이터가_없는_도시는_잠그기_전에_거절한다() {
+    org.mockito.BDDMockito.willThrow(new GeneralException(PlaceErrorCode.PLACES_NOT_LOADED))
+        .given(search)
+        .checkCity("TYO");
+
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.PLACES_NOT_LOADED));
+    verify(lock, never()).tryLock(anyLong());
+    verify(rateLimiter, never()).acquire(anyLong());
+  }
+
+  @Test
+  void 후기_검색에_실패한_장소가_있으면_10분_뒤_없으면_하루_뒤에_다시_찾는다() {
+    given(search.find(any())).willReturn(result(2));
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(loaded());
+    service.recommend(7L, 1L, 1, null);
+
+    given(search.find(any())).willReturn(result(0));
+    service.recommend(7L, 1L, 1, null);
+
+    ArgumentCaptor<PlaceSearchService.Result> results =
+        ArgumentCaptor.forClass(PlaceSearchService.Result.class);
+    ArgumentCaptor<Instant> expireAt = ArgumentCaptor.forClass(Instant.class);
+    verify(store, times(2)).save(eq(STAY), any(), results.capture(), eq(NOW), expireAt.capture());
+    assertThat(results.getAllValues())
+        .extracting(PlaceSearchService.Result::reviewFailures)
+        .containsExactly(2, 0);
+    assertThat(expireAt.getAllValues())
+        .containsExactly(NOW.plus(Duration.ofMinutes(10)), NOW.plus(Duration.ofHours(24)));
+  }
+
+  @Test
+  void 후기를_다시_찾을_차례를_못_잡으면_다시_찾지_않고_저장된_후기를_돌려준다() {
+    given(store.latest(10L)).willReturn(Optional.of(expiredLoaded()));
+    given(store.claimReviewRefresh(eq(99L), eq(NOW), any())).willReturn(false);
+
+    assertThat(service.latest(7L, 1L, 1).recommendationNo()).isEqualTo(2);
+    verify(reviewFinder, never()).find(any(), org.mockito.ArgumentMatchers.anyBoolean());
+    verify(store, never())
+        .replaceReviews(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
+  }
+
+  @Test
+  void 후기를_다시_찾을_차례를_잡으면_다시_찾고_실패_수와_다시_찾을_시각을_남긴다() {
+    given(store.latest(10L)).willReturn(Optional.of(expiredLoaded()));
+    given(store.claimReviewRefresh(99L, NOW, NOW.plus(Duration.ofMinutes(2)))).willReturn(true);
+    given(reviewFinder.<Long>find(any(), eq(true)))
+        .willReturn(new PlaceReviewFinder.Found<>(Map.of(), 1));
+    given(store.replaceReviews(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
+        .willReturn(Map.of());
+
+    PlaceResDTO.Recommendation response = service.latest(7L, 1L, 1);
+
+    verify(store).replaceReviews(99L, Map.of(), 1, NOW, NOW.plus(Duration.ofMinutes(10)));
+    assertThat(response.notices()).containsExactly("후기 검색에 실패한 장소가 1곳 있습니다.");
+  }
+
+  @Test
+  void 번호_충돌은_제약_이름으로_가린다() {
+    assertThat(PlaceRecommendationStore.isNumberCollision(collision())).isTrue();
+    // JDBC 번역기가 붙어 DuplicateKeyException으로 와도 SQLState와 메시지로 가린다
+    assertThat(
+            PlaceRecommendationStore.isNumberCollision(
+                new DuplicateKeyException(
+                    "dup",
+                    new SQLException(
+                        "duplicate key value violates unique constraint"
+                            + " \"uk_place_recommendations_no\"",
+                        "23505"))))
+        .isTrue();
+    assertThat(
+            PlaceRecommendationStore.isNumberCollision(
+                new DataIntegrityViolationException(
+                    "other unique",
+                    new ConstraintViolationException(
+                        "dup",
+                        new SQLException("dup", "23505"),
+                        "uk_place_recommendation_items_no"))))
+        .isFalse();
+    assertThat(PlaceRecommendationStore.isNumberCollision(new IllegalStateException())).isFalse();
+  }
+
+  private static DataIntegrityViolationException collision() {
+    return new DataIntegrityViolationException(
+        "could not execute statement",
+        new ConstraintViolationException(
+            "could not execute statement",
+            new SQLException("duplicate key", "23505"),
+            "uk_place_recommendations_no"));
+  }
+
+  private static PlaceSearchService.Result result() {
+    return result(0);
+  }
+
+  private static PlaceSearchService.Result result(int reviewFailures) {
+    return new PlaceSearchService.Result(
+        "mock",
+        List.of("mock"),
+        "TYO",
+        "上野",
+        null,
+        "미술관",
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        PlaceSelectedBy.RULE,
+        null,
+        null,
+        List.of(),
+        reviewFailures,
+        "2026-11-18.0",
+        null);
+  }
+
+  /** 후기를 다시 찾을 시각이 지난 추천(id 99). */
+  private static PlaceRecommendationStore.Loaded expiredLoaded() {
+    PlaceRecommendation recommendation = recommendation(NOW.minus(Duration.ofMinutes(1)));
+    org.springframework.test.util.ReflectionTestUtils.setField(recommendation, "id", 99L);
+    return new PlaceRecommendationStore.Loaded(
+        recommendation, List.of(), List.of(), List.of(), Map.of());
+  }
+
+  private static PlaceRecommendationStore.Loaded loaded() {
+    return new PlaceRecommendationStore.Loaded(
+        recommendation(NOW.plus(Duration.ofDays(1))), List.of(), List.of(), List.of(), Map.of());
+  }
+
+  private static PlaceRecommendation recommendation(Instant reviewsExpireAt) {
+    return new PlaceRecommendation(
+        10L,
+        2,
+        100L,
+        "우에노 스테이 인",
+        null,
+        35.7126,
+        139.7792,
+        "TYO",
+        "上野",
+        null,
+        "미술관",
+        null,
+        List.of(),
+        List.of(),
+        PlaceSelectedBy.RULE,
+        "mock",
+        List.of(),
+        "2026-11-18.0",
+        null,
+        null,
+        NOW,
+        NOW,
+        0,
+        reviewsExpireAt);
+  }
+
+  private static TrupassProperties properties() {
+    return new TrupassProperties(
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        new TrupassProperties.Places(
+            Duration.ofSeconds(8),
+            Duration.ofSeconds(20),
+            30,
+            Duration.ofHours(24),
+            null,
+            null,
+            null,
+            null,
+            null),
+        null,
+        null);
+  }
+}

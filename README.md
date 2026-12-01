@@ -7,8 +7,9 @@ Trupass 백엔드 모노레포 — "말 한 번으로 떠나고, 결제는 서�
 | `core/` | Java · Spring Boot 메인 API: 여행 요청, 판매자 연동, 주문 진행, 결제, 서명, 원장 (포트 8080) |
 | `mock-merchant/` | Java · Spring Boot Mock 판매자 A·B·C, 실패 주입·멱등 처리 (포트 9001) |
 | `agent/` | Python · Google ADK · FastAPI AI 에이전트 (포트 8001) |
-| `infra/` | docker compose(로컬·운영 초안), Caddy |
+| `infra/` | docker compose(로컬·운영 초안), Caddy, 로컬 SearXNG 설정 |
 | `docs/` | [아키텍처](docs/architecture.md), [ADR](docs/adr) |
+| `tools/` | 구글 로그인 테스트 페이지, [장소 데이터 적재 도구](tools/place-ingest/README.md) |
 
 ## 5분 온보딩
 
@@ -109,9 +110,11 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 `.env`에서 한 줄만 바꾼다.
 
 ```dotenv
-TRUPASS_CLIENTS_MERCHANT=mock     # mock | duffel
-TRUPASS_CLIENTS_PAYMENT=mock      # mock | toss
-TRUPASS_CLIENTS_AUDIT=localfile   # localfile | s3
+TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
+TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
+TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3
+TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
+TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
 ```
 
 ### 구조와 규칙
@@ -120,6 +123,53 @@ TRUPASS_CLIENTS_AUDIT=localfile   # localfile | s3
 외부 API는 도메인의 `client/` 인터페이스로만 부르고, 구현체는 `global/config/ClientConfig`에서만 연결한다.
 controller가 repository·client를 직접 부르거나, client 구현체를 다른 곳에서 import하면 ArchUnit 테스트가 실패해 빌드가 깨진다.
 모든 API 응답은 `ApiResponse`(`isSuccess`, `code`, `message`, `result`) 형식이다. 자세한 내용은 [docs/architecture.md](docs/architecture.md)를 본다.
+
+## 장소 추천 검색 확인 (로컬)
+
+숙소 위치와 추천 장소 화면에 쓸 장소 검색이다. 장소 DB(Overture) 위에 웹 근거(SearXNG · Tavily · Exa)와 표시 전용 후기(카카오 블로그)를 얹는다. 구조는 [아키텍처 문서의 "장소 추천 검색"](docs/architecture.md#장소-추천-검색-숙소-위치와-추천-장소-화면)에 있다.
+
+1. core를 한 번 띄워 Flyway V8(`places`)을 적용한 뒤, 장소 데이터를 넣는다(키 없음, 세 도시 합쳐 30초 안팎).
+
+```bash
+# 괄호(서브셸) 안에서 실행해 끝나도 레포 루트에 남는다
+(cd tools/place-ingest && uv sync && set -a && source ../../.env && set +a \
+  && uv run place-ingest --city TYO --city OSA --city FUK)
+```
+
+2. 웹 근거 엔진을 고른다. 키 없이 쓰려면 SearXNG를 띄운다.
+
+```bash
+docker compose -f infra/docker-compose.yml --profile search up -d searxng
+```
+
+`.env`에 `TRUPASS_CLIENTS_PLACE_WEB_SEARCH=searxng`와 SearXNG 주소를 넣는다. 주소는 core를 어디서 띄우는지에 따라 다르다.
+
+| core 실행 | `SEARXNG_BASE_URL` |
+| --- | --- |
+| 호스트에서 `./gradlew :core:bootRun` | `http://localhost:8888` (같은 셸에서 `set -a; source .env; set +a`) |
+| compose(`docker compose … up core`) | `http://searxng:8080` (`.env`를 바꾸면 core 컨테이너를 다시 만든다) |
+
+ Tavily·Exa는 `TAVILY_API_KEY`·`EXA_API_KEY`(둘 다 카드 없는 무료 플랜)를 넣으면 고를 수 있다. 후기는 `TRUPASS_CLIENTS_REVIEW_LINK=kakao`와 `KAKAO_REST_API_KEY`.
+
+3. local 프로필로 core를 띄우고 Swagger의 `dev-place`에서 부른다. `engine`만 바꿔 같은 입력으로 엔진을 비교할 수 있다(키·주소가 있는 엔진만).
+
+```bash
+curl -s localhost:8080/internal/dev/place-search -H 'Content-Type: application/json' -d '{
+  "cityCode": "TYO", "latitude": 35.7126, "longitude": 139.7792,
+  "request": "미술관과 건축물 탐방, 저녁은 조용한 식당", "engine": "searxng"
+}'
+```
+
+응답의 `groups`는 화면 묶음(요청 맞춤 · 많이 찾는 명소 · 주변 음식점 · 쇼핑), `evidence`는 웹 근거, 장소의 `score`는 점수 항목이다.
+
+4. AI 장소 선정은 agent(`POST /api/v1/places/select`)가 한다. agent를 띄우고(`INTERNAL_API_KEY`는 core와 같은 값, LLM 키는 `GEMINI_API_KEY` 또는 `ANTHROPIC_API_KEYS`) 같은 요청을 보내면 `selectedBy`가 `LLM`이 되고 장소마다 한국어 이름(`nameKo`) · 종류 · 한 줄 이유가 붙는다. agent가 없거나 LLM 키가 없으면 점수 순으로 고르고(`selectedBy: RULE`) `notices`에 이유를 적는다. 요청에 `"llm": false`를 넣으면 점수 순만 본다.
+
+5. FE가 부르는 공개 API는 검색 결과에서 고른 조합의 숙소를 기준으로 한다(로그인 필요). 처음 추천과 장소 화면의 수정 요청 모두 `POST`이고, 화면을 다시 열 때는 `GET`으로 마지막 추천을 읽는다.
+
+| API | 설명 |
+| --- | --- |
+| `POST /searches/{searchId}/versions/{versionNo}/places` | 본문 없이 보내면 처음 추천, `{"revisionRequest": "조용한 곳 위주로"}`면 앞서 보낸 수정 요청에 이어 붙여 다시 찾는다(최근 5개까지 적용). 웹 검색 · AI를 거쳐 10~30초 걸릴 수 있다. 같은 버전을 만들고 있는 중에 또 보내면 `PLACE409_1`. 하루 30번(`TRUPASS_PLACES_DAILY_LIMIT`) |
+| `GET /searches/{searchId}/versions/{versionNo}/places` | 마지막 추천. 없으면 `PLACE404_2`. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false` |
 
 ## 구글 로그인 테스트 (FE 없이)
 
@@ -136,6 +186,10 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 4. Chrome에서 http://localhost:5173 → 클라이언트 ID 입력 → 구글 버튼으로 로그인 → `/users/me`, `/auth/refresh`, `/auth/logout`을 눌러 본다.
 5. 처음 로그인한 계정은 회원 정보 입력 전(`profileCompleted: false`)이다. 3번 칸의 본문으로 `PUT /users/me/profile`을 보내면 가입을 마친다. 칸 규칙은 [아키텍처 문서의 "회원 정보 입력"](docs/architecture.md#회원-정보-입력-가입-2단계)에 있다.
 6. `DELETE /users/me (탈퇴)`를 누르면 탈퇴한다. 그 뒤 `/users/me`는 `USER401_1`, `/auth/refresh`는 `AUTH401_3`이고, 같은 Google 계정으로 다시 로그인하면 새 회원이다.
+
+## 토스 자동결제 테스트 (FE 없이)
+
+`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
 
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 

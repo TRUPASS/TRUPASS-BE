@@ -64,6 +64,9 @@ trupass:
     audit: localfile # localfile | s3
     flight-search: duffel # duffel
     stay-search: liteapi # liteapi
+    place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
+    review-link: mock # mock | kakao (장소 추천 화면의 표시 전용 후기)
+    place-selection: agent # agent | mock (장소 추천의 AI 선정. mock이면 점수 순으로 고른다)
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
     agent-base-url: ${AGENT_BASE_URL:http://localhost:8001}
@@ -77,11 +80,38 @@ trupass:
       access-token: ${DUFFEL_ACCESS_TOKEN:}
     liteapi:
       api-key: ${LITEAPI_SANDBOX_KEY:}
+    # Duffel·LiteAPI와 함께 부르는 공급사. 키는 없지만 약관상 상업적 이용에 서면 허가가 필요해서 개발·데모에서만 켠다.
+    kiwi:
+      enabled: ${TRUPASS_SEARCH_KIWI_ENABLED:false}
+    myrealtrip:
+      enabled: ${TRUPASS_SEARCH_MYREALTRIP_ENABLED:false}
     # 통화 1단위당 원. MVP는 고정 환율(erd-changes.md 6절). Duffel 테스트 계정은 USD로 준다.
     krw-rates:
       USD: 1400
     # 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 0이면 제한 없음.
     daily-limit: ${TRUPASS_SEARCH_DAILY_LIMIT:30}
+  # 장소 추천 검색 (domain/place). 키·주소가 비어 있으면 그 엔진만 못 쓰고, 장소 데이터만으로 결과를 낸다.
+  places:
+    read-timeout: 8s
+    # AI 장소 선정(agent) 읽기 타임아웃. 넘으면 점수 순으로 고른다.
+    selection-timeout: 20s
+    # 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 0이면 제한 없음.
+    daily-limit: ${TRUPASS_PLACES_DAILY_LIMIT:30}
+    # 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간(후기 검색 결과를 오래 두지 않는다).
+    review-ttl: 24h
+    searxng:
+      # 로컬: docker compose -f infra/docker-compose.yml --profile search up -d searxng
+      base-url: ${SEARXNG_BASE_URL:}
+    tavily:
+      api-key: ${TAVILY_API_KEY:}
+    exa:
+      api-key: ${EXA_API_KEY:}
+    kakao:
+      rest-api-key: ${KAKAO_REST_API_KEY:}
+  # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
+  payment:
+    toss:
+      secret-key: ${TOSS_SECRET_KEY:}
   http:
     connect-timeout: 2s
     read-timeout: 5s
@@ -97,6 +127,9 @@ trupass:
       secret: ${TRUPASS_JWT_SECRET:}
       access-token-ttl: 30m
       refresh-token-ttl: 14d
+  # DB 필드 암호화(결제 토큰 등). base64 32바이트, 생성: openssl rand -base64 32
+  crypto:
+    encryption-key: ${TRUPASS_ENCRYPTION_KEY:}
 
 ---
 spring:
@@ -117,6 +150,9 @@ trupass:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.
       local-dev-secret: local-only-trupass-jwt-secret-change-me-0123456789
+  crypto:
+    # TRUPASS_ENCRYPTION_KEY가 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_ENCRYPTION_KEY가 없으면 뜨지 않는다.
+    local-dev-encryption-key: bG9jYWwtb25seS10cnVwYXNzLWVuY3J5cHRpb24ta2U=
 
 ---
 spring:

@@ -11,10 +11,16 @@ import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
+import com.trupass.core.domain.place.client.PlaceSelectionClient;
+import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
+import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
+import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
 import org.junit.jupiter.api.Test;
@@ -31,7 +37,7 @@ class ClientConfigTest {
 
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
-          .withUserConfiguration(PropertiesConfig.class, ClientConfig.class)
+          .withUserConfiguration(PropertiesConfig.class, ClockConfig.class, ClientConfig.class)
           .withBean(RestClient.Builder.class, RestClient::builder);
 
   @Test
@@ -40,13 +46,58 @@ class ClientConfigTest {
       assertThat(context.getBean(MerchantClient.class)).isInstanceOf(MockMerchantClient.class);
       assertThat(context.getBean(PaymentClient.class)).isInstanceOf(MockPgClient.class);
       assertThat(context.getBean(AuditClient.class)).isInstanceOf(LocalFileAuditClient.class);
-      // 검색은 아직 구현체가 하나씩이고, 키가 비어 있어도 뜬다(부를 때 SEARCH_NOT_CONFIGURED).
+      // 검색은 추가 공급사가 꺼져 있어 기본 공급사 하나씩이다. 키가 비어 있어도 뜬다(부를 때 SEARCH_NOT_CONFIGURED).
       assertThat(context.getBean(FlightSearchClient.class))
           .isInstanceOf(DuffelFlightSearchClient.class);
       assertThat(context.getBean(StaySearchClient.class))
           .isInstanceOf(LiteApiStaySearchClient.class);
       assertThat(context.getBean(AgentClient.class)).isInstanceOf(HttpAgentClient.class);
+      // 장소 추천의 AI 선정은 검색 추천과 같은 agent를 부른다
+      assertThat(context.getBean(PlaceSelectionClient.class))
+          .isInstanceOf(AgentPlaceSelectionClient.class);
+      assertThat(context).doesNotHaveBean(MyRealTripMcp.class);
     });
+  }
+
+  @Test
+  void 장소_AI_선정을_끄면_mock이다() {
+    runner
+        .withPropertyValues("trupass.clients.place-selection=mock")
+        .run(context -> {
+          PlaceSelectionClient client = context.getBean(PlaceSelectionClient.class);
+          assertThat(client).isInstanceOf(MockPlaceSelectionClient.class);
+          assertThat(client.enabled()).isFalse();
+        });
+  }
+
+  @Test
+  void 추가_공급사를_켜면_기본_공급사와_함께_부른다() {
+    runner
+        .withPropertyValues(
+            "trupass.search.kiwi.enabled=true", "trupass.search.myrealtrip.enabled=true")
+        .run(context -> {
+          FlightSearchClient flights = context.getBean(FlightSearchClient.class);
+          StaySearchClient stays = context.getBean(StaySearchClient.class);
+          assertThat(flights).isInstanceOf(CompositeFlightSearchClient.class);
+          assertThat(flights.providerNames()).containsExactly("Duffel(테스트)", "Kiwi.com", "마이리얼트립");
+          assertThat(stays).isInstanceOf(CompositeStaySearchClient.class);
+          assertThat(stays.providerNames()).containsExactly("LiteAPI(샌드박스)", "마이리얼트립");
+          // 항공과 숙소가 분당 호출 한도를 함께 세도록 MCP 연결은 하나만 만든다.
+          assertThat(context).hasSingleBean(MyRealTripMcp.class);
+        });
+  }
+
+  @Test
+  void Kiwi만_켜면_항공에만_더한다() {
+    runner
+        .withPropertyValues("trupass.search.kiwi.enabled=true")
+        .run(context -> {
+          assertThat(context.getBean(FlightSearchClient.class).providerNames())
+              .containsExactly("Duffel(테스트)", "Kiwi.com");
+          assertThat(context.getBean(StaySearchClient.class))
+              .isInstanceOf(LiteApiStaySearchClient.class);
+          assertThat(context).doesNotHaveBean(MyRealTripMcp.class);
+        });
   }
 
   @Test

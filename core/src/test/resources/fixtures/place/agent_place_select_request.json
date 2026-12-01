@@ -1,0 +1,57 @@
+{
+  "city": "도쿄",
+  "area": "上野",
+  "request": "미술관과 건축물 탐방, 저녁은 조용한 식당",
+  "revision": "1. 조용한 곳 위주로",
+  "groups": [
+    {
+      "key": "fit",
+      "title": "요청 맞춤",
+      "candidates": [
+        {
+          "key": "P1",
+          "name": "国立西洋美術館",
+          "name_alt": "National Museum of Western Art",
+          "category": "art_museum",
+          "distance_m": 437,
+          "evidence": [1, 2]
+        }
+      ]
+    },
+    {
+      "key": "sight",
+      "title": "많이 찾는 명소",
+      "candidates": [
+        {
+          "key": "P1",
+          "name": "国立西洋美術館",
+          "name_alt": "National Museum of Western Art",
+          "category": "art_museum",
+          "distance_m": 437,
+          "evidence": [1, 2]
+        },
+        {
+          "key": "P2",
+          "name": "上野動物園",
+          "category": "zoo",
+          "distance_m": 946,
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "no": 1,
+      "title": "上野の美術館めぐり",
+      "snippet": "国立西洋美術館はル・コルビュジエの設計",
+      "site": "a.test"
+    },
+    {
+      "no": 2,
+      "title": "世界遺産",
+      "site": "b.test"
+    }
+  ],
+  "per_group": 3
+}

@@ -14,9 +14,26 @@ public interface PaymentClient {
   /** 사용자 결제를 승인한다(COLLECT). 주문당 1건이다. */
   PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request);
 
+  /**
+   * 등록된 결제 토큰(billing key)으로 사용자 확인 없이 결제한다(자동결제). 결제 권한 모드(AUTO_WITHIN_LIMIT,
+   * PASSKEY_EVERY_PAYMENT)는 이 메서드를 부르기 전에 service가 확인한다. PG가 거절하면 PAYMENT_REJECTED, 응답이 늦으면
+   * PG_TIMEOUT, PG 서버 오류면 PG_UNAVAILABLE로 실패한다.
+   */
+  PaymentClientResDTO.Approval approveWithBillingKey(
+      PaymentClientReqDTO.ApproveWithBillingKey request);
+
   /** 결제를 전체 또는 부분 취소한다. 되돌리기에서는 이미 지급된 판매자 몫을 빼고 부분 취소한다. */
   PaymentClientResDTO.Cancellation cancel(PaymentClientReqDTO.Cancel request);
 
   /** PG 웹훅 서명을 검증하고 이벤트로 해석한다. 서명이 맞지 않으면 INVALID_WEBHOOK_SIGNATURE로 실패한다. */
   PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook);
+
+  /**
+   * 카드 등록창(빌링 인증)이 돌려준 authKey로 결제 토큰(billing key)을 발급한다. authKey는 한 번만 쓸 수 있다. PG가 거절하면
+   * BILLING_KEY_REJECTED, 응답이 늦으면 PG_TIMEOUT, PG 서버 오류면 PG_UNAVAILABLE로 실패한다.
+   */
+  PaymentClientResDTO.BillingKey issueBillingKey(PaymentClientReqDTO.IssueBillingKey request);
+
+  /** 결제 토큰을 폐기한다. 이미 폐기된 토큰이어도 성공으로 본다(여러 번 불러도 결과가 같다). */
+  void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request);
 }
