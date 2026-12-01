@@ -19,8 +19,10 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>주기는 {@code trupass.search.provider-cache-purge-interval}(기본 1시간)이다. 서버가 뜬 뒤 {@link
  *       #INITIAL_DELAY}(1분) 지나 처음 돌고, 그 뒤로는 시작 시각 기준으로 주기마다 돈다(fixedRate).
- *   <li>지우는 기준은 {@code 지금 - (cache-ttl - 주기)}다. 주기가 {@code cache-ttl} 이상이면 지금까지 저장한 행을 모두 지운다. 그래서
+ *   <li>지우는 기준은 {@code 지금 - (cache-ttl - 주기)}다. 주기가 {@code cache-ttl}과 같으면 지금까지 저장한 행을 모두 지운다. 그래서
  *       아직 유효한 행이 최대 한 주기 일찍 사라질 수 있다(다시 부르게 될 뿐 지난 응답을 돌려주지는 않는다).
+ *   <li>주기는 가장 짧은 공급사 {@code cache-ttl} 이하여야 한다. 더 길면 한 실행 직후 저장한 행이 다음 실행까지 유효기간을 넘겨 남으므로 서버가 뜨지
+ *       않는다(기본 1시간은 Ignav 6시간·SerpApi 12시간·Google Places 30일보다 짧다).
  *   <li>서버가 꺼져 있거나 뜬 뒤 {@link #INITIAL_DELAY}(1분)를 못 버티고 다시 뜨기를 되풀이하면 이 작업은 돌지 않고, 저장할 때의 정리(새로
  *       저장하는 공급사의 이미 지난 행만)만 남는다. 그동안은 유효기간이 지난 행이 남을 수 있고, 서버가 다시 떠 첫 실행이 돌 때 지워진다. 실행이 밀려 늦게 돌 때도
  *       늦은 만큼 더 남는다.
@@ -49,9 +51,25 @@ public class SearchProviderResponseCleaner {
         properties.search().providerCachePurgeInterval());
   }
 
-  /** 지울 공급사와 정리 주기를 직접 준다(테스트). */
+  /**
+   * 지울 공급사와 정리 주기를 직접 준다(테스트).
+   *
+   * @throws IllegalArgumentException 정리 주기가 어느 공급사의 {@code cache-ttl}보다 길 때
+   */
   public SearchProviderResponseCleaner(
       SearchProviderCallRepository repository, List<Policy> policies, Duration purgeInterval) {
+    for (Policy policy : policies) {
+      if (purgeInterval.compareTo(policy.cacheTtl()) > 0) {
+        throw new IllegalArgumentException(
+            "trupass.search.provider-cache-purge-interval ("
+                + purgeInterval
+                + ") must not exceed "
+                + policy.provider()
+                + " cache-ttl ("
+                + policy.cacheTtl()
+                + ")");
+      }
+    }
     this.repository = repository;
     this.policies = List.copyOf(policies);
     this.purgeInterval = purgeInterval;

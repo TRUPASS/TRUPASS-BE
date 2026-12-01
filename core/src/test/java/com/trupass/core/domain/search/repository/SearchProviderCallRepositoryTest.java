@@ -321,7 +321,7 @@ class SearchProviderCallRepositoryTest {
   }
 
   @Test
-  void 정리_주기가_유효기간_이상이면_주기_작업이_저장한_행을_모두_지운다() {
+  void 정리_주기가_유효기간과_같으면_주기_작업이_저장한_행을_모두_지우고_유효기간을_넘겨_남기지_않는다() {
     Policy policy =
         new Policy(
             provider,
@@ -331,7 +331,8 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
     SearchProviderResponseCleaner cleaner =
-        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofHours(2));
+        new SearchProviderResponseCleaner(repository, List.of(policy), Duration.ofHours(1));
+    Instant start = clock.instant();
     repository.save(policy, "a", "[]");
     clock.advance(Duration.ofMinutes(1));
     repository.save(policy, "b", "[]");
@@ -339,6 +340,20 @@ class SearchProviderCallRepositoryTest {
     cleaner.purgeExpired();
 
     assertThat(responseRows()).isZero();
+
+    // 1시간마다 제때 돌면 실행 직후 저장한 행도 다음 실행 전까지는 유효기간 안이다(새 행은 7분마다 저장한다)
+    for (int minute = 2; minute <= 240; minute++) {
+      Instant at = start.plus(Duration.ofMinutes(minute));
+      clock.set(at.minusSeconds(1));
+      assertThat(oldestAge()).isLessThan(policy.cacheTtl());
+      clock.set(at);
+      if (minute % 60 == 1) {
+        cleaner.purgeExpired();
+      }
+      if (minute % 7 == 0 || minute % 60 == 1) {
+        repository.save(policy, "r" + minute, "[]");
+      }
+    }
   }
 
   /** 남은 행 중 가장 오래된 것의 나이. 없으면 0이다. */

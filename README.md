@@ -214,8 +214,10 @@ cloudflared tunnel --url http://localhost:8080
 **키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.
 숙소 좌표 찾기 키 `GOOGLE_PLACES_API_KEY`도 같다. 이것은 플래그 없이 키만 있으면 켜지고, 숙소에 좌표가 없을 때만 부른다(월 한도 `TRUPASS_SEARCH_GOOGLE_PLACES_MONTHLY_LIMIT`, 기본 1000).
 Google 약관에 맞춰 좌표만 `search_provider_responses`에 30일 캐시하고, 숙소 행(`search_stay_offers`)에는 적지 않는다. 이름·주소는 받지 않는다.
+못 찾은 결과(빈 목록)와 도심 60km 밖이라 버린 좌표도 같은 캐시에 30일 남아, 그동안 같은 검색어는 Google을 다시 부르지 않는다(월 한도를 지키려는 것). 서버 메모리의 못 찾음 기억(1시간)은 캐시 조회까지 건너뛰는 것일 뿐이다. 다시 찾게 하려면 아래 캐시 비우기로 `google_places` 행을 지운다(맞게 찾은 좌표까지 모두 지워져 다시 부를 때 월 한도를 쓴다. 이미 못 찾음으로 기억한 숙소 행은 최대 1시간 뒤나 서버를 다시 띄운 뒤에 다시 찾는다).
 지난 행은 저장할 때 같은 공급사 것을 지우고, 새 호출이 없어도 주기 작업(`SearchProviderResponseCleaner`)이 서버가 뜬 뒤 1분에 처음, 그 뒤 `trupass.search.provider-cache-purge-interval`(기본 1시간, `TRUPASS_SEARCH_PROVIDER_CACHE_PURGE_INTERVAL`)마다 모든 유료 공급사에서 곧 만료될 행까지 지운다.
-주기 작업은 다음 실행 전에 유효기간이 끝날 행까지 지운다(`지금 - (cache-ttl - 주기)`, 주기가 cache-ttl 이상이면 전부). 서버가 떠 있고 제때 돌면 어떤 행도 cache-ttl(Google 좌표 30일)을 넘겨 남지 않고, 아직 유효한 행이 최대 한 주기 일찍 사라진다.
+주기 작업은 다음 실행 전에 유효기간이 끝날 행까지 지운다(`지금 - (cache-ttl - 주기)`, 주기가 cache-ttl과 같으면 전부). 서버가 떠 있고 제때 돌면 어떤 행도 cache-ttl(Google 좌표 30일)을 넘겨 남지 않고, 아직 유효한 행이 최대 한 주기 일찍 사라진다.
+주기는 가장 짧은 공급사 cache-ttl(기본 Ignav 6시간) 이하여야 하고, 더 길면 서버가 뜨지 않는다(한 번 돈 직후 저장한 행이 다음 실행까지 cache-ttl을 넘겨 남기 때문이다).
 서버가 꺼져 있거나 1분을 못 버티고 다시 뜨기를 되풀이하면 저장할 때의 정리(새로 저장하는 공급사의 이미 지난 행)만 남아 지난 행이 남을 수 있다. 삭제가 실패해도 로그만 남기고 요청에는 영향이 없다(그 행은 다음 실행까지 남는다).
 장소 추천 스냅샷(`place_recommendations.latitude/longitude`, nullable)에도 공급사가 준 좌표만 적고 Google이 찾은 좌표는 적지 않는다. 그 추천을 응답할 때 같은 캐시에서 좌표를 채우고, 그래도 없으면 `null`로 준다.
 키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` · `trupass.search.google-places` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
@@ -256,7 +258,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - repository secrets: `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`(배포 전용 키)
   - 서버에 미리 해 둘 것: `/opt/trupass/.env`(`.env.example`의 운영 키 포함), `docker login ghcr.io`(`read:packages` PAT)
 - 수동 배포·롤백(EC2에서): `cd /opt/trupass && IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`
-  - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 core를 먼저 멈추고(`docker compose stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 이전 이미지로 띄운다. 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다.
+  - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 위 수동 배포 명령으로 이전 이미지를 띄운다(`IMAGE_TAG=sha-<이전 커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`). 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다.
 
 ## CI
 
