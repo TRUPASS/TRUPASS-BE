@@ -81,6 +81,18 @@ public class PlaceRecommendationItem {
   @Column(name = "evidence_nos", length = 200)
   private String evidenceNos;
 
+  /** 표시 전용 대표 사진 원본 주소(https). 없으면 {@code null}. */
+  @Column(name = "photo_url", columnDefinition = "TEXT")
+  private String photoUrl;
+
+  /** 대표 사진 썸네일 주소(https). */
+  @Column(name = "photo_thumbnail_url", columnDefinition = "TEXT")
+  private String photoThumbnailUrl;
+
+  /** 대표 사진이 실린 문서 주소. */
+  @Column(name = "photo_page_url", columnDefinition = "TEXT")
+  private String photoPageUrl;
+
   protected PlaceRecommendationItem() {}
 
   public PlaceRecommendationItem(
@@ -195,6 +207,25 @@ public class PlaceRecommendationItem {
 
   public String getAddress() {
     return address;
+  }
+
+  public String getPhotoUrl() {
+    return photoUrl;
+  }
+
+  public String getPhotoThumbnailUrl() {
+    return photoThumbnailUrl;
+  }
+
+  public String getPhotoPageUrl() {
+    return photoPageUrl;
+  }
+
+  /** 대표 사진을 바꾼다. 찾은 사진이 없으면 모두 {@code null}로 넘긴다. */
+  public void changePhoto(String photoUrl, String photoThumbnailUrl, String photoPageUrl) {
+    this.photoUrl = photoUrl;
+    this.photoThumbnailUrl = photoThumbnailUrl;
+    this.photoPageUrl = photoPageUrl;
   }
 
   public List<Integer> getEvidenceNos() {

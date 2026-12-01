@@ -106,7 +106,7 @@ final class PlaceRecommendationMapper {
     return List.copyOf(notices);
   }
 
-  private static PlaceResDTO.RecommendedPlace toPlace(
+  static PlaceResDTO.RecommendedPlace toPlace(
       PlaceRecommendationItem item, String cityCode, List<PlaceResDTO.Review> reviews) {
     String name = item.getNameKo() != null ? item.getNameKo() : item.getName();
     return new PlaceResDTO.RecommendedPlace(
@@ -129,6 +129,9 @@ final class PlaceRecommendationMapper {
             item.getName(), cityCode, item.getAddress(), item.getLatitude(), item.getLongitude()),
         item.getAddress(),
         item.getEvidenceNos(),
+        item.getPhotoUrl() != null ? item.getPhotoUrl() : item.getPhotoThumbnailUrl(),
+        item.getPhotoThumbnailUrl(),
+        item.getPhotoPageUrl(),
         reviews);
   }
 

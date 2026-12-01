@@ -151,7 +151,7 @@ docker compose -f infra/docker-compose.yml --profile search up -d searxng
 | 호스트에서 `./gradlew :core:bootRun` | `http://localhost:8888` (같은 셸에서 `set -a; source .env; set +a`) |
 | compose(`docker compose … up core`) | `http://searxng:8080` (`.env`를 바꾸면 core 컨테이너를 다시 만든다) |
 
- Tavily·Exa는 `TAVILY_API_KEY`·`EXA_API_KEY`(둘 다 카드 없는 무료 플랜)를 넣으면 고를 수 있다. 후기는 `TRUPASS_CLIENTS_REVIEW_LINK=kakao`와 `KAKAO_REST_API_KEY`.
+ Tavily·Exa는 `TAVILY_API_KEY`·`EXA_API_KEY`(둘 다 카드 없는 무료 플랜)를 넣으면 고를 수 있다. 후기는 `TRUPASS_CLIENTS_REVIEW_LINK=kakao`와 `KAKAO_REST_API_KEY`. 같은 설정으로 장소 대표 사진(카카오 이미지 검색)도 찾는다.
 
 3. local 프로필로 core를 띄우고 Swagger의 `dev-place`에서 부른다. `engine`만 바꿔 같은 입력으로 엔진을 비교할 수 있다(키·주소가 있는 엔진만).
 

@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.service;
 
+import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.PlaceRecommendation;
 import com.trupass.core.domain.place.entity.PlaceRecommendationGroup;
@@ -144,7 +145,7 @@ class PlaceRecommendationStore {
               group.radius()));
       for (PlaceSearchService.ResultPlace place : group.places()) {
         PlaceCandidate p = place.place();
-        items.add(
+        PlaceRecommendationItem item =
             new PlaceRecommendationItem(
                 id,
                 group.key(),
@@ -163,7 +164,9 @@ class PlaceRecommendationStore {
                 (int) Math.round(p.distanceMeters()),
                 clip(p.website(), MAX_WEBSITE_LENGTH),
                 clip(p.address(), MAX_ADDRESS_LENGTH),
-                evidenceNos(place.evidenceNos())));
+                evidenceNos(place.evidenceNos()));
+        changePhoto(item, place.photo());
+        items.add(item);
         itemReviews.add(place.reviews());
       }
     }
@@ -256,6 +259,7 @@ class PlaceRecommendationStore {
   /**
    * 저장한 후기를 지우고 새로 찾은 후기로 바꾼다. 추천 행을 잠그고 바꿔서, 같은 추천의 후기를 동시에 바꾸는 일이 생겨도 유일 제약에 걸리지 않는다.
    *
+   * @param photosByItem 항목 id → 새로 찾은 대표 사진. 빈 값이면(못 찾았거나 검색 실패) 사진을 지운다. 오래된 사진을 남기지 않는다.
    * @param failures 후기 검색에 실패한 장소 수.
    * @param expireAt 다시 찾을 시각.
    */
@@ -263,6 +267,7 @@ class PlaceRecommendationStore {
   Map<Long, List<PlaceRecommendationReview>> replaceReviews(
       Long recommendationId,
       Map<Long, List<PlaceResDTO.Review>> reviewsByItem,
+      Map<Long, Optional<PlaceClientResDTO.PlaceImage>> photosByItem,
       int failures,
       Instant fetchedAt,
       Instant expireAt) {
@@ -271,6 +276,12 @@ class PlaceRecommendationStore {
       reviewRepository.deleteByItemIds(reviewsByItem.keySet());
     }
     Map<Long, List<PlaceRecommendationReview>> reviews = insertReviews(reviewsByItem);
+    // 지우기 뒤라 항목도 다시 읽어 바꾼다(변경 감지로 저장된다).
+    if (!photosByItem.isEmpty()) {
+      itemRepository
+          .findAllById(photosByItem.keySet())
+          .forEach(item -> changePhoto(item, photosByItem.get(item.getId()).orElse(null)));
+    }
     // 지우기가 영속성 컨텍스트를 비우므로(clearAutomatically) 추천 행은 다시 읽어 바꾼다.
     recommendationRepository
         .findById(recommendationId)
@@ -304,6 +315,15 @@ class PlaceRecommendationStore {
     reviewsByItem.keySet().forEach(itemId -> saved.put(itemId, new ArrayList<>()));
     reviewRepository.saveAll(rows).forEach(row -> saved.get(row.getItemId()).add(row));
     return saved;
+  }
+
+  /** 항목의 대표 사진을 바꾼다. {@code photo}가 {@code null}이면 지운다. */
+  static void changePhoto(PlaceRecommendationItem item, PlaceClientResDTO.PlaceImage photo) {
+    if (photo == null) {
+      item.changePhoto(null, null, null);
+      return;
+    }
+    item.changePhoto(text(photo.imageUrl()), text(photo.thumbnailUrl()), text(photo.pageUrl()));
   }
 
   /** 쉼표로 이어 {@value #MAX_EVIDENCE_NOS_LENGTH}자에 담는다(근거는 많아야 40건). */

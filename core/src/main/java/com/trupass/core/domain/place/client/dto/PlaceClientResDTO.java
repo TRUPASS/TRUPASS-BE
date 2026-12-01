@@ -97,6 +97,15 @@ public final class PlaceClientResDTO {
       Instant postedAt) {}
 
   /**
+   * 장소 대표 사진 한 장(이미지 검색). 받은 그대로 화면에만 보여 주고 LLM 입력이나 순위 계산에 쓰지 않는다(카카오 검색 API 운영정책).
+   *
+   * @param imageUrl 원본 이미지 주소(https만). 없으면 {@code null}(화면은 {@code thumbnailUrl}을 쓴다).
+   * @param thumbnailUrl 검색 API가 준 썸네일(https).
+   * @param pageUrl 사진이 실린 문서 주소(http·https만). 없으면 {@code null}.
+   */
+  public record PlaceImage(String imageUrl, String thumbnailUrl, String pageUrl) {}
+
+  /**
    * LLM 장소 선정 결과(agent {@code PlaceSelectResponse}). agent가 후보에 없는 key나 받지 않은 근거 번호를 버렸지만, core가 한
    * 번 더 확인한다.
    *
