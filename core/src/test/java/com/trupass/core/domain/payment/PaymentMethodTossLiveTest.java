@@ -45,13 +45,16 @@ import org.testcontainers.utility.DockerImageName;
  * <p>{@link com.trupass.core.domain.payment.client.toss.TossBillingLiveTest}는 토스 클라이언트만 확인하고, 이
  * 테스트는 고객 키 확인 · 암호화 저장 · 삭제 상태까지 서버 흐름 전체를 확인한다.
  *
+ * <p>authKey는 한 번만 쓸 수 있어서 {@code TossBillingLiveTest}와 환경 변수 이름을 나눴다. 한 번의 빌드에서 두 테스트가 같은 authKey로
+ * 함께 돌지 않는다.
+ *
  * <ul>
  *   <li>{@code TOSS_SECRET_KEY}: API 개별 연동 테스트 시크릿 키(test_sk_)
- *   <li>{@code TOSS_LIVE_AUTH_KEY}: 카드 등록창이 돌려준 authKey(한 번만 쓸 수 있다)
- *   <li>{@code TOSS_LIVE_CUSTOMER_KEY}: 카드 등록창을 열 때 쓴 customerKey
+ *   <li>{@code TOSS_LIVE_API_AUTH_KEY}: 카드 등록창이 돌려준 authKey(한 번만 쓸 수 있다)
+ *   <li>{@code TOSS_LIVE_API_CUSTOMER_KEY}: 카드 등록창을 열 때 쓴 customerKey
  * </ul>
  */
-@EnabledIfEnvironmentVariable(named = "TOSS_LIVE_AUTH_KEY", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "TOSS_LIVE_API_AUTH_KEY", matches = ".+")
 @SpringBootTest(properties = "trupass.clients.payment=toss")
 @AutoConfigureMockMvc
 @Testcontainers
@@ -78,7 +81,7 @@ class PaymentMethodTossLiveTest {
   @Test
   void 우리_API로_토스_빌링키를_발급받아_등록하고_삭제한다() throws Exception {
     assertThat(paymentClient).isInstanceOf(TossPaymentClient.class);
-    String customerKey = System.getenv("TOSS_LIVE_CUSTOMER_KEY");
+    String customerKey = System.getenv("TOSS_LIVE_API_CUSTOMER_KEY");
 
     String login = login("sub-toss-live");
     Number userIdValue = JsonPath.read(login, "$.result.user.userId");
@@ -99,7 +102,7 @@ class PaymentMethodTossLiveTest {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
                         "{\"authKey\":\""
-                            + System.getenv("TOSS_LIVE_AUTH_KEY")
+                            + System.getenv("TOSS_LIVE_API_AUTH_KEY")
                             + "\",\"customerKey\":\""
                             + customerKey
                             + "\"}"))

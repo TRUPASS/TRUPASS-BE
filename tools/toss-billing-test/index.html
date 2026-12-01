@@ -92,15 +92,16 @@
         "<p>② 우리 API 전체: POST /payment-methods → DELETE /payment-methods/{id} → 삭제한 키로 결제 거절(Docker 필요)</p><pre></pre>";
       // 서브셸로 감싼다: pipefail이 있어야 grep이 [toss-live] 줄을 찾아도 Gradle 실패가 종료 코드로 남고,
       // .env 값과 셸 옵션이 사용자 셸에 남지 않는다.
-      const command = (testName) =>
+      // 두 테스트는 환경 변수 이름이 달라서 한 명령에서는 하나만 돈다(authKey는 한 번만 쓸 수 있다).
+      const command = (testName, envPrefix) =>
         `(\n` +
         `  set -a; source .env; set +a; set -o pipefail\n` +
-        `  TOSS_LIVE_AUTH_KEY=${shQuote(authKey)} TOSS_LIVE_CUSTOMER_KEY=${shQuote(customerKey)} \\\n` +
+        `  ${envPrefix}_AUTH_KEY=${shQuote(authKey)} ${envPrefix}_CUSTOMER_KEY=${shQuote(customerKey)} \\\n` +
         `    ./gradlew :core:test --tests '*${testName}' --rerun -i | grep '\\[toss-live\\]'\n` +
         `)`;
       const [clientOnly, apiFlow] = $("resultBody").querySelectorAll("pre");
-      clientOnly.textContent = command("TossBillingLiveTest");
-      apiFlow.textContent = command("PaymentMethodTossLiveTest");
+      clientOnly.textContent = command("TossBillingLiveTest", "TOSS_LIVE");
+      apiFlow.textContent = command("PaymentMethodTossLiveTest", "TOSS_LIVE_API");
     } else {
       $("resultBody").innerHTML = '<p class="err"></p>';
       $("resultBody").querySelector("p").textContent = `등록 실패: ${q.get("code") || ""} ${q.get("message") || ""}`;
