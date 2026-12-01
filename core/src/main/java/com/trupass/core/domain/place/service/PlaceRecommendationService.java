@@ -6,9 +6,11 @@ import com.trupass.core.domain.place.entity.PlaceRecommendation;
 import com.trupass.core.domain.place.entity.PlaceRecommendationItem;
 import com.trupass.core.domain.place.entity.PlaceRecommendationReview;
 import com.trupass.core.domain.place.exception.PlaceErrorCode;
+import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.service.CityCatalog;
 import com.trupass.core.domain.search.service.SelectedStayFinder;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
+import com.trupass.core.domain.search.service.StayGeocoder;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.time.Clock;
@@ -17,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -43,6 +46,7 @@ public class PlaceRecommendationService {
   static final Duration REVIEW_REFRESH_CLAIM = Duration.ofMinutes(2);
 
   private final SelectedStayFinder selectedStayFinder;
+  private final StayGeocoder stayGeocoder;
   private final PlaceSearchService placeSearchService;
   private final PlaceRecommendationStore store;
   private final PlaceRecommendationLock lock;
@@ -54,6 +58,7 @@ public class PlaceRecommendationService {
 
   public PlaceRecommendationService(
       SelectedStayFinder selectedStayFinder,
+      StayGeocoder stayGeocoder,
       PlaceSearchService placeSearchService,
       PlaceRecommendationStore store,
       PlaceRecommendationLock lock,
@@ -63,6 +68,7 @@ public class PlaceRecommendationService {
       Clock clock,
       TrupassProperties properties) {
     this.selectedStayFinder = selectedStayFinder;
+    this.stayGeocoder = stayGeocoder;
     this.placeSearchService = placeSearchService;
     this.store = store;
     this.lock = lock;
@@ -78,22 +84,26 @@ public class PlaceRecommendationService {
    *
    * <ul>
    *   <li>남의 검색이거나 없는 검색이면 {@code SEARCH404_1}, 검색이 끝나지 않아 조합이 없으면 {@code COMBINATION404_1}.
-   *   <li>숙소 좌표가 없으면 {@code PLACE422_2}, 장소 데이터가 없는 도시면 {@code PLACE422_1} · {@code PLACE404_1}.
+   *   <li>장소 데이터가 없는 도시면 {@code PLACE422_1} · {@code PLACE404_1}.
    *   <li>같은 버전에 이미 만들고 있으면 {@code PLACE409_1}.
+   *   <li>숙소 좌표가 없으면 호텔 이름으로 찾는다(Google Places, 키가 있을 때). 유료라서 위의 거절을 모두 지난 뒤에 부른다. 그래도 없으면 {@code
+   *       PLACE422_2}.
    *   <li>하루 횟수를 넘으면 {@code PLACE429_1}. 위의 거절은 횟수에 세지 않는다.
    * </ul>
    */
   public PlaceResDTO.Recommendation recommend(
       Long userId, Long searchId, int versionNo, PlaceReqDTO.Recommend request) {
-    SelectedStay stay = selectedStayFinder.find(userId, searchId, versionNo);
-    if (stay.latitude() == null || stay.longitude() == null) {
-      throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
-    }
-    placeSearchService.checkCity(stay.cityCode());
+    SelectedStay found = selectedStayFinder.find(userId, searchId, versionNo);
+    placeSearchService.checkCity(found.cityCode());
     PlaceRecommendationLock.Held held =
-        lock.tryLock(stay.searchVersionId())
+        lock.tryLock(found.searchVersionId())
             .orElseThrow(() -> new GeneralException(PlaceErrorCode.RECOMMENDATION_CONFLICT));
     try {
+      SelectedStay stay =
+          found.latitude() == null || found.longitude() == null ? stayGeocoder.fill(found) : found;
+      if (stay.latitude() == null || stay.longitude() == null) {
+        throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
+      }
       rateLimiter.acquire(userId);
       String revision =
           request == null
@@ -120,8 +130,9 @@ public class PlaceRecommendationService {
                   true,
                   true,
                   true));
-      PlaceRecommendationStore.Loaded saved = save(stay, revision, result);
-      return PlaceRecommendationMapper.toResponse(saved, stay);
+      // 스냅샷에는 공급사가 준 좌표만 적는다(found). Google Places로 찾은 좌표는 이번 응답과 장소 검색에만 쓴다.
+      PlaceRecommendationStore.Loaded saved = save(found, revision, result);
+      return PlaceRecommendationMapper.toResponse(saved, stay, stay.latitude(), stay.longitude());
     } finally {
       lock.unlock(held);
     }
@@ -176,7 +187,22 @@ public class PlaceRecommendationService {
         && store.claimReviewRefresh(recommendation.getId(), now, now.plus(REVIEW_REFRESH_CLAIM))) {
       loaded = refreshReviews(loaded);
     }
-    return PlaceRecommendationMapper.toResponse(loaded, stay);
+    return toResponse(loaded, stay);
+  }
+
+  /** 저장한 숙소 좌표가 없으면(Google Places로 찾았던 숙소) 같은 위치 검색 캐시에서 채운다. 그래도 없으면 {@code null}로 준다. */
+  private PlaceResDTO.Recommendation toResponse(
+      PlaceRecommendationStore.Loaded loaded, SelectedStay currentStay) {
+    PlaceRecommendation r = loaded.recommendation();
+    Double latitude = r.getLatitude();
+    Double longitude = r.getLongitude();
+    if (latitude == null || longitude == null) {
+      Optional<SearchClientResDTO.StayLocation> located =
+          stayGeocoder.locate(r.getStayOfferId(), r.getHotelName(), r.getCityCode());
+      latitude = located.map(SearchClientResDTO.StayLocation::latitude).orElse(null);
+      longitude = located.map(SearchClientResDTO.StayLocation::longitude).orElse(null);
+    }
+    return PlaceRecommendationMapper.toResponse(loaded, currentStay, latitude, longitude);
   }
 
   /** 다시 찾을 시각: 모두 찾았으면 {@code review-ttl} 뒤, 실패한 장소가 있으면 {@link #REVIEW_RETRY_AFTER} 뒤(더 짧은 쪽). */

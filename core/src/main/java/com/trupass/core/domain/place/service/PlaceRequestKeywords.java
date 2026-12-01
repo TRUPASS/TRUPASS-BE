@@ -29,9 +29,10 @@ final class PlaceRequestKeywords {
    *
    * @param word 요청에 들어 있던 낱말(화면의 "요청: 미술관").
    * @param japanese 일본어 검색어에 넣을 말(美術館). 일본어 글에는 일본어 장소 이름이 나와서 이름 대조가 된다.
+   * @param english 일본 밖 도시의 영어 검색어에 넣을 말(art museum). 그 도시 장소 데이터의 이름은 대개 현지어·영어다.
    * @param categoryTokens 이 낱말과 맞는 분류 조각. 장소 분류에 하나라도 맞으면 맞는다.
    */
-  record Keyword(String word, String japanese, List<String> categoryTokens) {
+  record Keyword(String word, String japanese, String english, List<String> categoryTokens) {
 
     boolean matches(String category) {
       if (category == null) {
@@ -56,60 +57,75 @@ final class PlaceRequestKeywords {
   private static final List<String> PLACE_NAMES = List.of("신사이바시", "신사바시");
 
   static {
-    put("미술관", "美術館", "art_museum", "art_gallery", "=museum");
-    put("박물관", "博物館", "museum");
-    put("갤러리", "ギャラリー", "art_gallery", "art_museum");
-    put("건축", "建築", "historic", "monument", "landmark", "museum", "castle");
-    put("유적", "史跡", "historic", "monument", "castle");
-    put("역사", "歴史", "historic", "history_museum", "monument", "castle");
-    put("신사", "神社", "shinto", "shrine");
-    put("사찰", "寺", "buddhist_place_of_worship", "temple");
-    put("공원", "公園", "=park", "botanical_garden", "japanese_garden", "=garden");
-    put("정원", "庭園", "botanical_garden", "japanese_garden", "=garden");
-    put("야경", "夜景", "observatory", "observation", "tower", "viewpoint", "lookout");
-    put("전망", "展望台", "observatory", "observation", "tower", "viewpoint", "lookout");
-    put("온천", "温泉", "hot_springs", "onsen", "public_bath");
-    put("수족관", "水族館", "aquarium");
-    put("동물원", "動物園", "zoo");
-    put("테마파크", "テーマパーク", "amusement_park", "theme_park");
-    put("놀이공원", "遊園地", "amusement_park", "theme_park");
-    put("공연", "劇場", "theatre", "music_venue", "jazz");
-    put("백화점", "百貨店", "department_store");
-    put("쇼핑", "ショッピング", "shopping_mall", "department_store", "discount_store", "=shopping");
-    put("시장", "市場", "market");
-    put("기념품", "お土産", "souvenir", "gift_shop");
-    put("드럭스토어", "ドラッグストア", "drugstore", "pharmacy");
-    put("빈티지", "古着", "second_hand", "antique", "vintage");
-    put("구제", "古着", "second_hand");
-    put("서점", "書店", "bookstore");
-    put("피규어", "フィギュア", "hobby", "toy", "comic");
-    put("애니", "アニメ", "hobby", "comic", "video_game");
-    put("라멘", "ラーメン", "ramen");
-    put("라면", "ラーメン", "ramen");
-    put("스시", "寿司", "sushi");
-    put("초밥", "寿司", "sushi");
-    put("카페", "カフェ", "cafe", "coffee", "tea_room");
-    put("커피", "コーヒー", "coffee", "cafe");
-    put("디저트", "スイーツ", "dessert", "bakery", "chocolatier", "ice_cream", "patisserie");
-    put("빵", "パン", "bakery");
-    put("이자카야", "居酒屋", "sake_bar", "izakaya", "=pub");
-    put("술집", "居酒屋", "bar", "pub");
-    put("야키니쿠", "焼肉", "barbecue", "yakiniku");
-    put("고기", "焼肉", "barbecue", "steakhouse");
-    put("해산물", "海鮮", "seafood", "sushi");
-    put("한식", "韓国料理", "korean");
-    put("중식", "中華", "chinese", "dim_sum");
-    put("양식당", "洋食", "italian", "french", "european", "bistro");
-    put("이탈리안", "イタリアン", "italian");
-    put("프렌치", "フレンチ", "french");
-    put("채식", "ベジタリアン", "vegetarian", "vegan");
-    put("비건", "ヴィーガン", "vegan", "vegetarian");
+    put("미술관", "美術館", "art museum", "art_museum", "art_gallery", "=museum");
+    put("박물관", "博物館", "museum", "museum");
+    put("갤러리", "ギャラリー", "art gallery", "art_gallery", "art_museum");
+    put("건축", "建築", "architecture", "historic", "monument", "landmark", "museum", "castle");
+    put("유적", "史跡", "historic site", "historic", "monument", "castle");
+    put("역사", "歴史", "history", "historic", "history_museum", "monument", "castle");
+    put("신사", "神社", "shrine", "shinto", "shrine");
+    put("사찰", "寺", "temple", "buddhist_place_of_worship", "temple");
+    put("공원", "公園", "park", "=park", "botanical_garden", "japanese_garden", "=garden");
+    put("정원", "庭園", "garden", "botanical_garden", "japanese_garden", "=garden");
+    put("야경", "夜景", "night view", "observatory", "observation", "tower", "viewpoint", "lookout");
+    put(
+        "전망",
+        "展望台",
+        "observation deck",
+        "observatory",
+        "observation",
+        "tower",
+        "viewpoint",
+        "lookout");
+    put("온천", "温泉", "hot spring", "hot_springs", "onsen", "public_bath");
+    put("수족관", "水族館", "aquarium", "aquarium");
+    put("동물원", "動物園", "zoo", "zoo");
+    put("테마파크", "テーマパーク", "theme park", "amusement_park", "theme_park");
+    put("놀이공원", "遊園地", "amusement park", "amusement_park", "theme_park");
+    put("공연", "劇場", "live show", "theatre", "music_venue", "jazz");
+    put("백화점", "百貨店", "department store", "department_store");
+    put(
+        "쇼핑",
+        "ショッピング",
+        "shopping",
+        "shopping_mall",
+        "department_store",
+        "discount_store",
+        "=shopping");
+    put("시장", "市場", "market", "market");
+    put("기념품", "お土産", "souvenir", "souvenir", "gift_shop");
+    put("드럭스토어", "ドラッグストア", "drugstore", "drugstore", "pharmacy");
+    put("빈티지", "古着", "vintage", "second_hand", "antique", "vintage");
+    put("구제", "古着", "thrift store", "second_hand");
+    put("서점", "書店", "bookstore", "bookstore");
+    put("피규어", "フィギュア", "figure shop", "hobby", "toy", "comic");
+    put("애니", "アニメ", "anime", "hobby", "comic", "video_game");
+    put("라멘", "ラーメン", "ramen", "ramen");
+    put("라면", "ラーメン", "noodles", "ramen");
+    put("스시", "寿司", "sushi", "sushi");
+    put("초밥", "寿司", "sushi", "sushi");
+    put("카페", "カフェ", "cafe", "cafe", "coffee", "tea_room");
+    put("커피", "コーヒー", "coffee", "coffee", "cafe");
+    put("디저트", "スイーツ", "dessert", "dessert", "bakery", "chocolatier", "ice_cream", "patisserie");
+    put("빵", "パン", "bakery", "bakery");
+    put("이자카야", "居酒屋", "izakaya", "sake_bar", "izakaya", "=pub");
+    put("술집", "居酒屋", "bar", "bar", "pub");
+    put("야키니쿠", "焼肉", "yakiniku", "barbecue", "yakiniku");
+    put("고기", "焼肉", "bbq", "barbecue", "steakhouse");
+    put("해산물", "海鮮", "seafood", "seafood", "sushi");
+    put("한식", "韓国料理", "korean food", "korean");
+    put("중식", "中華", "chinese food", "chinese", "dim_sum");
+    put("양식당", "洋食", "western restaurant", "italian", "french", "european", "bistro");
+    put("이탈리안", "イタリアン", "italian", "italian");
+    put("프렌치", "フレンチ", "french", "french");
+    put("채식", "ベジタリアン", "vegetarian", "vegetarian", "vegan");
+    put("비건", "ヴィーガン", "vegan", "vegan", "vegetarian");
   }
 
   private PlaceRequestKeywords() {}
 
-  private static void put(String word, String japanese, String... tokens) {
-    TABLE.put(word, new Keyword(word, japanese, List.of(tokens)));
+  private static void put(String word, String japanese, String english, String... tokens) {
+    TABLE.put(word, new Keyword(word, japanese, english, List.of(tokens)));
   }
 
   /** 요청 문장에 들어 있는 낱말들(요청에 나온 순서). 없으면 빈 목록. */

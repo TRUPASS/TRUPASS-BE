@@ -180,6 +180,16 @@ class SearchResponseMapperTest {
   }
 
   @Test
+  void 결과_화면_숙소에_좌표와_주소를_준다() {
+    SearchResDTO.OfferStay offer =
+        SearchResponseMapper.offerStay(1, link(1), stay("RO", "Room Only"), null);
+
+    assertThat(offer.address()).isEqualTo("Osaka");
+    assertThat(offer.latitude()).isEqualTo(34.66);
+    assertThat(offer.longitude()).isEqualTo(135.50);
+  }
+
+  @Test
   void 위탁_수하물은_개수를_문장으로_쓰고_모르면_null이다() {
     assertThat(SearchResponseMapper.baggage(1)).isEqualTo("위탁 수하물 1개 포함");
     assertThat(SearchResponseMapper.baggage(0)).isEqualTo("위탁 수하물 별도");
@@ -227,6 +237,8 @@ class SearchResponseMapperTest {
         "h1",
         "Hotel h1",
         3,
+        null,
+        null,
         null,
         null,
         null,

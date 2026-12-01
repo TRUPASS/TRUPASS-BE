@@ -12,7 +12,10 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.List;
 
-/** 장소 추천 한 번. 검색 버전마다 여러 번 만들 수 있고(장소 화면의 수정 요청) 화면은 가장 최근 것을 읽는다. 숙소 이름·좌표는 만들 때 고른 조합의 숙소 값이다. */
+/**
+ * 장소 추천 한 번. 검색 버전마다 여러 번 만들 수 있고(장소 화면의 수정 요청) 화면은 가장 최근 것을 읽는다. 숙소 이름·좌표는 만들 때 고른 조합의 숙소 값이다. 좌표는
+ * 공급사가 준 것만 적고, Google Places로 찾은 좌표는 적지 않아 {@code null}이다(약관상 30일까지만 저장할 수 있다).
+ */
 @Entity
 @Table(name = "place_recommendations")
 public class PlaceRecommendation {
@@ -38,11 +41,11 @@ public class PlaceRecommendation {
   @Column(name = "hotel_address", length = 300)
   private String hotelAddress;
 
-  @Column(nullable = false)
-  private double latitude;
+  /** 공급사가 준 숙소 위도. Google Places로 찾았으면 {@code null}이다. */
+  private Double latitude;
 
-  @Column(nullable = false)
-  private double longitude;
+  /** 공급사가 준 숙소 경도. Google Places로 찾았으면 {@code null}이다. */
+  private Double longitude;
 
   @Column(name = "city_code", nullable = false, length = 3)
   private String cityCode;
@@ -115,8 +118,8 @@ public class PlaceRecommendation {
       Long stayOfferId,
       String hotelName,
       String hotelAddress,
-      double latitude,
-      double longitude,
+      Double latitude,
+      Double longitude,
       String cityCode,
       String area,
       String areaKo,
@@ -199,11 +202,11 @@ public class PlaceRecommendation {
     return hotelAddress;
   }
 
-  public double getLatitude() {
+  public Double getLatitude() {
     return latitude;
   }
 
-  public double getLongitude() {
+  public Double getLongitude() {
     return longitude;
   }
 

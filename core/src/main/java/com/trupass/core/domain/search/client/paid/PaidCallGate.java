@@ -30,7 +30,7 @@ final class PaidCallGate<R> {
 
   private final JsonMapper json =
       JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
-  private final ConcurrentHashMap<String, CompletableFuture<List<R>>> inFlight =
+  private final ConcurrentHashMap<String, CompletableFuture<Result<R>>> inFlight =
       new ConcurrentHashMap<>();
   private final SearchProviderCallRepository repository;
   private final SearchProviderCallRepository.Policy policy;
@@ -73,24 +73,43 @@ final class PaidCallGate<R> {
    * 예외를 그대로 던지고 아무것도 저장하지 않는다.
    */
   List<R> search(String canonical, boolean requestedDates, Supplier<List<R>> call) {
+    return fetch(canonical, requestedDates, call).items();
+  }
+
+  /**
+   * 받은 목록과 부르지 못했는지. {@code skipped}는 저장소 실패·한도 초과·공급사 꺼짐처럼 캐시도 공급사도 답하지 못해 빈 목록인 경우이고, 저장한 빈 결과나
+   * 공급사가 준 빈 결과는 {@code skipped}가 아니다.
+   */
+  record Result<T>(List<T> items, boolean skipped) {
+    static <T> Result<T> found(List<T> items) {
+      return new Result<>(items, false);
+    }
+
+    static <T> Result<T> notCalled() {
+      return new Result<>(List.of(), true);
+    }
+  }
+
+  /** {@link #search}와 같지만 부르지 못해 빈 목록인지를 함께 준다(위치 검색이 일시 실패와 못 찾음을 나눈다). */
+  Result<R> fetch(String canonical, boolean requestedDates, Supplier<List<R>> call) {
     String name = policy.provider();
     String key = requestKey(canonical);
     String shortKey = key.substring(0, 12);
 
     Lookup<R> first = lookup(name, key, shortKey);
     if (first.failed()) {
-      return List.of();
+      return Result.notCalled();
     }
     if (first.hit() != null) {
-      return first.hit();
+      return Result.found(first.hit());
     }
     if (!requestedDates) {
       log.debug("{} paid call skipped: not requested dates", name);
-      return List.of();
+      return Result.notCalled();
     }
 
-    CompletableFuture<List<R>> mine = new CompletableFuture<>();
-    CompletableFuture<List<R>> existing = inFlight.putIfAbsent(key, mine);
+    CompletableFuture<Result<R>> mine = new CompletableFuture<>();
+    CompletableFuture<Result<R>> existing = inFlight.putIfAbsent(key, mine);
     if (existing != null) {
       try {
         return existing.join();
@@ -106,16 +125,13 @@ final class PaidCallGate<R> {
       // 앞선 호출이 방금 저장했을 수 있어 한 번 더 본다.
       Lookup<R> again = lookup(name, key, shortKey);
       if (again.failed()) {
-        mine.complete(List.of());
-        return List.of();
+        return finish(mine, Result.notCalled());
       }
       if (again.hit() != null) {
-        mine.complete(again.hit());
-        return again.hit();
+        return finish(mine, Result.found(again.hit()));
       }
       if (!available.getAsBoolean()) {
-        mine.complete(List.of());
-        return List.of();
+        return finish(mine, Result.notCalled());
       }
 
       Optional<SearchProviderCallRepository.Usage> usage;
@@ -124,13 +140,11 @@ final class PaidCallGate<R> {
       } catch (RuntimeException e) {
         log.warn(
             "{} paid call skipped: call store failed ({})", name, e.getClass().getSimpleName());
-        mine.complete(List.of());
-        return List.of();
+        return finish(mine, Result.notCalled());
       }
       if (usage.isEmpty()) {
         log.warn("{} paid call skipped: limit reached", name);
-        mine.complete(List.of());
-        return List.of();
+        return finish(mine, Result.notCalled());
       }
 
       List<R> result;
@@ -156,8 +170,7 @@ final class PaidCallGate<R> {
       } catch (RuntimeException e) {
         log.warn("{} response not cached: {}", name, e.getClass().getSimpleName());
       }
-      mine.complete(result);
-      return result;
+      return finish(mine, Result.found(result));
     } catch (RuntimeException | Error e) {
       // 위에서 끝내지 못한 경우(예상 밖 예외)에도 기다리는 쪽이 멈추지 않게 한다.
       mine.completeExceptionally(e);
@@ -165,6 +178,11 @@ final class PaidCallGate<R> {
     } finally {
       inFlight.remove(key, mine);
     }
+  }
+
+  private static <T> Result<T> finish(CompletableFuture<Result<T>> mine, Result<T> result) {
+    mine.complete(result);
+    return result;
   }
 
   /** 캐시 조회 결과. 저장소가 실패했으면 failed, 쓸 만한 응답이 있으면 hit(조회 시각을 붙인 목록)이다. */

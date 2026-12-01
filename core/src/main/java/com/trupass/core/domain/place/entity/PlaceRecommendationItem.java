@@ -37,7 +37,7 @@ public class PlaceRecommendationItem {
   @Column(name = "source_id", length = 64)
   private String sourceId;
 
-  /** 현지 이름(대개 일본어). */
+  /** 현지 이름(일본은 대개 일본어, 다른 나라는 현지어·영어). */
   @Column(nullable = false, length = 300)
   private String name;
 

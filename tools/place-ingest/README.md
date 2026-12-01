@@ -8,6 +8,7 @@ API 키나 가입이 필요 없다(공개 S3를 익명으로 읽는다).
 | `TYO` | 도쿄 23구 대부분 |
 | `OSA` | 오사카시 |
 | `FUK` | 후쿠오카시 중심 |
+| `DAD` | 다낭 시내·미케 해변·호이안 구시가지 |
 
 범위는 [`place_ingest/cities.py`](place_ingest/cities.py)에 있다. 도시 코드는 core `CityCatalog`의 IATA 도시 코드와 같다.
 
@@ -24,8 +25,11 @@ uv run place-ingest --city FUK --dry-run
 
 # 레포 루트 .env의 POSTGRES_* 값으로 접속해 넣는다(여러 도시는 --city를 반복)
 set -a; source ../../.env; set +a
-uv run place-ingest --city FUK --city OSA --city TYO
+uv run place-ingest --city FUK --city OSA --city TYO --city DAD
 ```
+
+운영 DB에는 자동으로 들어가지 않는다. 도시를 새로 더하면(예: `DAD`) 운영 DB 접속 정보로 그 도시만 한 번 손으로 돌린다. 넣지 않은 도시는 장소 추천이
+`PLACE404_1`(장소 데이터 없음)로 거절된다.
 
 - `--release 2026-11-18.0`: Overture 릴리스를 고정한다. 기본은 가장 최근 릴리스다.
 - `--min-confidence 0.5`: 이보다 낮은 신뢰도의 장소는 버린다.
@@ -47,7 +51,7 @@ Overture 분류(`taxonomy.hierarchy`)의 첫 칸으로 묶음을 정한다.
 
 ## 알아 둘 점
 
-- 이름은 Overture 대표 이름 그대로라 대개 일본어다. 한국어 이름은 없다. `福岡タワー (Fukuoka Tower)`처럼 괄호 속 영문은 `name_alt`로 뗀다.
+- 이름은 Overture 대표 이름 그대로라 일본 도시는 대개 일본어, 다낭은 베트남어·영어다. 한국어 이름은 없다. `福岡タワー (Fukuoka Tower)`처럼 괄호 속 영문은 `name_alt`로 뗀다.
 - 명소 데이터는 고르지 않다(2026-11-18.0, 후쿠오카 확인).
   - 쿠시다 신사가 `christian_place_of_worship`로 분류돼 있다.
   - 캐널시티 하카타는 본체 없이 입점 매장만 있다.

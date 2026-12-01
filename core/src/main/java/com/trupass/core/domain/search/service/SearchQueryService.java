@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 검색 조회(진행 상태·요청 표·선택한 조합·결과 화면·검색 기록). 내 검색만 보인다. */
@@ -55,6 +56,7 @@ public class SearchQueryService {
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
   private final DestinationInfoService destinationInfo;
+  private final StayGeocoder stayGeocoder;
 
   public SearchQueryService(
       SearchVersionFinder finder,
@@ -67,7 +69,8 @@ public class SearchQueryService {
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
       StaySearchClient staySearchClient,
-      DestinationInfoService destinationInfo) {
+      DestinationInfoService destinationInfo,
+      StayGeocoder stayGeocoder) {
     this.finder = finder;
     this.conditionRepository = conditionRepository;
     this.combinationRepository = combinationRepository;
@@ -79,6 +82,7 @@ public class SearchQueryService {
     this.flightSearchClient = flightSearchClient;
     this.staySearchClient = staySearchClient;
     this.destinationInfo = destinationInfo;
+    this.stayGeocoder = stayGeocoder;
   }
 
   /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
@@ -150,7 +154,12 @@ public class SearchQueryService {
         destinationInfo.lookup(destinationCode, countryName(destinationCode)));
   }
 
-  /** 지금 선택한 조합. 검색이 끝나면 1순위 추천이 기본으로 들어가 있다. 끝나기 전이나 실패했으면 {@code COMBINATION404_1}. */
+  /**
+   * 지금 선택한 조합. 검색이 끝나면 1순위 추천이 기본으로 들어가 있다. 끝나기 전이나 실패했으면 {@code COMBINATION404_1}.
+   *
+   * <p>숙소에 좌표가 없으면 이름으로 찾아 채운다(외부 호출이라 트랜잭션 밖에서 한다. 읽기는 저장소마다 짧은 트랜잭션이다). 못 찾아도 실패하지 않는다.
+   */
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public SearchResDTO.Combination combination(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
     SearchCombination combination =
@@ -165,7 +174,8 @@ public class SearchQueryService {
         stayOfferRepository
             .findByIdAndSearchVersionId(combination.getStayOfferId(), v.getId())
             .orElseThrow(() -> new GeneralException(CombinationErrorCode.COMBINATION_NOT_FOUND));
-    return SearchResponseMapper.combination(v, combination, flight, stay);
+    return stayGeocoder.fill(
+        SearchResponseMapper.combination(v, combination, flight, stay), v.getDestinationCityCode());
   }
 
   /**

@@ -104,8 +104,22 @@ trupass:
     # 목적지 배지(외교부 여행경보·무비자 일수, 공공데이터포털). 공공데이터포털 키는 테스트·운영 구분이 없다. 비어 있으면 부르지 않고 배지도 없다.
     mofa:
       service-key: ${DATA_GO_KR_SERVICE_KEY:}
+    # 좌표가 없는 숙소(마이리얼트립 등) 위치를 호텔 이름으로 찾는다(Google Places Text Search, 유료). 비어 있으면 부르지 않는다.
+    # 같은 이름은 좌표만 30일 캐시하고(Google 약관) 월 1,000회를 넘으면 부르지 않는다(search_provider_budgets, provider = google_places).
+    # 찾은 좌표는 숙소 행(search_stay_offers)에 적지 않고 응답마다 캐시에서 채운다. 이름·주소는 받지도 저장하지도 않는다.
+    # 장소 추천 스냅샷(place_recommendations)에도 Google이 찾은 좌표는 적지 않는다(공급사 좌표만 적는다). 응답할 때 같은 캐시에서 채운다.
+    google-places:
+      api-key: ${GOOGLE_PLACES_API_KEY:}
+      monthly-limit: ${TRUPASS_SEARCH_GOOGLE_PLACES_MONTHLY_LIMIT:1000}
     # 한 사용자가 하루(한국 시간)에 시작할 수 있는 검색 수. 0이면 제한 없음.
     daily-limit: ${TRUPASS_SEARCH_DAILY_LIMIT:30}
+    # 유료 공급사 응답 캐시(search_provider_responses) 정리 주기. 서버가 뜬 뒤 1분에 처음 돌고, 그 뒤 이 주기마다 돈다.
+    # Google Places만 다음 실행 전에 유효기간이 끝날 행까지 미리 지운다(지금 - (cache-ttl - 주기)). 그래서 서버가 떠 있고 제때 돌면 좌표가 30일을 넘겨 남지 않고,
+    # 아직 유효한 좌표가 최대 한 주기 일찍 사라진다. 주기가 cache-ttl과 같으면 돌 때마다 모두 지운다.
+    # Ignav·SerpApi는 이미 만료된 행만 지운다(지금 - cache-ttl). 유효한 행은 일찍 지우지 않고, 지난 행이 최대 한 주기 더 남을 수 있다(조회는 지난 행을 쓰지 않는다).
+    # 주기는 Google Places cache-ttl(기본 30일) 이하여야 한다. 더 길면 한 번 돈 직후 저장한 좌표가 다음 실행까지 30일을 넘겨 남으므로 서버가 뜨지 않는다.
+    # 서버가 꺼져 있거나 1분을 못 버티고 다시 뜨기를 되풀이하면 저장할 때의 정리(같은 공급사의 이미 지난 행)만 남아 지난 행이 남을 수 있다.
+    provider-cache-purge-interval: ${TRUPASS_SEARCH_PROVIDER_CACHE_PURGE_INTERVAL:1h}
   # 장소 추천 검색 (domain/place). 키·주소가 비어 있으면 그 엔진만 못 쓰고, 장소 데이터만으로 결과를 낸다.
   places:
     read-timeout: 8s

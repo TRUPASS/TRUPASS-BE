@@ -26,9 +26,14 @@ final class PlaceRecommendationMapper {
 
   /**
    * @param currentStay 지금 고른 조합의 숙소. 추천 기준 숙소와 같은지({@code hotel.current}) 볼 때 쓴다.
+   * @param hotelLatitude 추천 기준 숙소 위도. 저장한 값이 없으면 캐시에서 채운 값이고, 그래도 없으면 {@code null}.
+   * @param hotelLongitude 추천 기준 숙소 경도. 위도와 같다.
    */
   static PlaceResDTO.Recommendation toResponse(
-      PlaceRecommendationStore.Loaded loaded, SelectedStay currentStay) {
+      PlaceRecommendationStore.Loaded loaded,
+      SelectedStay currentStay,
+      Double hotelLatitude,
+      Double hotelLongitude) {
     PlaceRecommendation r = loaded.recommendation();
     Map<String, List<PlaceResDTO.RecommendedPlace>> placesByGroup = new LinkedHashMap<>();
     int reviewCount = 0;
@@ -68,8 +73,8 @@ final class PlaceRecommendationMapper {
             r.getStayOfferId(),
             r.getHotelName(),
             r.getHotelAddress(),
-            r.getLatitude(),
-            r.getLongitude(),
+            hotelLatitude,
+            hotelLongitude,
             r.getStayOfferId().equals(currentStay.stayOfferId())),
         r.getArea(),
         r.getAreaKo(),
@@ -127,14 +132,17 @@ final class PlaceRecommendationMapper {
         reviews);
   }
 
-  /** 구글 지도 검색 링크. 현지 이름에 도시와 주소를 붙여 찾는다("サントリー美術館 東京 赤坂9丁目7-4"). 주소가 없으면 좌표로 찾는다. */
+  /**
+   * 구글 지도 검색 링크. 현지 이름에 도시와 주소를 붙여 찾는다("サントリー美術館 東京 赤坂9丁目7-4", 일본 밖 도시는 영문 도시명 "Da Nang"). 주소가 없으면
+   * 좌표로 찾는다.
+   */
   static String mapUrl(String name, String cityCode, String address, double lat, double lon) {
     String query =
         address == null || address.isBlank()
             ? String.format(Locale.ROOT, "%.6f,%.6f", lat, lon)
             : String.join(
                 " ",
-                List.of(name, PlaceSearchService.cityJa(cityCode), address.strip()).stream()
+                List.of(name, PlaceSearchService.cityLocal(cityCode), address.strip()).stream()
                     .filter(part -> !part.isBlank())
                     .toList());
     return MAP_SEARCH + URLEncoder.encode(query, StandardCharsets.UTF_8);
