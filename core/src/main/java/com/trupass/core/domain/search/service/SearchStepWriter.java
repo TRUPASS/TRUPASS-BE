@@ -217,7 +217,7 @@ public class SearchStepWriter {
                     conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(previous.getId()),
                     conditions)));
     version.addNotices(ranked.notes());
-    version.complete(summary, priceCheckedAt, now);
+    version.complete(summary, oldestFetch(ranked, priceCheckedAt), now);
     return true;
   }
 
@@ -250,6 +250,25 @@ public class SearchStepWriter {
         .orElse(null);
   }
 
+  /** 순위에 오른 후보 중 가장 오래된 요금 조회 시각. 캐시에서 꺼낸 요금이 섞이면 그 시각이 된다. */
+  private static Instant oldestFetch(RankedResults ranked, Instant fallback) {
+    Instant oldest = null;
+    for (RankedFlight flight : ranked.allFlights()) {
+      oldest = earlier(oldest, flight.candidate().offer().fetchedAt());
+      for (List<RankedStay> group : List.of(flight.stays(), flight.moreStays())) {
+        for (RankedStay stay : group) {
+          oldest = earlier(oldest, stay.candidate().offer().fetchedAt());
+        }
+      }
+    }
+    return oldest == null ? fallback : oldest;
+  }
+
+  /** 둘 중 null이 아닌 더 이른 시각. 둘 다 null이면 null이다. */
+  private static Instant earlier(Instant a, Instant b) {
+    return a == null ? b : b == null ? a : a.isBefore(b) ? a : b;
+  }
+
   // ---- 후보 → 엔티티 ----
 
   /**
@@ -280,7 +299,7 @@ public class SearchStepWriter {
             toLeg(slices.getFirst()),
             slices.size() > 1 ? toLeg(slices.get(1)) : null,
             offer.expiresAt(),
-            fetchedAt);
+            earlier(offer.fetchedAt(), fetchedAt));
     entity.recordCheckedBags(offer.checkedBags());
     return entity;
   }
@@ -325,7 +344,7 @@ public class SearchStepWriter {
             offer.price().amount(),
             offer.price().currency(),
             candidate.priceKrw().amount(),
-            fetchedAt);
+            earlier(offer.fetchedAt(), fetchedAt));
     // 주소를 자르면 깨진 링크가 되므로 칸보다 길면 버린다.
     String photoUrl =
         offer.photoUrl() == null || offer.photoUrl().length() > 500 ? null : offer.photoUrl();

@@ -23,6 +23,7 @@ import com.trupass.core.domain.search.service.ResultRanker.StayRanking;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -224,6 +225,19 @@ class ResultRankerTest {
     // 아무도 운항 항공사를 모르면 그대로 둔다.
     List<FlightOffer> unknown = List.of(sameFlight, laterOutbound);
     assertThat(ResultRanker.fillOperators(unknown)).isSameAs(unknown);
+  }
+
+  @Test
+  void 운항_항공사를_채워도_조회_시각을_잃지_않는다() {
+    LocalDateTime departs = DEPARTURE.atTime(9, 0);
+    Instant fetchedAt = Instant.parse("2026-11-27T22:00:00Z");
+    FlightOffer known = codeshare("JL5256", "300", departs);
+    FlightOffer cached = mixed("JL5256", "JL5256R", "290", departs).withFetchedAt(fetchedAt);
+
+    List<FlightOffer> filled = ResultRanker.fillOperators(List.of(known, cached));
+
+    assertThat(operators(filled.get(1))).containsExactly("KE", "KE");
+    assertThat(filled.get(1).fetchedAt()).isEqualTo(fetchedAt);
   }
 
   @Test

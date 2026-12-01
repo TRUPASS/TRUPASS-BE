@@ -471,7 +471,8 @@ public class ResultRanker {
         offer.price(),
         offer.expiresAt(),
         List.copyOf(slices),
-        offer.checkedBags());
+        offer.checkedBags(),
+        offer.fetchedAt());
   }
 
   private static boolean hasOperator(FlightSegment segment) {

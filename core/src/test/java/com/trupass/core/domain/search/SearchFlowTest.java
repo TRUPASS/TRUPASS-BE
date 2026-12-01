@@ -26,6 +26,7 @@ import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
@@ -33,9 +34,11 @@ import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -94,6 +97,7 @@ class SearchFlowTest {
 
   @Autowired MockMvc mockMvc;
   @Autowired StaleSearchCleaner staleSearchCleaner;
+  @Autowired SearchFlightOfferRepository flightOfferRepository;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean AgentClient agentClient;
@@ -580,6 +584,56 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.flights").value(empty()));
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
+  }
+
+  @Test
+  void 캐시에서_꺼낸_요금이_섞이면_요금_조회_시각은_그중_가장_오래된_시각이다() throws Exception {
+    // 합성 데이터: KE 요금만 5시간 전에 조회해 캐시에 있던 것처럼 조회 시각을 붙인다
+    Instant cachedAt = Instant.now().minus(Duration.ofHours(5)).truncatedTo(ChronoUnit.SECONDS);
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(
+            flight("NH", "NH862", 420_000), flight("KE", "KE703", 380_000).withFetchedAt(cachedAt));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+    String token = accessToken("sub-search-cached-fare");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String versionBody =
+        version(token, searchId)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(Instant.parse(JsonPath.read(versionBody, "$.result.priceCheckedAt")))
+        .isEqualTo(cachedAt);
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights[0].outbound.flightNo").value("KE 703"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(Instant.parse(JsonPath.read(offers, "$.result.priceCheckedAt"))).isEqualTo(cachedAt);
+    long keId = id(offers, "$.result.flights[0].flightOfferId");
+    long nhId = id(offers, "$.result.flights[1].flightOfferId");
+    assertThat(flightOfferRepository.findById(keId).orElseThrow().getFetchedAt())
+        .isEqualTo(cachedAt);
+    assertThat(flightOfferRepository.findById(nhId).orElseThrow().getFetchedAt()).isAfter(cachedAt);
   }
 
   @Test

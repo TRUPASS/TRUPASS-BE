@@ -163,6 +163,7 @@ public final class SearchResDTO {
    *
    * @param latest 이 검색의 최신 버전인지.
    * @param notices BE가 조건을 채웠거나 넓혔을 때 그 안내(조건별 {@code note}와 겹칠 수 있다).
+   * @param priceCheckedAt 요금을 조회한 시각. 캐시에서 꺼낸 요금이 섞이면 그중 가장 오래된 조회 시각이다.
    */
   public record VersionDetail(
       Long searchId,
@@ -265,7 +266,7 @@ public final class SearchResDTO {
    * @param adultCount 성인 수. 항공·숙소 금액은 모두 이 인원 기준이다.
    * @param nights 요청한 숙박 수. 항공마다 실제 숙박 수는 {@code stays[].nights}를 본다(날짜를 넓혀 찾으면 다를 수 있다).
    * @param budgetAmount 항공 + 숙소 예산(원). 없으면 null.
-   * @param priceCheckedAt 요금을 조회한 시각.
+   * @param priceCheckedAt 요금을 조회한 시각. 캐시에서 꺼낸 요금이 섞이면 그중 가장 오래된 조회 시각이다.
    * @param dataNotice 요금 안내. 결과에 실제로 들어간 출처만 말한다: Duffel 테스트 모드·LiteAPI 샌드박스 요금은 실제 판매가가 아니라고, 그 밖의
    *     출처(예: Kiwi.com·마이리얼트립) 요금은 조회 시점의 참고 가격이라고 쓴다.
    * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
