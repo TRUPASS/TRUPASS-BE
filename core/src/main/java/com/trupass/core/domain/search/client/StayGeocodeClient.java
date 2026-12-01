@@ -13,7 +13,8 @@ public interface StayGeocodeClient {
    * 검색어(예: {@code 호텔 이름 + 도시 영문명})에 가장 맞는 숙소 하나. 못 찾으면 빈 값이다.
    *
    * @param regionCode 목적지 나라 코드(ISO 3166-1 alpha-2). 모르면 null.
-   * @throws com.trupass.core.global.apiPayload.exception.GeneralException 공급사 호출이 실패했을 때.
+   * @throws com.trupass.core.global.apiPayload.exception.GeneralException 공급사 호출이 실패했거나, 저장소 실패·한도
+   *     초과 등으로 부르지 못했을 때(못 찾은 것과 나눈다).
    */
   Optional<SearchClientResDTO.StayLocation> geocode(String query, String regionCode);
 }

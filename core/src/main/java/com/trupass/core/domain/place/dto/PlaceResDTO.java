@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
@@ -189,14 +190,16 @@ public final class PlaceResDTO {
   /**
    * 추천 기준 숙소(지도 가운데 핀).
    *
+   * @param latitude 숙소 위도. 공급사가 좌표를 주지 않았고 위치 검색으로도 찾지 못하면 {@code null}이다.
+   * @param longitude 숙소 경도. 위도와 같다.
    * @param current 지금 고른 조합의 숙소와 같은지.
    */
   public record Hotel(
       Long stayOfferId,
       String name,
       String address,
-      double latitude,
-      double longitude,
+      @Schema(nullable = true, example = "35.7126") Double latitude,
+      @Schema(nullable = true, example = "139.7792") Double longitude,
       boolean current) {}
 
   /**

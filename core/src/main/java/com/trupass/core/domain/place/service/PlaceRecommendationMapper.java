@@ -26,9 +26,14 @@ final class PlaceRecommendationMapper {
 
   /**
    * @param currentStay 지금 고른 조합의 숙소. 추천 기준 숙소와 같은지({@code hotel.current}) 볼 때 쓴다.
+   * @param hotelLatitude 추천 기준 숙소 위도. 저장한 값이 없으면 캐시에서 채운 값이고, 그래도 없으면 {@code null}.
+   * @param hotelLongitude 추천 기준 숙소 경도. 위도와 같다.
    */
   static PlaceResDTO.Recommendation toResponse(
-      PlaceRecommendationStore.Loaded loaded, SelectedStay currentStay) {
+      PlaceRecommendationStore.Loaded loaded,
+      SelectedStay currentStay,
+      Double hotelLatitude,
+      Double hotelLongitude) {
     PlaceRecommendation r = loaded.recommendation();
     Map<String, List<PlaceResDTO.RecommendedPlace>> placesByGroup = new LinkedHashMap<>();
     int reviewCount = 0;
@@ -68,8 +73,8 @@ final class PlaceRecommendationMapper {
             r.getStayOfferId(),
             r.getHotelName(),
             r.getHotelAddress(),
-            r.getLatitude(),
-            r.getLongitude(),
+            hotelLatitude,
+            hotelLongitude,
             r.getStayOfferId().equals(currentStay.stayOfferId())),
         r.getArea(),
         r.getAreaKo(),

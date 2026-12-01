@@ -3,6 +3,9 @@ package com.trupass.core.domain.place.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.place.dto.PlaceResDTO;
+import com.trupass.core.domain.place.entity.PlaceRecommendation;
+import com.trupass.core.domain.place.entity.enums.PlaceSelectedBy;
+import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,6 +57,8 @@ class PlaceRecommendationStoreTest {
   @Autowired StringRedisTemplate redisTemplate;
 
   private long recommendationId;
+  private long versionId;
+  private long stayId;
   private long item1;
   private long item2;
 
@@ -82,7 +87,7 @@ class PlaceRecommendationStoreTest {
             userId,
             now,
             now);
-    long versionId =
+    versionId =
         jdbc.queryForObject(
             """
             INSERT INTO search_versions (search_id, user_id, version_no, status, progress_step,
@@ -95,7 +100,7 @@ class PlaceRecommendationStoreTest {
             userId,
             now,
             now);
-    long stayId =
+    stayId =
         jdbc.queryForObject(
             """
             INSERT INTO search_stay_offers (search_version_id, candidate_key, source, hotel_id,
@@ -125,6 +130,27 @@ class PlaceRecommendationStoreTest {
             Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
     item1 = item(1, "国立西洋美術館");
     item2 = item(2, "上野動物園");
+  }
+
+  @Test
+  void 숙소_좌표가_없으면_스냅샷에_null로_적고_읽을_때도_null이다() {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    SelectedStay noLocation =
+        new SelectedStay(1L, 1, versionId, "TYO", "미술관", stayId, "우에노 스테이 인", null, null, null);
+
+    store.save(noLocation, null, emptyResult(), now, now.plus(Duration.ofDays(1)));
+
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            "SELECT latitude, longitude FROM place_recommendations"
+                + " WHERE search_version_id = ? AND recommendation_no = 2",
+            versionId);
+    assertThat(row.get("latitude")).isNull();
+    assertThat(row.get("longitude")).isNull();
+    PlaceRecommendation latest = store.latest(versionId).orElseThrow().recommendation();
+    assertThat(latest.getRecommendationNo()).isEqualTo(2);
+    assertThat(latest.getLatitude()).isNull();
+    assertThat(latest.getLongitude()).isNull();
   }
 
   @Test
@@ -251,5 +277,28 @@ class PlaceRecommendationStoreTest {
       Thread.currentThread().interrupt();
       throw new AssertionError(e);
     }
+  }
+
+  private static PlaceSearchService.Result emptyResult() {
+    return new PlaceSearchService.Result(
+        "mock",
+        List.of("mock"),
+        "TYO",
+        "上野",
+        null,
+        "미술관",
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        PlaceSelectedBy.RULE,
+        null,
+        null,
+        List.of(),
+        0,
+        "2026-11-18.0",
+        null);
   }
 }

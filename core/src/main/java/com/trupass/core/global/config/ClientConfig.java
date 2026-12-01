@@ -190,13 +190,7 @@ public class ClientConfig {
           new PaidFlightSearchClient(
               client,
               providerCalls.getObject(),
-              new SearchProviderCallRepository.Policy(
-                  "ignav",
-                  ignav.cacheTtl(),
-                  ignav.totalLimit(),
-                  Integer.MAX_VALUE,
-                  ignav.dailyLimit(),
-                  Integer.MAX_VALUE),
+              PaidProviderPolicies.ignav(ignav),
               client::available));
     }
     myRealTripMcp.ifAvailable(mcp -> clients.add(new MyRealTripFlightSearchClient(mcp)));
@@ -236,13 +230,7 @@ public class ClientConfig {
           new PaidStaySearchClient(
               client,
               providerCalls.getObject(),
-              new SearchProviderCallRepository.Policy(
-                  "serpapi",
-                  serp.cacheTtl(),
-                  Integer.MAX_VALUE,
-                  serp.monthlyLimit(),
-                  serp.dailyLimit(),
-                  serp.hourlyLimit()),
+              PaidProviderPolicies.serpApi(serp),
               client::available));
     }
     return clients.size() == 1 ? primary : new CompositeStaySearchClient(clients);
@@ -268,13 +256,7 @@ public class ClientConfig {
     return new PaidStayGeocodeClient(
         client,
         providerCalls.getObject(),
-        new SearchProviderCallRepository.Policy(
-            "google_places",
-            places.cacheTtl(),
-            Integer.MAX_VALUE,
-            places.monthlyLimit(),
-            Integer.MAX_VALUE,
-            Integer.MAX_VALUE),
+        PaidProviderPolicies.googlePlaces(places),
         client::available);
   }
 

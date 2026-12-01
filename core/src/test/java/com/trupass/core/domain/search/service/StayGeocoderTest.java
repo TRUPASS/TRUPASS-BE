@@ -147,6 +147,31 @@ class StayGeocoderTest {
   }
 
   @Test
+  void 한도_초과처럼_부르지_못한_경우는_못_찾은_것이_아니라_짧게만_기억한다() {
+    // 유료 감싸개는 한도·저장소 실패로 부르지 못하면 SEARCH_BUSY를 던진다(PaidStayGeocodeClient)
+    given(client.geocode(anyString(), any()))
+        .willThrow(new GeneralException(SearchErrorCode.SEARCH_BUSY))
+        .willReturn(Optional.of(FOUND));
+    SelectedStay stay = stay(null, null, null);
+
+    assertThat(geocoder.fill(stay)).isSameAs(stay);
+    clock.advance(StayGeocoder.FAILURE_TTL);
+    assertThat(geocoder.fill(stay).latitude()).isEqualTo(16.0544);
+    verify(client, times(2)).geocode(anyString(), any());
+  }
+
+  @Test
+  void 저장한_빈_결과는_못_찾은_것이라_miss_ttl_동안_다시_부르지_않는다() {
+    given(client.geocode(anyString(), any())).willReturn(Optional.empty());
+    SelectedStay stay = stay(null, null, null);
+
+    geocoder.fill(stay);
+    clock.advance(StayGeocoder.FAILURE_TTL);
+    geocoder.fill(stay);
+    verify(client, times(1)).geocode(anyString(), any());
+  }
+
+  @Test
   void 목적지에서_먼_곳은_버린다() {
     // 같은 이름의 호텔이 하노이에서 잡힌 경우
     given(client.geocode(anyString(), any()))

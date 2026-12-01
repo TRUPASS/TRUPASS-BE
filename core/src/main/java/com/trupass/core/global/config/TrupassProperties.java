@@ -134,6 +134,9 @@ public record TrupassProperties(
    * @param fx 외화 요금을 원화로 바꿀 실시간 환율. 꺼지면 고정 환율만 쓴다.
    * @param mofa 목적지 배지에 쓰는 외교부 공공데이터(여행경보·무비자). 키가 비어 있으면 부르지 않는다.
    * @param googlePlaces 좌표가 없는 숙소 위치를 찾는 Google Places 검색(유료). 키가 비어 있으면 부르지 않는다.
+   * @param providerCachePurgeInterval 유료 공급사 응답 캐시({@code search_provider_responses})에서 유효기간이 지난 행을
+   *     지우는 주기. 서버가 뜬 뒤 이만큼 지나 처음 돈다. 0 이하면 서버가 뜨지 않는다(값은 {@code SearchProviderResponseCleaner}의
+   *     {@code @Scheduled}가 같은 키로 읽는다).
    */
   public record Search(
       @DefaultValue Duffel duffel,
@@ -147,10 +150,17 @@ public record TrupassProperties(
       @DefaultValue SerpApi serpapi,
       @DefaultValue Fx fx,
       @DefaultValue Mofa mofa,
-      @DefaultValue GooglePlaces googlePlaces) {
+      @DefaultValue GooglePlaces googlePlaces,
+      @DefaultValue("1h") Duration providerCachePurgeInterval) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
+      if (providerCachePurgeInterval == null
+          || providerCachePurgeInterval.isZero()
+          || providerCachePurgeInterval.isNegative()) {
+        throw new IllegalArgumentException(
+            "trupass.search.provider-cache-purge-interval must be positive");
+      }
     }
   }
 

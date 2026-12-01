@@ -21,11 +21,11 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>찾은 좌표는 숙소 행({@code search_stay_offers})에 적지 않는다. Google 약관상 좌표는 30일까지만 잠시 저장할 수 있어서, 유료
  *       캐시({@code search_provider_responses}, {@code cache-ttl})에만 두고 요청마다 거기서 다시 꺼낸다(캐시를 맞히면 한도를
- *       쓰지 않는다). 주소·이름은 쓰지 않고 공급사가 준 주소를 그대로 둔다. 예외로 장소 추천을 만들면 그때 좌표가 추천 스냅샷({@code
- *       place_recommendations})에 남는다(30일 뒤 정리는 후속 작업).
+ *       쓰지 않는다). 주소·이름은 쓰지 않고 공급사가 준 주소를 그대로 둔다. 장소 추천 스냅샷({@code place_recommendations})에도 적지 않고,
+ *       추천을 응답할 때 {@link #locate}로 다시 채운다.
  *   <li>트랜잭션을 열지 않는다(외부 호출, 규칙 6).
  *   <li>찾지 못하거나 실패해도 예외를 던지지 않고 원래 값을 돌려준다. 못 찾은 숙소는 서버 메모리에 {@code miss-ttl} 동안 기억해서 다시 부르지 않는다.
- *       시간 초과·서버 오류처럼 잠깐의 실패는 {@link #FAILURE_TTL} 동안만 기억한다.
+ *       시간 초과·서버 오류처럼 잠깐의 실패와 저장소 실패·한도 초과로 부르지 못한 경우는 {@link #FAILURE_TTL} 동안만 기억한다.
  *   <li>찾은 곳이 목적지 도심에서 {@link #MAX_DISTANCE_METERS}보다 멀면 다른 곳으로 보고 버린다.
  *   <li>키가 없거나 목적지가 지원 도시가 아니면 아무것도 하지 않는다.
  * </ul>
@@ -99,7 +99,7 @@ public class StayGeocoder {
    *
    * @param cityCode 목적지 도시 코드. 모르는 도시면 찾은 곳이 맞는지 볼 수 없어서 찾지 않는다.
    */
-  Optional<SearchClientResDTO.StayLocation> locate(
+  public Optional<SearchClientResDTO.StayLocation> locate(
       Long stayOfferId, String hotelName, String cityCode) {
     if (stayOfferId == null || hotelName == null || hotelName.isBlank() || !client.enabled()) {
       return Optional.empty();

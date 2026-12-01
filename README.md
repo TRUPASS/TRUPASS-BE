@@ -213,8 +213,9 @@ cloudflared tunnel --url http://localhost:8080
 
 **키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.
 숙소 좌표 찾기 키 `GOOGLE_PLACES_API_KEY`도 같다. 이것은 플래그 없이 키만 있으면 켜지고, 숙소에 좌표가 없을 때만 부른다(월 한도 `TRUPASS_SEARCH_GOOGLE_PLACES_MONTHLY_LIMIT`, 기본 1000).
-Google 약관에 맞춰 좌표만 `search_provider_responses`에 30일 캐시하고(지난 행은 조회 때 한 시간에 한 번 지운다), 숙소 행(`search_stay_offers`)에는 적지 않는다. 이름·주소는 받지 않는다.
-단, 장소 추천을 만들면 그때의 숙소 좌표가 추천 스냅샷(`place_recommendations.latitude/longitude`, NOT NULL)에 남는다. 이 좌표를 30일 뒤에 지울지는 아직 정하지 않았다(컬럼을 nullable로 바꾸는 마이그레이션이 필요하다).
+Google 약관에 맞춰 좌표만 `search_provider_responses`에 30일 캐시하고, 숙소 행(`search_stay_offers`)에는 적지 않는다. 이름·주소는 받지 않는다.
+지난 행은 저장할 때 같은 공급사 것을 지우고, 새 호출이 없어도 주기 작업(`SearchProviderResponseCleaner`)이 `trupass.search.provider-cache-purge-interval`(기본 1시간, `TRUPASS_SEARCH_PROVIDER_CACHE_PURGE_INTERVAL`)마다 모든 유료 공급사의 지난 행을 지운다. 삭제가 실패해도 로그만 남기고 요청에는 영향이 없다.
+장소 추천 스냅샷(`place_recommendations.latitude/longitude`, nullable)에도 공급사가 준 좌표만 적고 Google이 찾은 좌표는 적지 않는다. 그 추천을 응답할 때 같은 캐시에서 좌표를 채우고, 그래도 없으면 `null`로 준다.
 키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` · `trupass.search.google-places` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
 
 **사용량**

@@ -9,8 +9,8 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -21,31 +21,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 public class SearchProviderCallRepository {
+  private static final Logger log = LoggerFactory.getLogger(SearchProviderCallRepository.class);
   static final ZoneId KST = ZoneId.of("Asia/Seoul");
   private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy-MM");
   private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
   private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH");
 
-  /** 유효기간이 지난 행을 지우는 간격. 새 호출이 없어도 지난 행이 남지 않게 조회 때 이 간격으로 한 번씩 지운다. */
-  static final Duration PURGE_INTERVAL = Duration.ofHours(1);
-
   private final JdbcClient jdbc;
   private final Clock clock;
-  private final ConcurrentMap<String, Instant> lastPurge = new ConcurrentHashMap<>();
 
   public SearchProviderCallRepository(JdbcTemplate jdbcTemplate, Clock clock) {
     this.jdbc = JdbcClient.create(jdbcTemplate);
     this.clock = clock;
   }
 
-  /**
-   * 유효기간 안에 저장한 응답. 없거나 지났으면 비어 있다. 같은 공급사의 지난 행은 {@link #PURGE_INTERVAL}마다 한 번 여기서도 지운다(새 호출이 없어
-   * {@link #save}가 돌지 않아도 유효기간 뒤에는 남지 않게).
-   */
+  /** 유효기간 안에 저장한 응답. 없거나 지났으면 비어 있다. */
   public Optional<CachedResponse> find(Policy policy, String requestKey) {
-    Instant now = clock.instant();
-    Instant cutoff = now.minus(policy.cacheTtl());
-    purgeExpired(policy, now, cutoff);
+    Instant cutoff = clock.instant().minus(policy.cacheTtl());
     return jdbc.sql(
             """
             SELECT payload, fetched_at FROM search_provider_responses
@@ -61,21 +53,16 @@ public class SearchProviderCallRepository {
         .optional();
   }
 
-  private void purgeExpired(Policy policy, Instant now, Instant cutoff) {
-    Instant last = lastPurge.get(policy.provider());
-    if (last != null && last.plus(PURGE_INTERVAL).isAfter(now)) {
-      return;
-    }
-    if (last == null
-        ? lastPurge.putIfAbsent(policy.provider(), now) != null
-        : !lastPurge.replace(policy.provider(), last, now)) {
-      return; // 다른 요청이 막 지웠다
-    }
-    deleteExpired(policy.provider(), cutoff);
+  /**
+   * 유효기간이 지난 같은 공급사 행을 지우고 지운 행 수를 준다. 새 호출이 없어도 남지 않게 주기 작업({@code
+   * SearchProviderResponseCleaner})이 부른다. 조건만으로 지우므로 여러 인스턴스가 함께 불러도 결과가 같다.
+   */
+  public int deleteExpired(Policy policy) {
+    return deleteExpired(policy.provider(), clock.instant().minus(policy.cacheTtl()));
   }
 
-  private void deleteExpired(String provider, Instant cutoff) {
-    jdbc.sql(
+  private int deleteExpired(String provider, Instant cutoff) {
+    return jdbc.sql(
             "DELETE FROM search_provider_responses WHERE provider = :provider AND fetched_at <="
                 + " :cutoff")
         .param("provider", provider)
@@ -83,7 +70,7 @@ public class SearchProviderCallRepository {
         .update();
   }
 
-  /** 응답을 지금 시각으로 저장한다. 같은 키는 덮어쓰고, 유효기간이 지난 같은 공급사 행은 지운다. */
+  /** 응답을 지금 시각으로 저장한다. 같은 키는 덮어쓰고, 유효기간이 지난 같은 공급사 행은 지운다. 지우기가 실패해도 저장은 그대로 두고 주기 작업이 다음에 지운다. */
   public void save(Policy policy, String requestKey, String payload) {
     Instant now = clock.instant();
     jdbc.sql(
@@ -98,7 +85,12 @@ public class SearchProviderCallRepository {
         .param("payload", payload)
         .param("now", utc(now))
         .update();
-    deleteExpired(policy.provider(), now.minus(policy.cacheTtl()));
+    try {
+      deleteExpired(policy.provider(), now.minus(policy.cacheTtl()));
+    } catch (RuntimeException e) {
+      log.warn(
+          "{} expired responses not purged: {}", policy.provider(), e.getClass().getSimpleName());
+    }
   }
 
   /**

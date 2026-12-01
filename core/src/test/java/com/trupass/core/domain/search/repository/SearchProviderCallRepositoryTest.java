@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository.Policy;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository.Usage;
+import com.trupass.core.domain.search.service.SearchProviderResponseCleaner;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -247,7 +248,7 @@ class SearchProviderCallRepositoryTest {
   }
 
   @Test
-  void 새_호출이_없어도_조회할_때_한_시간에_한_번_지난_응답을_지운다() {
+  void 새_호출이_없어도_주기_작업이_지난_응답을_지운다() {
     Policy policy =
         new Policy(
             provider,
@@ -256,21 +257,25 @@ class SearchProviderCallRepositoryTest {
             Integer.MAX_VALUE,
             Integer.MAX_VALUE,
             Integer.MAX_VALUE);
+    SearchProviderResponseCleaner cleaner =
+        new SearchProviderResponseCleaner(repository, List.of(policy));
     Instant savedAt = clock.instant();
     repository.save(policy, "old", "[]");
+    clock.set(savedAt.plus(Duration.ofMinutes(50)));
+    repository.save(policy, "fresh", "[]");
 
-    clock.set(savedAt.plus(Duration.ofMinutes(10)));
-    assertThat(repository.find(policy, "old")).isPresent();
-    assertThat(responseRows()).isEqualTo(1);
-
-    // 마지막으로 지운 뒤 한 시간이 안 됐으면 지난 행이어도 아직 두고, 지나면 조회만으로 지운다
-    clock.set(savedAt.plus(Duration.ofMinutes(65)));
-    assertThat(repository.find(policy, "other")).isEmpty();
-    assertThat(responseRows()).isEqualTo(1);
-
+    // 조회는 지우지 않는다(요청 경로에서 삭제가 실패할 일이 없다)
     clock.set(savedAt.plus(Duration.ofMinutes(70)));
-    assertThat(repository.find(policy, "other")).isEmpty();
-    assertThat(responseRows()).isZero();
+    assertThat(repository.find(policy, "old")).isEmpty();
+    assertThat(responseRows()).isEqualTo(2);
+
+    cleaner.purgeExpired();
+    assertThat(responseRows()).isEqualTo(1);
+    assertThat(repository.find(policy, "fresh")).isPresent();
+
+    // 다시 돌아도(다른 인스턴스가 함께 돌아도) 결과가 같다
+    cleaner.purgeExpired();
+    assertThat(responseRows()).isEqualTo(1);
   }
 
   private Integer responseRows() {
