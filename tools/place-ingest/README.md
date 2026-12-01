@@ -9,6 +9,13 @@ API 키나 가입이 필요 없다(공개 S3를 익명으로 읽는다).
 | `OSA` | 오사카시 |
 | `FUK` | 후쿠오카시 중심 |
 | `DAD` | 다낭 시내·미케 해변·호이안 구시가지 |
+| `CJU` | 제주도 전역 |
+| `SPK` | 삿포로 시내 중심(조잔케이 제외) |
+| `NGO` | 나고야 시내·나고야항 |
+| `BKK` | 방콕 도심(라따나꼬신~수쿰윗 온눗·짜뚜짝) |
+| `TPE` | 타이베이 시내·베이터우·신베이 반차오 |
+| `HKG` | 홍콩섬·구룡·샤틴·췬완·란타우 북부 |
+| `SIN` | 싱가포르 본섬 대부분(서부 공업지대·우드랜즈 제외) |
 
 범위는 [`place_ingest/cities.py`](place_ingest/cities.py)에 있다. 도시 코드는 core `CityCatalog`의 IATA 도시 코드와 같다.
 
@@ -25,8 +32,10 @@ uv run place-ingest --city FUK --dry-run
 
 # 레포 루트 .env의 POSTGRES_* 값으로 접속해 넣는다(여러 도시는 --city를 반복)
 set -a; source ../../.env; set +a
-uv run place-ingest --city FUK --city OSA --city TYO --city DAD
+uv run place-ingest --city FUK --city OSA --city TYO --city DAD --city CJU --city SPK --city NGO --city BKK --city TPE --city HKG --city SIN
 ```
+
+범위는 여행자가 주로 묵는 동네에 core의 추천 반경(최대 3km)만큼 여유를 더해 잡았다. 출발 도시로만 쓰는 서울(`SEL`)·부산(`PUS`)은 넣지 않는다.
 
 운영 DB에는 자동으로 들어가지 않는다. 도시를 새로 더하면(예: `DAD`) 운영 DB 접속 정보로 그 도시만 한 번 손으로 돌린다. 넣지 않은 도시는 장소 추천이
 `PLACE404_1`(장소 데이터 없음)로 거절된다.
