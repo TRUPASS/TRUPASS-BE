@@ -168,6 +168,25 @@ class ResultRankerTest {
   }
 
   @Test
+  void 환율이_없는_통화의_항공은_빼고_나머지로_순위를_정한다() {
+    // 고정 환율은 USD만 있다. 바트 요금은 비교할 수 없어 빼고, 검색은 실패하지 않는다.
+    List<FlightPick> picks =
+        ranker.rankFlights(
+            List.of(
+                flight("TG", new Money(500_000, "THB"), "TG659", LocalTime.of(8, 0)),
+                flight("KE", "300", "KE703", LocalTime.of(9, 0)),
+                flight("OZ", "250", "OZ112", LocalTime.of(10, 0))),
+            criteria());
+
+    assertThat(picks)
+        .extracting(ResultRankerTest::number)
+        .containsExactlyInAnyOrder("KE703", "OZ112");
+    assertThat(picks)
+        .extracting(FlightPick::priceKrw)
+        .allMatch(p -> Money.KRW.equals(p.currency()));
+  }
+
+  @Test
   void 공동운항_편명으로_판_같은_비행기는_하나만_남기고_값이_같으면_운항사_편명을_남긴다() {
     LocalDateTime departs = DEPARTURE.atTime(9, 0);
     FlightOffer operated = roundTrip("KE703", "300", departs, RETURN);
@@ -273,6 +292,31 @@ class ResultRankerTest {
 
     assertThat(picked).extracting(c -> c.offer().hotelId()).containsExactly("H1", "H2", "H3");
     assertThat(notes).isEmpty();
+  }
+
+  @Test
+  void 환율이_없는_통화의_숙소는_뺀다() {
+    List<StayChoice> picked =
+        ranker
+            .rankStays(
+                List.of(
+                    stay("H1", new Money(9_000_000, "THB"), 9.9, 500), // 환율 없음
+                    stay("H2", 250_000, 8.5, 50),
+                    stay("H3", new Money(10_000, "USD"), 8.0, 60), // 100달러 = 140,000원
+                    stay("H4", 120_000, 6.0, 40)),
+                Money.krw(140_000),
+                null,
+                null,
+                Set.of(),
+                notes)
+            .top();
+
+    assertThat(picked).extracting(c -> c.offer().hotelId()).doesNotContain("H1");
+    assertThat(picked).extracting(c -> c.offer().hotelId()).containsExactly("H2", "H3", "H4");
+    assertThat(picked)
+        .filteredOn(c -> c.offer().hotelId().equals("H3"))
+        .extracting(StayChoice::priceKrw)
+        .containsExactly(Money.krw(140_000));
   }
 
   @Test

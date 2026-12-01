@@ -20,6 +20,8 @@ import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
+import com.trupass.core.domain.search.client.FxRateClient;
+import com.trupass.core.domain.search.client.FxRateClients;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
@@ -96,6 +98,21 @@ class ClientConfigTest {
           // 항공과 숙소가 분당 호출 한도를 함께 세도록 MCP 연결은 하나만 만든다.
           assertThat(context).hasSingleBean(MyRealTripMcp.class);
         });
+  }
+
+  @Test
+  void 환율_공급원은_기본으로_꺼져_있다() {
+    runner.run(context -> assertThat(context.getBean(FxRateClients.class).inOrder()).isEmpty());
+  }
+
+  @Test
+  void 환율을_켜면_Frankfurter_다음_ExchangeRate_API를_쓴다() {
+    runner
+        .withPropertyValues("trupass.search.fx.enabled=true")
+        .run(context ->
+            assertThat(context.getBean(FxRateClients.class).inOrder())
+                .extracting(FxRateClient::source)
+                .containsExactly("FRANKFURTER", "EXCHANGERATE_API"));
   }
 
   @Test

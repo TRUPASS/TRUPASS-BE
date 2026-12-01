@@ -492,6 +492,45 @@ class SearchFlowTest {
   }
 
   @Test
+  void 외화_요금이_섞이면_결과_안내에_환율_문장을_덧붙인다() throws Exception {
+    // 합성 데이터: 항공은 USD 300.00, 숙소는 원화. 실시간 환율이 꺼져 있어 고정 환율(1400)로 바꾼다.
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(flight("KE", "KE703", new Money(30_000, "USD"), 30));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+    willReturn(List.of(stay("lp1", 380_000, "RO", "Room Only")))
+        .given(staySearchClient)
+        .search(any());
+    String token = accessToken("sub-search-fx");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String body =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights[*].priceAmount").value(contains(420_000)))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    String notice = JsonPath.read(body, "$.result.dataNotice");
+    assertThat(notice).endsWith(" 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.");
+  }
+
+  @Test
   void 남의_검색은_없는_검색처럼_404다() throws Exception {
     String owner = accessToken("sub-search-owner");
     long searchId = startedId(owner);
@@ -843,6 +882,11 @@ class SearchFlowTest {
   /** {@code daysLater}일 뒤 09:00 GMP → KIX, 이틀 뒤 18:00 KIX → GMP 직항 왕복. */
   private static SearchClientResDTO.FlightOffer flight(
       String owner, String number, long krw, int daysLater) {
+    return flight(owner, number, Money.krw(krw), daysLater);
+  }
+
+  private static SearchClientResDTO.FlightOffer flight(
+      String owner, String number, Money price, int daysLater) {
     LocalDateTime out = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(daysLater).atTime(9, 0);
     LocalDateTime back = out.plusDays(2).withHour(18);
     return new SearchClientResDTO.FlightOffer(
@@ -850,7 +894,7 @@ class SearchFlowTest {
         "off_" + number,
         owner,
         owner + " Airways",
-        Money.krw(krw),
+        price,
         null,
         List.of(slice("GMP", "KIX", number, out), slice("KIX", "GMP", number + "R", back)),
         1);
