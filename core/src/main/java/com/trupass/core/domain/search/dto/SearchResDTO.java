@@ -164,6 +164,7 @@ public final class SearchResDTO {
    * @param latest 이 검색의 최신 버전인지.
    * @param notices BE가 조건을 채웠거나 넓혔을 때 그 안내(조건별 {@code note}와 겹칠 수 있다).
    * @param priceCheckedAt 요금을 조회한 시각. 캐시에서 꺼낸 요금이 섞이면 그중 가장 오래된 조회 시각이다.
+   * @param destinationInfo 목적지 여행 정보(외교부 여행경보 · 무비자). 키가 없거나, 국내이거나, 아직 모르면 null이다.
    */
   public record VersionDetail(
       Long searchId,
@@ -182,7 +183,38 @@ public final class SearchResDTO {
       Long budgetAmount,
       Instant priceCheckedAt,
       Instant startedAt,
-      Instant completedAt) {}
+      Instant completedAt,
+      DestinationInfo destinationInfo) {}
+
+  /** 여행경보 표식의 색조. 경보 단계와 일부 지역 여부로 정한다. */
+  public enum AdvisoryTone {
+    INFO,
+    CAUTION,
+    DANGER
+  }
+
+  /**
+   * 목적지 여행 정보. 외교부 여행경보 요약과 일반여권 무비자 일수다. 둘 다 모르면 만들지 않는다.
+   *
+   * @param countryCode ISO alpha-2. null이 아니다.
+   * @param countryName 한국어 나라 이름. null이 아니다.
+   * @param advisoryLevel 가장 높은 경보 단계(1~4). null이면 경보 정보가 없다.
+   * @param advisoryLabel 경보 문구. {@code advisoryLevel}이 null이면 null이다.
+   * @param advisoryTone 경보 색조. {@code advisoryLevel}이 null이면 null이다.
+   * @param visaFreeDays 무비자 체류 일수. null이면 비자가 필요하거나 모른다.
+   * @param visaLabel "무비자 90일" · "무비자 3개월" · "비자 필요"에 " · ESTA 필요" · " · 전자여행허가 필요"가 붙을 수 있다.
+   *     null이면 모른다.
+   * @param checkedAt 사용한 표(경보 · 비자) 중 더 오래된 조회 시각. null이 아니다.
+   */
+  public record DestinationInfo(
+      String countryCode,
+      String countryName,
+      Integer advisoryLevel,
+      String advisoryLabel,
+      AdvisoryTone advisoryTone,
+      Integer visaFreeDays,
+      String visaLabel,
+      Instant checkedAt) {}
 
   /**
    * 요청 표 한 줄.

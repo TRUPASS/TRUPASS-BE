@@ -33,8 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class SearchQueryService {
   private static final String CURRENCY = "KRW";
 
-  /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. */
-  private static final Map<String, String> COUNTRY_NAMES =
+  /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. 해외 나라는 여행 정보 조회 표에도 넣는다. */
+  static final Map<String, String> COUNTRY_NAMES =
       Map.of(
           "KR", "대한민국",
           "JP", "일본",
@@ -54,6 +54,7 @@ public class SearchQueryService {
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
+  private final DestinationInfoService destinationInfo;
 
   public SearchQueryService(
       SearchVersionFinder finder,
@@ -65,7 +66,8 @@ public class SearchQueryService {
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
-      StaySearchClient staySearchClient) {
+      StaySearchClient staySearchClient,
+      DestinationInfoService destinationInfo) {
     this.finder = finder;
     this.conditionRepository = conditionRepository;
     this.combinationRepository = combinationRepository;
@@ -76,6 +78,7 @@ public class SearchQueryService {
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
     this.staySearchClient = staySearchClient;
+    this.destinationInfo = destinationInfo;
   }
 
   /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
@@ -124,6 +127,8 @@ public class SearchQueryService {
         conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(v.getId()).stream()
             .map(SearchResponseMapper::condition)
             .toList();
+    String destinationCode =
+        cities.byCode(v.getDestinationCityCode()).map(CityCatalog.City::countryCode).orElse(null);
     return new SearchResDTO.VersionDetail(
         searchId,
         v.getVersionNo(),
@@ -141,7 +146,8 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         v.getPriceCheckedAt(),
         v.getStartedAt(),
-        v.getCompletedAt());
+        v.getCompletedAt(),
+        destinationInfo.lookup(destinationCode, countryName(destinationCode)));
   }
 
   /** 지금 선택한 조합. 검색이 끝나면 1순위 추천이 기본으로 들어가 있다. 끝나기 전이나 실패했으면 {@code COMBINATION404_1}. */

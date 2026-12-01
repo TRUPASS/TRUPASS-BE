@@ -28,6 +28,7 @@ import com.trupass.core.domain.place.client.tavily.TavilyPlaceWebSearchClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClients;
 import com.trupass.core.domain.search.client.StaySearchClient;
+import com.trupass.core.domain.search.client.TravelInfoClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
@@ -36,6 +37,7 @@ import com.trupass.core.domain.search.client.fx.OpenErApiFxRateClient;
 import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
+import com.trupass.core.domain.search.client.mofa.MofaTravelInfoClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
@@ -77,6 +79,7 @@ import org.springframework.web.client.RestClient;
  *       더한다. 같은 조건은 캐시하고 한도를 넘으면 부르지 않는다.
  *   <li>{@code trupass.search.fx.enabled} = true면 외화 요금을 실시간 환율(Frankfurter → ExchangeRate-API)로
  *       바꾼다. 꺼지면 고정 환율이다.
+ *   <li>{@code trupass.search.mofa.service-key}가 있으면 목적지 여행경보·무비자 표식을 외교부 공공데이터로 채운다. 없으면 부르지 않는다.
  * </ul>
  *
  * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
@@ -266,6 +269,16 @@ public class ClientConfig {
                     restClientBuilder, properties, fx.frankfurterBaseUrl(), fx.timeout())),
             new OpenErApiFxRateClient(
                 searchRestClient(restClientBuilder, properties, fx.erApiBaseUrl(), fx.timeout()))));
+  }
+
+  /** 외교부 여행경보 · 입국허가요건 목록. 키가 비어 있으면 {@code configured()}가 false이고 부르지 않는다. */
+  @Bean
+  TravelInfoClient travelInfoClient(
+      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+    TrupassProperties.Mofa mofa = properties.search().mofa();
+    return new MofaTravelInfoClient(
+        searchRestClient(restClientBuilder, properties, mofa.baseUrl(), mofa.timeout()),
+        mofa.serviceKey());
   }
 
   /** 유료 공급사를 켤지 정한다. 켰는데 키가 비어 있으면 WARN 한 줄을 남기고 빼서 애플리케이션은 그대로 뜬다. */
