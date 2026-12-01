@@ -22,7 +22,8 @@ public final class PlaceReqDTO {
    * @param longitude 숙소 경도.
    * @param request 장소 요청 문장(예: "미술관과 건축물 탐방, 저녁은 조용한 식당"). 비워도 된다.
    * @param revisions 장소 화면의 수정 요청(오래된 것부터). 비워도 된다.
-   * @param queries 웹 검색어를 직접 준다. 비우면 요청 문장과 도시 이름으로 만든다(한국어 1개 + 일본어 명소·음식 2개).
+   * @param queries 웹 검색어를 직접 준다. 비우면 요청 문장과 도시 이름으로 만든다(일본 도시는 한국어 1개 + 일본어 명소·음식 2개, 다른 도시는
+   *     한국어·영어).
    * @param engine 웹 근거 엔진(searxng | tavily | exa | mock). 비우면 설정값({@code
    *     trupass.clients.place-web-search}).
    * @param perGroup 묶음마다 보여 줄 장소 수(기본 3).

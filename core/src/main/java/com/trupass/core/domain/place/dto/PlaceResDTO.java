@@ -59,7 +59,7 @@ public final class PlaceResDTO {
    * 장소 하나.
    *
    * @param no 지도 번호(묶음을 이어서 1부터).
-   * @param name 현지 이름(장소 데이터 그대로, 대개 일본어).
+   * @param name 현지 이름(장소 데이터 그대로, 일본은 대개 일본어, 다른 나라는 현지어·영어).
    * @param nameKo LLM이 붙인 한국어 이름. 점수 순으로 골랐으면 {@code null}.
    * @param kind 한국어 종류(LLM 또는 분류 표).
    * @param why 한 줄 이유(LLM 또는 규칙 문장).
@@ -213,7 +213,7 @@ public final class PlaceResDTO {
    *
    * @param no 지도 번호(묶음을 이어서 1부터).
    * @param name 화면 이름. AI가 붙인 한국어 이름이고, 없으면 현지 이름이다.
-   * @param localName 현지 이름(대개 일본어).
+   * @param localName 현지 이름(일본은 대개 일본어, 다른 나라는 현지어·영어).
    * @param nameAlt 현지 이름 괄호에 있던 다른 표기(영문 등).
    * @param kind 종류(예: 미술관, 라멘집).
    * @param why 한 줄 이유.

@@ -16,4 +16,17 @@ class PlaceRecommendationMapperTest {
     assertThat(PlaceRecommendationMapper.mapUrl("たましん美術館", "TYO", null, 35.7, 139.41))
         .isEqualTo("https://www.google.com/maps/search/?api=1&query=35.700000%2C139.410000");
   }
+
+  @Test
+  void 일본_밖_도시는_지도_링크에_도시_영문명을_붙인다() {
+    assertThat(
+            PlaceRecommendationMapper.mapUrl(
+                "Cầu Rồng", "DAD", "Nguyễn Văn Linh", 16.0612, 108.2272))
+        .isEqualTo(
+            "https://www.google.com/maps/search/?api=1&query="
+                + "C%E1%BA%A7u+R%E1%BB%93ng+Da+Nang+Nguy%E1%BB%85n+V%C4%83n+Linh");
+    // 모르는 도시면 도시 이름 없이 찾는다
+    assertThat(PlaceRecommendationMapper.mapUrl("Somewhere", "ZZZ", "Main St", 1.0, 2.0))
+        .isEqualTo("https://www.google.com/maps/search/?api=1&query=Somewhere+Main+St");
+  }
 }

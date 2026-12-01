@@ -127,14 +127,17 @@ final class PlaceRecommendationMapper {
         reviews);
   }
 
-  /** 구글 지도 검색 링크. 현지 이름에 도시와 주소를 붙여 찾는다("サントリー美術館 東京 赤坂9丁目7-4"). 주소가 없으면 좌표로 찾는다. */
+  /**
+   * 구글 지도 검색 링크. 현지 이름에 도시와 주소를 붙여 찾는다("サントリー美術館 東京 赤坂9丁目7-4", 일본 밖 도시는 영문 도시명 "Da Nang"). 주소가 없으면
+   * 좌표로 찾는다.
+   */
   static String mapUrl(String name, String cityCode, String address, double lat, double lon) {
     String query =
         address == null || address.isBlank()
             ? String.format(Locale.ROOT, "%.6f,%.6f", lat, lon)
             : String.join(
                 " ",
-                List.of(name, PlaceSearchService.cityJa(cityCode), address.strip()).stream()
+                List.of(name, PlaceSearchService.cityLocal(cityCode), address.strip()).stream()
                     .filter(part -> !part.isBlank())
                     .toList());
     return MAP_SEARCH + URLEncoder.encode(query, StandardCharsets.UTF_8);

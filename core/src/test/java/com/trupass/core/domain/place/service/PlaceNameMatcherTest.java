@@ -45,6 +45,37 @@ class PlaceNameMatcherTest {
   }
 
   @Test
+  void 베트남어_성조를_떼고_맞춘다() {
+    List<String> keys = PlaceNameMatcher.keys("Cầu Rồng", "Dragon Bridge");
+
+    assertThat(keys).containsExactly("caurong", "dragonbridge");
+    assertThat(PlaceNameMatcher.mentioned(keys, PlaceNameMatcher.normalize("Cau Rong Da Nang")))
+        .isTrue();
+    assertThat(PlaceNameMatcher.normalize("Ngũ Hành Sơn · Đà Nẵng")).isEqualTo("nguhanhsondanang");
+    assertThat(PlaceNameMatcher.normalize("Café")).isEqualTo("cafe");
+  }
+
+  @Test
+  void 가나_탁점과_한글은_그대로_둔다() {
+    assertThat(PlaceNameMatcher.normalize("ガーデン ぷりん")).isEqualTo("ガーデンぷりん");
+    assertThat(PlaceNameMatcher.normalize("다낭 용다리")).isEqualTo("다낭용다리");
+    assertThat(PlaceNameMatcher.keys("ばんどう太郎", null)).containsExactly("ばんどう太郎");
+  }
+
+  @Test
+  void 영어와_베트남어_일반_명사만으로_된_이름은_쓰지_않는다() {
+    assertThat(PlaceNameMatcher.keys("Seafood", "Coffee")).isEmpty();
+    assertThat(PlaceNameMatcher.keys("Massage", "Homestay")).isEmpty();
+    assertThat(PlaceNameMatcher.keys("Seafood Restaurant", "Beach Bar")).isEmpty();
+    assertThat(PlaceNameMatcher.keys("Nhà Hàng Hải Sản", "Chợ Đêm")).isEmpty();
+    assertThat(PlaceNameMatcher.keys("Quán Cà Phê", null)).isEmpty();
+    // 고유한 낱말이 하나라도 있으면 쓴다
+    assertThat(PlaceNameMatcher.keys("Chợ Hàn", "Han Market"))
+        .containsExactly("chohan", "hanmarket");
+    assertThat(PlaceNameMatcher.keys("Bánh Mì Phượng", null)).containsExactly("banhmiphuong");
+  }
+
+  @Test
   void 멀리_떨어진_여러_지점이_함께_쓰는_체인_이름은_대조에_쓰지_않는다() {
     PlaceCandidate park = candidate("スターバックス コーヒー 上野恩賜公園店", 35.7150, 139.7730);
     PlaceCandidate atre = candidate("スターバックス コーヒー アトレ上野店", 35.7139, 139.7770);

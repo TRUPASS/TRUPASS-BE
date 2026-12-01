@@ -27,6 +27,7 @@ import com.trupass.core.domain.place.client.searxng.SearxngPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.tavily.TavilyPlaceWebSearchClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClients;
+import com.trupass.core.domain.search.client.StayGeocodeClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.TravelInfoClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
@@ -34,6 +35,7 @@ import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
 import com.trupass.core.domain.search.client.fx.FrankfurterFxRateClient;
 import com.trupass.core.domain.search.client.fx.OpenErApiFxRateClient;
+import com.trupass.core.domain.search.client.google.GooglePlacesGeocodeClient;
 import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
@@ -42,6 +44,7 @@ import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchCl
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripStaySearchClient;
 import com.trupass.core.domain.search.client.paid.PaidFlightSearchClient;
+import com.trupass.core.domain.search.client.paid.PaidStayGeocodeClient;
 import com.trupass.core.domain.search.client.paid.PaidStaySearchClient;
 import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
@@ -79,6 +82,8 @@ import org.springframework.web.client.RestClient;
  *       더한다. 같은 조건은 캐시하고 한도를 넘으면 부르지 않는다.
  *   <li>{@code trupass.search.fx.enabled} = true면 외화 요금을 실시간 환율(Frankfurter → ExchangeRate-API)로
  *       바꾼다. 꺼지면 고정 환율이다.
+ *   <li>{@code trupass.search.google-places.api-key}가 있으면 좌표가 없는 숙소 위치를 Google Places(유료)로 찾는다. 같은
+ *       검색어는 캐시하고 월 한도를 넘으면 부르지 않는다. 없으면 부르지 않는다.
  *   <li>{@code trupass.search.mofa.service-key}가 있으면 목적지 여행경보·무비자 표식을 외교부 공공데이터로 채운다. 없으면 부르지 않는다.
  * </ul>
  *
@@ -241,6 +246,36 @@ public class ClientConfig {
               client::available));
     }
     return clients.size() == 1 ? primary : new CompositeStaySearchClient(clients);
+  }
+
+  /** 숙소 위치 검색(Google Places). 키가 비어 있으면 {@code enabled()}가 false이고 부르지 않는다. */
+  @Bean
+  StayGeocodeClient stayGeocodeClient(
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<SearchProviderCallRepository> providerCalls,
+      Clock clock) {
+    TrupassProperties.GooglePlaces places = properties.search().googlePlaces();
+    GooglePlacesGeocodeClient client =
+        new GooglePlacesGeocodeClient(
+            searchRestClient(restClientBuilder, properties, places.baseUrl(), places.timeout()),
+            places.apiKey(),
+            clock);
+    if (!client.enabled()) {
+      log.info("Google Places api key is blank; stay geocoding off");
+      return client;
+    }
+    return new PaidStayGeocodeClient(
+        client,
+        providerCalls.getObject(),
+        new SearchProviderCallRepository.Policy(
+            "google_places",
+            places.cacheTtl(),
+            Integer.MAX_VALUE,
+            places.monthlyLimit(),
+            Integer.MAX_VALUE,
+            Integer.MAX_VALUE),
+        client::available);
   }
 
   /** 마이리얼트립 MCP 연결. 항공과 숙소 검색이 이 객체 하나를 같이 써서 분당 호출 한도를 함께 센다. */

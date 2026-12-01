@@ -6,10 +6,13 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,6 +25,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.search.client.FlightSearchClient;
+import com.trupass.core.domain.search.client.StayGeocodeClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
@@ -40,6 +44,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -103,6 +108,7 @@ class SearchFlowTest {
   @MockitoBean AgentClient agentClient;
   @MockitoBean FlightSearchClient flightSearchClient;
   @MockitoBean StaySearchClient staySearchClient;
+  @MockitoBean StayGeocodeClient stayGeocodeClient;
 
   /** 문장 해석을 붙잡아 두는 테스트용. 끝날 때 꼭 풀어서 뒤에서 도는 검색이 남지 않게 한다. */
   private final CountDownLatch planGate = new CountDownLatch(1);
@@ -239,6 +245,10 @@ class SearchFlowTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.flight.flightOfferId").value(firstFlightId))
         .andExpect(jsonPath("$.result.stay.stayOfferId").value(firstStayId))
+        // 공급사가 준 좌표를 그대로 준다
+        .andExpect(jsonPath("$.result.stay.latitude").value(34.66))
+        .andExpect(jsonPath("$.result.stay.longitude").value(135.50))
+        .andExpect(jsonPath("$.result.stay.address").value("Osaka lp2"))
         .andExpect(jsonPath("$.result.totalAmount").value(630_000))
         .andExpect(jsonPath("$.result.budgetGap").value(BUDGET - 630_000))
         .andExpect(jsonPath("$.result.addons").value(empty()))
@@ -530,6 +540,56 @@ class SearchFlowTest {
             .getContentAsString(StandardCharsets.UTF_8);
     String notice = JsonPath.read(body, "$.result.dataNotice");
     assertThat(notice).endsWith(" 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.");
+  }
+
+  @Test
+  void 좌표가_없는_숙소는_조합을_읽을_때_이름으로_위치를_찾아_저장한다() throws Exception {
+    given(staySearchClient.search(any()))
+        .willReturn(
+            List.of(
+                unlocated(stay("lp1", 300_000, "BI", "Breakfast Included")),
+                unlocated(stay("lp2", 250_000, "RO", "Room Only"))));
+    given(stayGeocodeClient.enabled()).willReturn(true);
+    given(stayGeocodeClient.geocode("Hotel lp2 Osaka", "JP"))
+        .willReturn(
+            Optional.of(
+                new SearchClientResDTO.StayLocation(34.6687, 135.5013, "일본 오사카 주오구", "Hotel lp2")));
+    given(stayGeocodeClient.geocode("Hotel lp1 Osaka", "JP")).willReturn(Optional.empty());
+    String token = accessToken("sub-search-geocode");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+    verify(stayGeocodeClient, never()).geocode(anyString(), any());
+
+    combination(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.stay.hotelName").value("Hotel lp2"))
+        .andExpect(jsonPath("$.result.stay.latitude").value(34.6687))
+        .andExpect(jsonPath("$.result.stay.longitude").value(135.5013))
+        .andExpect(jsonPath("$.result.stay.address").value("일본 오사카 주오구"));
+    // 찾은 위치는 숙소 행에 적었으므로 다시 읽어도 부르지 않는다
+    combination(token, searchId)
+        .andExpect(jsonPath("$.result.stay.latitude").value(34.6687))
+        .andExpect(jsonPath("$.result.stay.address").value("일본 오사카 주오구"));
+    verify(stayGeocodeClient, times(1)).geocode("Hotel lp2 Osaka", "JP");
+
+    // 조합을 바꿀 때도 찾는다. 못 찾으면 좌표 없이 그대로 준다
+    String offers =
+        offers(token, searchId)
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    long flightId = id(offers, "$.result.flights[0].flightOfferId");
+    long lp1Id = id(offers, "$.result.flights[0].stays[1].stayOfferId");
+    changeCombination(
+            token, searchId, "{\"flightOfferId\":" + flightId + ",\"stayOfferId\":" + lp1Id + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.stay.hotelName").value("Hotel lp1"))
+        .andExpect(jsonPath("$.result.stay.latitude").doesNotExist())
+        .andExpect(jsonPath("$.result.stay.longitude").doesNotExist());
+    // 못 찾은 숙소는 한동안 다시 부르지 않는다
+    combination(token, searchId).andExpect(jsonPath("$.result.stay.hotelName").value("Hotel lp1"));
+    verify(stayGeocodeClient, times(1)).geocode("Hotel lp1 Osaka", "JP");
   }
 
   @Test
@@ -972,6 +1032,30 @@ class SearchFlowTest {
         Money.krw(krw),
         "https://static.example.com/" + hotelId + ".jpg",
         null);
+  }
+
+  /** 좌표·주소를 주지 않는 공급사(SerpApi 등)처럼 만든다. */
+  private static SearchClientResDTO.StayOffer unlocated(SearchClientResDTO.StayOffer offer) {
+    return new SearchClientResDTO.StayOffer(
+        offer.source(),
+        offer.hotelId(),
+        offer.offerId(),
+        offer.name(),
+        offer.stars(),
+        offer.reviewScore(),
+        offer.reviewCount(),
+        null,
+        null,
+        null,
+        offer.roomName(),
+        offer.boardType(),
+        offer.boardName(),
+        offer.refundable(),
+        offer.taxesIncluded(),
+        offer.price(),
+        offer.photoUrl(),
+        offer.freeCancelUntil(),
+        offer.fetchedAt());
   }
 
   // ---- 요청 ----

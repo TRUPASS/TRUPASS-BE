@@ -258,4 +258,12 @@ public final class SearchClientResDTO {
           at);
     }
   }
+
+  /**
+   * 이름으로 찾은 숙소 위치.
+   *
+   * @param address 공급사가 준 주소. 없으면 null.
+   * @param name 공급사가 찾은 장소 이름. 없으면 null.
+   */
+  public record StayLocation(double latitude, double longitude, String address, String name) {}
 }

@@ -18,6 +18,7 @@ import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.domain.search.service.CityCatalog;
 import com.trupass.core.domain.search.service.SelectedStayFinder;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
+import com.trupass.core.domain.search.service.StayGeocoder;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.sql.SQLException;
@@ -42,6 +43,7 @@ class PlaceRecommendationServiceTest {
       new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", 35.7126, 139.7792, null);
 
   private final SelectedStayFinder finder = mock(SelectedStayFinder.class);
+  private final StayGeocoder geocoder = mock(StayGeocoder.class);
   private final PlaceSearchService search = mock(PlaceSearchService.class);
   private final PlaceRecommendationStore store = mock(PlaceRecommendationStore.class);
   private final PlaceRecommendationLock lock = mock(PlaceRecommendationLock.class);
@@ -50,6 +52,7 @@ class PlaceRecommendationServiceTest {
   private final PlaceRecommendationService service =
       new PlaceRecommendationService(
           finder,
+          geocoder,
           search,
           store,
           lock,
@@ -111,6 +114,43 @@ class PlaceRecommendationServiceTest {
             e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.RECOMMENDATION_CONFLICT));
     verify(rateLimiter, never()).acquire(anyLong());
     verify(search, never()).find(any());
+  }
+
+  @Test
+  void 좌표가_있는_숙소는_위치를_찾지_않는다() {
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(loaded());
+
+    service.recommend(7L, 1L, 1, null);
+
+    verify(geocoder, never()).fill(any(SelectedStay.class));
+  }
+
+  @Test
+  void 좌표가_없는_숙소는_이름으로_위치를_찾아_추천한다() {
+    SelectedStay noLocation =
+        new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", null, null, null);
+    given(finder.find(7L, 1L, 1)).willReturn(noLocation);
+    given(geocoder.fill(noLocation)).willReturn(STAY);
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(loaded());
+
+    assertThat(service.recommend(7L, 1L, 1, null).recommendationNo()).isEqualTo(2);
+    verify(geocoder).fill(noLocation);
+    verify(store).save(eq(STAY), any(), any(), any(), any());
+  }
+
+  @Test
+  void 위치를_찾지_못하면_잠그기_전에_PLACE422_2다() {
+    SelectedStay noLocation =
+        new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", null, null, null);
+    given(finder.find(7L, 1L, 1)).willReturn(noLocation);
+    given(geocoder.fill(noLocation)).willReturn(noLocation);
+
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.STAY_LOCATION_MISSING));
+    verify(lock, never()).tryLock(anyLong());
+    verify(rateLimiter, never()).acquire(anyLong());
   }
 
   @Test

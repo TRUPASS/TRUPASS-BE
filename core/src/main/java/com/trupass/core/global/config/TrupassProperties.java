@@ -133,6 +133,7 @@ public record TrupassProperties(
    * @param serpapi Google Hotels(SerpApi) 유료 숙소 공급사. 기본은 꺼짐이고 운영에서만 켠다.
    * @param fx 외화 요금을 원화로 바꿀 실시간 환율. 꺼지면 고정 환율만 쓴다.
    * @param mofa 목적지 배지에 쓰는 외교부 공공데이터(여행경보·무비자). 키가 비어 있으면 부르지 않는다.
+   * @param googlePlaces 좌표가 없는 숙소 위치를 찾는 Google Places 검색(유료). 키가 비어 있으면 부르지 않는다.
    */
   public record Search(
       @DefaultValue Duffel duffel,
@@ -145,7 +146,8 @@ public record TrupassProperties(
       @DefaultValue Ignav ignav,
       @DefaultValue SerpApi serpapi,
       @DefaultValue Fx fx,
-      @DefaultValue Mofa mofa) {
+      @DefaultValue Mofa mofa,
+      @DefaultValue GooglePlaces googlePlaces) {
 
     public Search {
       krwRates = krwRates == null ? Map.of() : Map.copyOf(krwRates);
@@ -221,6 +223,23 @@ public record TrupassProperties(
       @DefaultValue("https://api.frankfurter.dev") String frankfurterBaseUrl,
       @DefaultValue("https://open.er-api.com") String erApiBaseUrl,
       @DefaultValue("3s") Duration timeout) {}
+
+  /**
+   * Google Places API(New) Text Search. 좌표가 없는 숙소(SerpApi 등)의 위치를 호텔 이름으로 찾는다. 유료라서 같은 이름은 캐시하고 한도를
+   * 넘으면 부르지 않는다.
+   *
+   * @param apiKey Places API 키. 비어 있으면 부르지 않는다.
+   * @param cacheTtl 같은 이름의 결과를 다시 쓰는 시간. Google 약관상 좌표는 30일까지 저장할 수 있다.
+   * @param monthlyLimit 한 달(한국 시간)에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
+   * @param missTtl 위치를 못 찾은 숙소를 다시 찾지 않는 시간(서버 메모리).
+   */
+  public record GooglePlaces(
+      @DefaultValue("https://places.googleapis.com") String baseUrl,
+      @DefaultValue("") String apiKey,
+      @DefaultValue("5s") Duration timeout,
+      @DefaultValue("30d") Duration cacheTtl,
+      @DefaultValue("1000") int monthlyLimit,
+      @DefaultValue("1h") Duration missTtl) {}
 
   /** 외교부 공공데이터(공공데이터포털). 일반 인증키는 Encoding·Decoding 어느 쪽이든 받는다. */
   public record Mofa(

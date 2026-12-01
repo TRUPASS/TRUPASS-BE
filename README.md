@@ -26,7 +26,7 @@ cp .env.example .env
 
 `POSTGRES_PASSWORD`와 외부 API 테스트 키는 **노션**에서 받아 채운다. `.env`는 절대 커밋하지 않는다(`.gitignore`에 있음).
 
-> 운영 키(`IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`)는 로컬 `.env`나 테스트 셸에 두지 않는다. 테스트는 Gradle이 비우지만, 로컬 실행(bootRun)은 그대로 유료 API를 부른다.
+> 운영 키(`IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, `GOOGLE_PLACES_API_KEY`)는 로컬 `.env`나 테스트 셸에 두지 않는다. 테스트는 Gradle이 비우지만, 로컬 실행(bootRun)은 그대로 유료 API를 부른다.
 
 ### 3. 전체 실행
 
@@ -212,7 +212,8 @@ cloudflared tunnel --url http://localhost:8080
 ## 유료 검색 공급사 · 환율 · 여행 정보 (운영)
 
 **키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.
-키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
+숙소 좌표 찾기 키 `GOOGLE_PLACES_API_KEY`도 같다. 이것은 플래그 없이 키만 있으면 켜지고, 숙소에 좌표가 없을 때만 부른다(월 한도 `TRUPASS_SEARCH_GOOGLE_PLACES_MONTHLY_LIMIT`, 기본 1000).
+키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` · `trupass.search.google-places` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
 
 **사용량**
 
@@ -223,7 +224,7 @@ select provider,total_used,month_key,month_used,day_key,day_used,hour_key,hour_u
 **캐시 비우기** (예: 응답 매핑을 고친 뒤)
 
 ```sql
-DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'ignav'
+DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'ignav', 'google_places'
 ```
 
 **플래그를 켜기 전에**

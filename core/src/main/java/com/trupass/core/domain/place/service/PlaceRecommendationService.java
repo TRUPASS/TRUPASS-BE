@@ -9,6 +9,7 @@ import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.domain.search.service.CityCatalog;
 import com.trupass.core.domain.search.service.SelectedStayFinder;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
+import com.trupass.core.domain.search.service.StayGeocoder;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.time.Clock;
@@ -43,6 +44,7 @@ public class PlaceRecommendationService {
   static final Duration REVIEW_REFRESH_CLAIM = Duration.ofMinutes(2);
 
   private final SelectedStayFinder selectedStayFinder;
+  private final StayGeocoder stayGeocoder;
   private final PlaceSearchService placeSearchService;
   private final PlaceRecommendationStore store;
   private final PlaceRecommendationLock lock;
@@ -54,6 +56,7 @@ public class PlaceRecommendationService {
 
   public PlaceRecommendationService(
       SelectedStayFinder selectedStayFinder,
+      StayGeocoder stayGeocoder,
       PlaceSearchService placeSearchService,
       PlaceRecommendationStore store,
       PlaceRecommendationLock lock,
@@ -63,6 +66,7 @@ public class PlaceRecommendationService {
       Clock clock,
       TrupassProperties properties) {
     this.selectedStayFinder = selectedStayFinder;
+    this.stayGeocoder = stayGeocoder;
     this.placeSearchService = placeSearchService;
     this.store = store;
     this.lock = lock;
@@ -78,7 +82,8 @@ public class PlaceRecommendationService {
    *
    * <ul>
    *   <li>남의 검색이거나 없는 검색이면 {@code SEARCH404_1}, 검색이 끝나지 않아 조합이 없으면 {@code COMBINATION404_1}.
-   *   <li>숙소 좌표가 없으면 {@code PLACE422_2}, 장소 데이터가 없는 도시면 {@code PLACE422_1} · {@code PLACE404_1}.
+   *   <li>숙소 좌표가 없으면 먼저 호텔 이름으로 찾는다(Google Places, 키가 있을 때). 그래도 없으면 {@code PLACE422_2}, 장소 데이터가 없는
+   *       도시면 {@code PLACE422_1} · {@code PLACE404_1}.
    *   <li>같은 버전에 이미 만들고 있으면 {@code PLACE409_1}.
    *   <li>하루 횟수를 넘으면 {@code PLACE429_1}. 위의 거절은 횟수에 세지 않는다.
    * </ul>
@@ -86,6 +91,9 @@ public class PlaceRecommendationService {
   public PlaceResDTO.Recommendation recommend(
       Long userId, Long searchId, int versionNo, PlaceReqDTO.Recommend request) {
     SelectedStay stay = selectedStayFinder.find(userId, searchId, versionNo);
+    if (stay.latitude() == null || stay.longitude() == null) {
+      stay = stayGeocoder.fill(stay);
+    }
     if (stay.latitude() == null || stay.longitude() == null) {
       throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
     }
