@@ -3,6 +3,7 @@ package com.trupass.core.domain.search.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
+import com.trupass.core.domain.search.client.ignav.IgnavFlightSearchClient;
 import com.trupass.core.domain.search.client.kiwi.KiwiFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
@@ -69,6 +70,7 @@ class SearchResponseMapperTest {
         .isEqualTo("마이리얼트립");
     assertThat(SearchResponseMapper.sourceName(MyRealTripStaySearchClient.SOURCE))
         .isEqualTo("마이리얼트립");
+    assertThat(SearchResponseMapper.sourceName(IgnavFlightSearchClient.SOURCE)).isEqualTo("Ignav");
     assertThat(SearchResponseMapper.sourceName("OTHER")).isEqualTo("OTHER");
     assertThat(SearchResponseMapper.sourceName(null)).isNull();
   }
@@ -96,6 +98,17 @@ class SearchResponseMapperTest {
 
     assertThat(SearchResponseMapper.dataNotice(flights))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " Kiwi.com·마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void Ignav_요금이_섞이면_참고_가격이라고_덧붙인다() {
+    var flights =
+        List.of(
+            offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()),
+            offerFlight("Ignav", List.of(offerStay("LiteAPI")), List.of()));
+
+    assertThat(SearchResponseMapper.dataNotice(flights))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE + " Ignav 요금은 조회 시점의 참고 가격입니다.");
   }
 
   @Test

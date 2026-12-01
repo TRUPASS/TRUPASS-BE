@@ -1,6 +1,11 @@
 package com.trupass.core.global.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.mandate.client.AuditClient;
 import com.trupass.core.domain.mandate.client.localfile.LocalFileAuditClient;
@@ -18,12 +23,18 @@ import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeFlightSearchClient;
 import com.trupass.core.domain.search.client.composite.CompositeStaySearchClient;
+import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
+import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Duration;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -130,5 +141,78 @@ class ClientConfigTest {
     runner
         .withPropertyValues("trupass.search.liteapi.api-key=prod_x")
         .run(context -> assertThat(context).hasFailed());
+  }
+
+  @Test
+  void Ignav를_켜고_키가_있으면_Kiwi_다음_마이리얼트립_앞에_더한다() {
+    SearchProviderCallRepository repo = mock(SearchProviderCallRepository.class);
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.kiwi.enabled=true",
+            "trupass.search.myrealtrip.enabled=true",
+            "trupass.search.ignav.enabled=true",
+            "trupass.search.ignav.api-key=test-key")
+        .run(context ->
+            assertThat(context.getBean(FlightSearchClient.class).providerNames())
+                .containsExactly("Duffel(테스트)", "Kiwi.com", "Ignav", "마이리얼트립"));
+
+    // 정책은 Ignav만 켠 구성에서 확인한다. Kiwi·마이리얼트립까지 켜 두면 검색이 외부로 나간다.
+    // Duffel은 키가 없어 부르지 않고(SEARCH_NOT_CONFIGURED), Ignav는 저장소(mock)가 한도를 주지 않아 부르지 않는다.
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.ignav.enabled=true",
+            "trupass.search.ignav.api-key=test-key",
+            "trupass.search.ignav.base-url=https://ignav.test/api")
+        .run(context -> {
+          FlightSearchClient flights = context.getBean(FlightSearchClient.class);
+          assertThat(flights.providerNames()).containsExactly("Duffel(테스트)", "Ignav");
+          // 기본 공급사(Duffel)가 실패하고 Ignav도 비어 있어 Duffel의 예외가 그대로 나온다. Ignav가 한도를 물었는지만 본다.
+          assertThatThrownBy(() ->
+                  flights.search(
+                      new SearchClientReqDTO.Flight(
+                          "SEL",
+                          "TYO",
+                          LocalDate.of(2026, 12, 30),
+                          LocalDate.of(2027, 1, 6),
+                          1,
+                          null,
+                          null,
+                          1,
+                          true)))
+              .isInstanceOf(GeneralException.class);
+        });
+
+    ArgumentCaptor<SearchProviderCallRepository.Policy> policy =
+        ArgumentCaptor.forClass(SearchProviderCallRepository.Policy.class);
+    verify(repo).reserve(policy.capture());
+    assertThat(policy.getValue())
+        .isEqualTo(
+            new SearchProviderCallRepository.Policy(
+                "ignav", Duration.ofHours(6), 800, Integer.MAX_VALUE, 60, Integer.MAX_VALUE));
+    verify(repo, atLeastOnce()).find(any(), any());
+  }
+
+  @Test
+  void Ignav를_켜도_키가_없으면_더하지_않는다() {
+    runner
+        .withPropertyValues(
+            "trupass.search.kiwi.enabled=true",
+            "trupass.search.myrealtrip.enabled=true",
+            "trupass.search.ignav.enabled=true")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(FlightSearchClient.class).providerNames())
+              .containsExactly("Duffel(테스트)", "Kiwi.com", "마이리얼트립");
+        });
+  }
+
+  @Test
+  void 유료_공급사를_켰는데_저장소가_없으면_뜨지_않는다() {
+    runner
+        .withPropertyValues(
+            "trupass.search.ignav.enabled=true", "trupass.search.ignav.api-key=test-key")
+        .run(context -> assertThat(context.getStartupFailure()).isNotNull());
   }
 }
