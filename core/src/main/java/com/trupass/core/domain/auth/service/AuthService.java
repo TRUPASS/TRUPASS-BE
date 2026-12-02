@@ -11,6 +11,9 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import com.trupass.core.global.security.JwtTokenProvider;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,18 +34,21 @@ public class AuthService {
   private final RefreshTokenService refreshTokenService;
   private final JwtTokenProvider jwtTokenProvider;
   private final TrupassProperties properties;
+  private final Clock clock;
 
   public AuthService(
       GoogleAuthClient googleAuthClient,
       UserService userService,
       RefreshTokenService refreshTokenService,
       JwtTokenProvider jwtTokenProvider,
-      TrupassProperties properties) {
+      TrupassProperties properties,
+      Clock clock) {
     this.googleAuthClient = googleAuthClient;
     this.userService = userService;
     this.refreshTokenService = refreshTokenService;
     this.jwtTokenProvider = jwtTokenProvider;
     this.properties = properties;
+    this.clock = clock;
   }
 
   public AuthResDTO.Login loginWithGoogle(AuthReqDTO.GoogleLogin request) {
@@ -54,7 +60,10 @@ public class AuthService {
         userService.loginWithGoogle(
             new UserReqDTO.GoogleProfile(
                 idToken.sub(), idToken.email(), idToken.name(), idToken.picture()));
-    return new AuthResDTO.Login(issueTokens(login.user().userId()), login.user(), login.newUser());
+    // 로그인한 지금이 세션 시작이다. 재발급은 이 시각을 이어받는다.
+    Instant now = clock.instant();
+    return new AuthResDTO.Login(
+        issueTokens(login.user().userId(), now, now), login.user(), login.newUser());
   }
 
   /**
@@ -65,24 +74,33 @@ public class AuthService {
    * 커밋에 넣는다. access token도 커밋 전에 만들어 두어야 뒤에 온 요청이 남기는 기준 시각에 걸린다.
    *
    * <p>재사용으로 판단하면 {@code consume}이 예외를 던지면서도 폐기는 커밋돼야 하므로 여기도 {@code noRollbackFor}를 둔다.
+   *
+   * <p>새 토큰 쌍은 이전 토큰의 세션 시작 시각을 이어받는다. 재발급을 계속해도 세션 끝({@code session-max-age})은 미뤄지지 않는다(#55).
    */
   @Transactional(noRollbackFor = GeneralException.class)
   public AuthResDTO.Tokens refresh(AuthReqDTO.Refresh request) {
-    Long userId = refreshTokenService.consume(request.refreshToken());
-    return issueTokens(userId);
+    RefreshTokenService.Consumed consumed = refreshTokenService.consume(request.refreshToken());
+    return issueTokens(consumed.userId(), consumed.consumedAt(), consumed.sessionStartedAt());
   }
 
   public void logout(AuthReqDTO.Logout request) {
     refreshTokenService.revoke(request.refreshToken());
   }
 
-  private AuthResDTO.Tokens issueTokens(Long userId) {
+  /** access token · refresh token · 응답의 남은 시간을 모두 같은 {@code now}로 계산한다. */
+  private AuthResDTO.Tokens issueTokens(Long userId, Instant now, Instant sessionStartedAt) {
     var jwt = properties.auth().jwt();
     return new AuthResDTO.Tokens(
         TOKEN_TYPE,
-        jwtTokenProvider.createAccessToken(userId),
-        jwt.accessTokenTtl().toSeconds(),
-        refreshTokenService.issue(userId),
-        jwt.refreshTokenTtl().toSeconds());
+        jwtTokenProvider.createAccessToken(userId, now, sessionStartedAt),
+        secondsUntil(now, jwt.accessTokenExpiresAt(now, sessionStartedAt)),
+        refreshTokenService.issue(userId, now, sessionStartedAt),
+        secondsUntil(now, jwt.refreshTokenExpiresAt(now, sessionStartedAt)),
+        secondsUntil(now, jwt.sessionExpiresAt(sessionStartedAt)));
+  }
+
+  /** 남은 시간(초, 내림). FE가 0을 "이미 만료"로 읽지 않도록 최소 1을 준다. */
+  private static long secondsUntil(Instant now, Instant at) {
+    return Math.max(1, Duration.between(now, at).toSeconds());
   }
 }

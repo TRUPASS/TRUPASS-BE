@@ -66,6 +66,9 @@ class AuthFlowTest {
             .andExpect(jsonPath("$.result.newUser").value(true))
             .andExpect(jsonPath("$.result.user.email").value("traveler@example.com"))
             .andExpect(jsonPath("$.result.tokens.tokenType").value("Bearer"))
+            .andExpect(jsonPath("$.result.tokens.accessTokenExpiresIn").value(1800))
+            .andExpect(jsonPath("$.result.tokens.refreshTokenExpiresIn").value(10800))
+            .andExpect(jsonPath("$.result.tokens.sessionExpiresIn").value(43200))
             .andReturn()
             .getResponse()
             .getContentAsString();

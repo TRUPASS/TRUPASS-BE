@@ -157,7 +157,11 @@ trupass:
     jwt:
       secret: ${TRUPASS_JWT_SECRET:}
       access-token-ttl: 30m
-      refresh-token-ttl: 14d
+      # 세션 수명(#55). 둘 다 0 이하면 서버가 뜨지 않는다("0 = 무제한"이 아니다).
+      # 미사용 만료: 마지막 재발급(또는 로그인) 뒤 이 시간 안에 다시 재발급하지 않으면 세션이 끝난다(AUTH401_4).
+      refresh-token-ttl: 3h
+      # 절대 만료: 재발급을 계속해도 로그인한 지 이 시간이 지나면 세션이 끝난다(AUTH401_4). 60초보다 길어야 한다.
+      session-max-age: 12h
   # DB 필드 암호화(결제 토큰 등). base64 32바이트, 생성: openssl rand -base64 32
   crypto:
     encryption-key: ${TRUPASS_ENCRYPTION_KEY:}

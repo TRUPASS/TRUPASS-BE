@@ -38,7 +38,14 @@ public class AuthController {
   }
 
   @PostMapping("/refresh")
-  @Operation(summary = "토큰 재발급", description = "refresh token은 한 번만 쓸 수 있고, 새 토큰 쌍을 돌려준다.")
+  @Operation(
+      summary = "토큰 재발급",
+      description =
+          "refresh token은 한 번만 쓸 수 있고, 새 토큰 쌍을 돌려준다. "
+              + "모르는 · 폐기된 · 이미 쓴 토큰이면 AUTH401_3이다. "
+              + "미사용 만료(마지막 발급 뒤 재발급 없이 refreshTokenExpiresIn 경과)나 세션 절대 만료(로그인 뒤 "
+              + "sessionExpiresIn 경과, 또는 60초 미만 남음)면 AUTH401_4이고 다시 로그인해야 한다. "
+              + "재발급해도 세션 절대 만료 시각은 미뤄지지 않는다.")
   public ApiResponse<AuthResDTO.Tokens> refresh(@Valid @RequestBody AuthReqDTO.Refresh request) {
     return ApiResponse.onSuccess(authService.refresh(request));
   }

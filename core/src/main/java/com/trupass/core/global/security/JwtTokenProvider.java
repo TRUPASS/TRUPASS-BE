@@ -31,15 +31,16 @@ import org.springframework.stereotype.Component;
 public class JwtTokenProvider {
   private static final int MIN_SECRET_BYTES = 32;
 
+  /** 세션 시작 시각(epoch 초). OpenID Connect의 {@code auth_time}과 같은 뜻이다. */
+  static final String AUTH_TIME_CLAIM = "auth_time";
+
   private final JwtEncoder encoder;
   private final NimbusJwtDecoder decoder;
   private final TrupassProperties.Jwt jwtProperties;
-  private final Clock clock;
 
   public JwtTokenProvider(
       TrupassProperties properties, Clock clock, AccessTokenRevocationStore revocationStore) {
     this.jwtProperties = properties.auth().jwt();
-    this.clock = clock;
     SecretKey key = secretKey(effectiveSecret(jwtProperties));
     this.encoder = NimbusJwtEncoder.withSecretKey(key).algorithm(MacAlgorithm.HS256).build();
     this.decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
@@ -72,14 +73,20 @@ public class JwtTokenProvider {
     return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
   }
 
-  public String createAccessToken(Long userId) {
-    Instant now = clock.instant();
+  /**
+   * access token을 만든다. 만료({@code exp})는 {@code now + access-token-ttl}과 세션 끝 중 이른 쪽이라 세션 끝을 넘지 않는다.
+   * {@code auth_time}에는 세션이 시작된(로그인한) 시각을 epoch 초로 넣는다.
+   *
+   * @param now 발급 시각({@code iat}). refresh token과 같은 시각을 쓰도록 부르는 쪽이 넘긴다.
+   */
+  public String createAccessToken(Long userId, Instant now, Instant sessionStartedAt) {
     JwtClaimsSet claims =
         JwtClaimsSet.builder()
             .issuer(jwtProperties.issuer())
             .subject(String.valueOf(userId))
             .issuedAt(now)
-            .expiresAt(now.plus(jwtProperties.accessTokenTtl()))
+            .expiresAt(jwtProperties.accessTokenExpiresAt(now, sessionStartedAt))
+            .claim(AUTH_TIME_CLAIM, sessionStartedAt.getEpochSecond())
             .build();
     JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
     return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();

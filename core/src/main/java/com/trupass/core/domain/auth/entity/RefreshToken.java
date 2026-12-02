@@ -8,7 +8,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** 발급한 refresh token. 원문은 저장하지 않고 SHA-256 해시만 둔다. 한 번 쓰면 폐기하고 새로 발급한다(rotation). */
+/**
+ * 발급한 refresh token. 원문은 저장하지 않고 SHA-256 해시만 둔다. 한 번 쓰면 폐기하고 새로 발급한다(rotation).
+ *
+ * <p>{@code sessionStartedAt}은 로그인한 시각이고, 교체해도 새 토큰이 그대로 이어받는다. 세션 절대 만료를 이 시각부터 잰다.
+ */
 @Entity
 @Table(name = "refresh_tokens")
 public class RefreshToken {
@@ -33,21 +37,23 @@ public class RefreshToken {
   @Column(name = "revoked_at")
   private Instant revokedAt;
 
+  /** 이 컬럼이 생기기 전이나 이전 버전으로 되돌린 동안 발급된 행은 null이다. {@link #getSessionStartedAt()}으로 읽는다. */
+  @Column(name = "session_started_at")
+  private Instant sessionStartedAt;
+
   protected RefreshToken() {}
 
-  public RefreshToken(Long userId, String tokenHash, Instant expiresAt, Instant now) {
+  public RefreshToken(
+      Long userId, String tokenHash, Instant expiresAt, Instant now, Instant sessionStartedAt) {
     this.userId = userId;
     this.tokenHash = tokenHash;
     this.expiresAt = expiresAt;
     this.createdAt = now;
+    this.sessionStartedAt = sessionStartedAt;
   }
 
   public boolean isRevoked() {
     return revokedAt != null;
-  }
-
-  public boolean isExpired(Instant now) {
-    return !now.isBefore(expiresAt);
   }
 
   public void revoke(Instant now) {
@@ -58,5 +64,18 @@ public class RefreshToken {
 
   public Long getUserId() {
     return userId;
+  }
+
+  public Instant getExpiresAt() {
+    return expiresAt;
+  }
+
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
+
+  /** 세션이 시작된 시각. 값이 없는 옛 행은 발급 시각을 세션 시작으로 본다. */
+  public Instant getSessionStartedAt() {
+    return sessionStartedAt != null ? sessionStartedAt : createdAt;
   }
 }

@@ -163,12 +163,13 @@ payment/
 ```
 FE ── Google Identity Services ──▶ ID 토큰(credential)
 FE ── POST /auth/google {idToken} ──▶ core: Google 공개키로 서명·aud·iss·만료 검증
-                                         → 사용자 찾기/가입 → access token(JWT 30분) + refresh token(14일)
+                                         → 사용자 찾기/가입 → access token(JWT 30분) + refresh token(미사용 3시간, 세션 최대 12시간)
                                          + user(profileCompleted 포함) + newUser
    user.profileCompleted = false → FE 회원 정보 입력(/signup)
 FE ── PUT /users/me/profile {nickname, birthYear, gender, interests, agreements} ──▶ 저장, profileCompleted = true
 FE ── Authorization: Bearer {accessToken} ──▶ 인증이 필요한 API
 FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되거나 동시에 쓰이면 그 사용자 것 전부 폐기)
+                                         수명을 넘겼으면 AUTH401_4 → 다시 로그인
 FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
@@ -176,6 +177,29 @@ FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
 - 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소).
+
+#### 세션 수명
+
+로그인 한 번으로 이어지는 세션은 두 한도 중 먼저 닿는 쪽에서 끝난다(#55). 둘 다 설정값이다.
+
+| 한도 | 설정 (`trupass.auth.jwt.*`) | 기본 | 기준 |
+| --- | --- | --- | --- |
+| 미사용 만료 | `refresh-token-ttl` | 3시간 | 마지막 재발급(또는 로그인) 뒤 다시 재발급하지 않고 지난 시간 |
+| 절대 만료 | `session-max-age` | 12시간 | 로그인한 뒤 지난 시간. 재발급해도 미뤄지지 않는다 |
+
+- `refresh_tokens.session_started_at`이 세션 시작(로그인) 시각이다. 재발급하면 새 토큰이 이 값을 이어받는다. 값이 없는 옛 행은 `created_at`을 세션 시작으로 본다.
+- 발급: refresh token의 `expires_at`은 `min(지금 + refresh-token-ttl, 세션 시작 + session-max-age)`, access token의 `exp`는 `min(지금 + access-token-ttl, 세션 끝)`이다. access token에는 `auth_time`(세션 시작, epoch 초) claim이 들어간다.
+- access token 검증은 `exp`에 시계 오차 60초를 허용한다(Spring Security `JwtTimestampValidator` 기본값, #55 전부터 같다). 그래서 세션 끝에 맞춰 잘린 access token도 세션 절대 만료 뒤 최대 60초까지 API를 통과한다. 재발급은 이 여유 없이 절대 만료 시각에 바로 거절한다.
+- 응답(`tokens`)의 `accessTokenExpiresIn` · `refreshTokenExpiresIn` · `sessionExpiresIn`은 발급 시점에 실제로 남은 초(최소 1)다. `sessionExpiresIn`은 세션 절대 만료까지 남은 시간이다.
+- 재발급 판정(`RefreshTokenService.consume`, 행을 잠근 뒤 이 순서):
+  1. 이미 폐기된 토큰 → 재사용. 그 사용자 것 전부 폐기, `AUTH401_3`.
+  2. 세션 절대 만료가 지났거나 60초 미만 남음(회전 하한) → `AUTH401_4`.
+  3. 미사용 만료: `min(expires_at, created_at + refresh-token-ttl)`이 지남 → `AUTH401_4`.
+- 한도는 저장된 `expires_at`만 믿지 않고 판정할 때 지금 설정으로 다시 계산한다. 그래서 이 기능 전에 발급된 14일짜리 토큰도 새 한도를 따르고, 마이그레이션(V13)은 기존 토큰을 폐기하지 않는다.
+- 만료(`AUTH401_4`)로 거절할 때는 토큰을 폐기하지 않는다. 폐기하면 클라이언트가 같은 토큰으로 다시 시도했을 때 재사용 분기로 들어가 모든 기기가 로그아웃된다. `AUTH401_3`은 모르는 · 폐기된 · 재사용된 토큰에만 쓴다.
+- `refresh-token-ttl` · `session-max-age`가 0 이하면 서버가 뜨지 않는다("0 = 무제한"이 아니다). `session-max-age`는 회전 하한(60초)보다 길어야 한다.
+- 환경 변수로 바꾸려면 `TRUPASS_AUTH_JWT_REFRESH_TOKEN_TTL`, `TRUPASS_AUTH_JWT_SESSION_MAX_AGE`(예: `3h`, `12h`)를 쓴다.
+- 테스트: `SessionLifetimeTest`(시계를 옮겨 가며 실제 DB로), `JwtPropertiesTest`(설정 검증).
 
 #### access token 폐기 (Redis)
 
