@@ -20,6 +20,13 @@ import java.util.Objects;
 /** 저장한 장소 추천을 화면 응답으로 바꾼다. */
 final class PlaceRecommendationMapper {
   static final String PLACE_DATA = "Overture Maps";
+
+  /** 대표 사진 출처({@code photoSource}): 이미지 검색으로 찾아 저장한 사진. */
+  static final String PHOTO_IMAGE_SEARCH = "IMAGE_SEARCH";
+
+  /** 대표 사진 출처({@code photoSource}): 응답을 만들 때 찾은 Google Maps 사진. 화면에 출처를 표시해야 한다. */
+  static final String PHOTO_GOOGLE_MAPS = "GOOGLE_MAPS";
+
   private static final String MAP_SEARCH = "https://www.google.com/maps/search/?api=1&query=";
 
   private PlaceRecommendationMapper() {}
@@ -34,6 +41,19 @@ final class PlaceRecommendationMapper {
       SelectedStay currentStay,
       Double hotelLatitude,
       Double hotelLongitude) {
+    return toResponse(loaded, currentStay, hotelLatitude, hotelLongitude, Map.of());
+  }
+
+  /**
+   * @param mapPhotos 사진이 없는 장소에 채울 지도 서비스 사진(열쇠는 항목 id). 저장하지 않고 이번 응답에만 쓴다({@link
+   *     PlaceMapPhotoFinder}).
+   */
+  static PlaceResDTO.Recommendation toResponse(
+      PlaceRecommendationStore.Loaded loaded,
+      SelectedStay currentStay,
+      Double hotelLatitude,
+      Double hotelLongitude,
+      Map<Long, PlaceMapPhotoFinder.MapPhoto> mapPhotos) {
     PlaceRecommendation r = loaded.recommendation();
     Map<String, List<PlaceResDTO.RecommendedPlace>> placesByGroup = new LinkedHashMap<>();
     int reviewCount = 0;
@@ -50,7 +70,7 @@ final class PlaceRecommendationMapper {
           .forEach(site -> reviewSites.merge(site, 1, Integer::sum));
       placesByGroup
           .computeIfAbsent(item.getGroupKey(), key -> new ArrayList<>())
-          .add(toPlace(item, r.getCityCode(), reviews));
+          .add(toPlace(item, r.getCityCode(), reviews, mapPhotos.get(item.getId())));
     }
     List<PlaceResDTO.RecommendedGroup> groups = new ArrayList<>();
     for (PlaceRecommendationGroup group : loaded.groups()) {
@@ -108,7 +128,34 @@ final class PlaceRecommendationMapper {
 
   static PlaceResDTO.RecommendedPlace toPlace(
       PlaceRecommendationItem item, String cityCode, List<PlaceResDTO.Review> reviews) {
+    return toPlace(item, cityCode, reviews, null);
+  }
+
+  /**
+   * @param mapPhoto 지도 서비스에서 찾은 사진. 저장한 사진(이미지 검색)이 없을 때만 쓴다. 없으면 {@code null}.
+   */
+  static PlaceResDTO.RecommendedPlace toPlace(
+      PlaceRecommendationItem item,
+      String cityCode,
+      List<PlaceResDTO.Review> reviews,
+      PlaceMapPhotoFinder.MapPhoto mapPhoto) {
     String name = item.getNameKo() != null ? item.getNameKo() : item.getName();
+    String mapUrl =
+        mapUrl(
+            item.getName(), cityCode, item.getAddress(), item.getLatitude(), item.getLongitude());
+    String photoUrl = item.getPhotoUrl() != null ? item.getPhotoUrl() : item.getPhotoThumbnailUrl();
+    String photoThumbnailUrl = item.getPhotoThumbnailUrl();
+    String photoPageUrl = item.getPhotoPageUrl();
+    String photoSource = photoUrl != null ? PHOTO_IMAGE_SEARCH : null;
+    String photoAuthor = null;
+    if (photoUrl == null && mapPhoto != null && mapPhoto.photoUrl() != null) {
+      photoUrl = mapPhoto.photoUrl();
+      photoThumbnailUrl = null;
+      // 그 사진의 Google Maps 주소가 없으면 장소의 지도 링크를 출처로 건다.
+      photoPageUrl = mapPhoto.pageUrl() != null ? mapPhoto.pageUrl() : mapUrl;
+      photoSource = PHOTO_GOOGLE_MAPS;
+      photoAuthor = mapPhoto.author();
+    }
     return new PlaceResDTO.RecommendedPlace(
         item.getDisplayNo(),
         name,
@@ -125,13 +172,14 @@ final class PlaceRecommendationMapper {
         WalkTime.minutes(item.getDistanceMeters()),
         WalkTime.walkText(item.getDistanceMeters()),
         item.getWebsite(),
-        mapUrl(
-            item.getName(), cityCode, item.getAddress(), item.getLatitude(), item.getLongitude()),
+        mapUrl,
         item.getAddress(),
         item.getEvidenceNos(),
-        item.getPhotoUrl() != null ? item.getPhotoUrl() : item.getPhotoThumbnailUrl(),
-        item.getPhotoThumbnailUrl(),
-        item.getPhotoPageUrl(),
+        photoUrl,
+        photoThumbnailUrl,
+        photoPageUrl,
+        photoSource,
+        photoAuthor,
         reviews);
   }
 

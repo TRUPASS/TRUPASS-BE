@@ -9,11 +9,15 @@ import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.auth.exception.AuthErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
@@ -66,10 +70,60 @@ class GoogleIdTokenClientTest {
     GoogleAuthClientResDTO.IdToken result =
         client(List.of("other-client", CLIENT_ID)).verifyIdToken(idToken(c -> {}));
 
-    assertThat(result)
-        .isEqualTo(
-            new GoogleAuthClientResDTO.IdToken(
-                "1234567890", "traveler@example.com", true, "여행자", "https://example.com/p.png"));
+    assertThat(result.sub()).isEqualTo("1234567890");
+    assertThat(result.email()).isEqualTo("traveler@example.com");
+    assertThat(result.emailVerified()).isTrue();
+    assertThat(result.name()).isEqualTo("여행자");
+    assertThat(result.picture()).isEqualTo("https://example.com/p.png");
+  }
+
+  @Test
+  void 토큰_식별자는_서명_대상의_SHA256이고_발급_시각이_채워진다() throws Exception {
+    Instant issuedAt = Instant.now().minusSeconds(90).truncatedTo(ChronoUnit.SECONDS);
+    String token = idToken(c -> c.issuedAt(issuedAt));
+
+    GoogleAuthClientResDTO.IdToken result = client(List.of(CLIENT_ID)).verifyIdToken(token);
+
+    String signed = token.substring(0, token.lastIndexOf('.'));
+    String expected =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256")
+                    .digest(signed.getBytes(StandardCharsets.UTF_8)));
+    assertThat(result.tokenId()).isEqualTo(expected).hasSize(64);
+    assertThat(result.issuedAt()).isEqualTo(issuedAt);
+  }
+
+  @Test
+  void 서명만_다른_같은_토큰은_식별자가_같다() {
+    String token = idToken(c -> {});
+    String signed = token.substring(0, token.lastIndexOf('.'));
+
+    assertThat(GoogleIdTokenClient.tokenId(signed + ".AAAA"))
+        .isEqualTo(GoogleIdTokenClient.tokenId(token));
+  }
+
+  /** 검증기는 앞뒤 공백류를 잘라 내고 검증한다. 받아 주면 같은 토큰이 식별자만 바뀌어 "처음 제출된 토큰"으로 다시 통한다. */
+  @Test
+  void 앞뒤에_공백이나_제어_문자가_붙은_토큰은_거부한다() {
+    String token = idToken(c -> {});
+
+    for (String padding : List.of(" ", "\n", "\t\t", "\r\n", "\u0000", "\u000B", "\u00A0")) {
+      assertRejected(padding + token);
+      assertRejected(token + padding);
+    }
+  }
+
+  @Test
+  void 구간_안에_다른_글자가_끼거나_구간_수가_다른_토큰은_거부한다() {
+    String token = idToken(c -> {});
+    int firstDot = token.indexOf('.');
+
+    assertRejected(token.substring(0, firstDot) + " " + token.substring(firstDot));
+    assertRejected(token.substring(0, firstDot) + "=" + token.substring(firstDot));
+    assertRejected(token + ".");
+    assertRejected(token + ".AAAA");
+    assertRejected(token.substring(0, token.lastIndexOf('.')));
   }
 
   @Test

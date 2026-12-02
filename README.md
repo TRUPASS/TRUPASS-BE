@@ -258,8 +258,18 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - main에 머지되면 `docker-publish.yml`이 이미지를 push한 뒤 `deploy` job이 EC2에 SSH로 접속해 `infra/` 파일을 맞추고 `docker compose pull` → `up -d --wait`로 배포한다.
   - repository secrets: `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`(배포 전용 키)
   - 서버에 미리 해 둘 것: `/opt/trupass/.env`(`.env.example`의 운영 키 포함), `docker login ghcr.io`(`read:packages` PAT)
+- **패스키 재확인(#56)을 머지하기 전에:** main에 머지하면 바로 운영에 올라가고 자동 롤백은 없다. 설정이 없어도 서버는 뜨지만 탈퇴 · 결제수단 등록 · 삭제 · 패스키 API가 `PASSKEY503_2`로 닫힌다(로그인 · 검색은 그대로다).
+  1. 운영 서버 `/opt/trupass/.env`에 `TRUPASS_PASSKEY_RP_ID`(예: `trupass.online`)와 `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(예: `https://www.trupass.online`)를 넣는다. RP ID는 한 번 정하면 바꾸기 어렵다. 바꾸면 등록된 패스키를 모두 쓸 수 없게 된다.
+  2. `TRUPASS_PASSKEY_ALLOWED_ORIGINS`의 각 origin이 `TRUPASS_CORS_ALLOWED_ORIGINS`에도 그대로 있는지, 호스트가 RP ID와 같거나 그 하위인지 확인한다.
+  3. `infra/caddy/Caddyfile`(액세스 로그에서 `X-Step-Up-Token` 헤더를 지운다)은 `deploy` job이 서버에 복사하고 `caddy reload`까지 한다. 손으로 배포할 때는 이 파일도 함께 반영한다.
+  4. 배포 뒤 core 로그에 `패스키 설정 확인` INFO 한 줄이 있고 패스키 설정 ERROR가 없는지 본다.
+- **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
+  1. 본인인지 확인한다. 방법은 아직 정하지 않았다(예: 가입한 Google 계정 메일로 온 요청만 받고 며칠 유예를 둔다). 느슨하면 이 절차가 계정 탈취 경로가 된다.
+  2. `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`
+  3. 사용자가 다시 로그인해 10분 안에 첫 패스키를 등록한다.
 - 수동 배포·롤백(EC2에서): `cd /opt/trupass && IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`
   - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 위 수동 배포 명령으로 이전 이미지를 띄운다(`IMAGE_TAG=sha-<이전 커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`). 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다. Google 좌표 캐시를 넣기 전 이미지는 `google_places` 행을 저장도 정리도 하지 않아 30일이 지나도 남으므로, 그런 이미지로 되돌릴 때는 core를 멈춘 같은 때에 `DELETE FROM search_provider_responses WHERE provider='google_places';`도 실행한다.
+  - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
 
 ## CI
 

@@ -3,6 +3,7 @@ package com.trupass.core.global.config;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -24,7 +25,8 @@ public record TrupassProperties(
     @DefaultValue Search search,
     @DefaultValue Places places,
     @DefaultValue Payment payment,
-    @DefaultValue Crypto crypto) {
+    @DefaultValue Crypto crypto,
+    @DefaultValue Passkey passkey) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -269,6 +271,7 @@ public record TrupassProperties(
    * @param selectionTimeout AI 장소 선정(agent) 읽기 타임아웃. 넘으면 규칙 순위로 고른다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 웹 검색·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    * @param reviewTtl 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간. 검색 결과를 오래 두지 않는다.
+   * @param googlePhoto 이미지 검색으로 사진을 못 찾은 장소의 Google Places 사진.
    */
   public record Places(
       @DefaultValue("8s") Duration readTimeout,
@@ -279,7 +282,35 @@ public record TrupassProperties(
       @DefaultValue Tavily tavily,
       @DefaultValue Exa exa,
       @DefaultValue Kakao kakao,
-      @DefaultValue LinkPreview linkPreview) {}
+      @DefaultValue LinkPreview linkPreview,
+      @DefaultValue GooglePhoto googlePhoto) {}
+
+  /**
+   * 이미지 검색으로 대표 사진을 못 찾은 추천 장소의 Google Places 사진. 키와 주소는 {@code trupass.search.google-places} 것을 같이
+   * 쓰고, 키가 비어 있으면 부르지 않는다.
+   *
+   * <p>사진 주소를 받는 호출만 유료다(Place Details Photos). 장소 ID와 사진 목록은 ID만 받는 무료 호출이다. Google 약관상 사진 이름 ·
+   * 주소는 저장하면 안 되어 DB에 쓰지 않고 서버 메모리에만 잠깐 둔다. 오래 저장하는 것은 장소 ID뿐이다.
+   *
+   * @param enabled false면 부르지 않는다.
+   * @param monthlyLimit 한 달(한국 시간)에 사진 주소를 받을 수 있는 횟수. 0 이하면 부르지 않는다.
+   * @param dailyLimit 하루(한국 시간)에 사진 주소를 받을 수 있는 횟수. 이미지 검색이 장애일 때처럼 대상이 한꺼번에 늘어도 월 한도를 하루에 다 쓰지 않게
+   *     한다. 0 이하면 일 한도를 두지 않는다.
+   * @param photoTtl 찾은 사진 주소를 다시 쓰는 시간(서버 메모리). 주소가 오래가지 않아 짧게 둔다.
+   * @param missTtl 사진이 없는 장소를 다시 찾지 않는 시간(서버 메모리).
+   * @param idTtl 찾은 장소 ID(못 찾은 결과 포함)를 다시 쓰는 시간(DB).
+   * @param maxWidthPx 받을 사진의 최대 너비.
+   * @param timeout 한 응답에서 사진을 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 찾은 사진만 준다.
+   */
+  public record GooglePhoto(
+      @DefaultValue("true") boolean enabled,
+      @DefaultValue("900") int monthlyLimit,
+      @DefaultValue("100") int dailyLimit,
+      @DefaultValue("10m") Duration photoTtl,
+      @DefaultValue("6h") Duration missTtl,
+      @DefaultValue("30d") Duration idTtl,
+      @DefaultValue("480") int maxWidthPx,
+      @DefaultValue("3s") Duration timeout) {}
 
   /** 자체 호스팅 SearXNG 주소(예: {@code http://localhost:8888}). 비어 있으면 쓰지 않는다. */
   public record Searxng(@DefaultValue("") String baseUrl) {}
@@ -337,13 +368,60 @@ public record TrupassProperties(
    *
    * <p>{@code localDevSecret}은 local 프로필에만 있는 개발용 키다. {@code secret}이 없거나 빈 값이면 이 값을 쓴다. {@code
    * .env}에 {@code TRUPASS_JWT_SECRET=}처럼 빈 값으로 있어도 로컬에서 뜨게 하려는 것이다.
+   *
+   * <p>세션 수명은 두 한도로 제한한다(#55). 둘 다 0 이하면 서버가 뜨지 않는다("0 = 무제한" 같은 뜻은 없다).
+   *
+   * @param refreshTokenTtl 미사용 만료. 마지막 재발급(또는 로그인) 뒤 이 시간 안에 다시 재발급하지 않으면 세션이 끝난다.
+   * @param sessionMaxAge 절대 만료. 재발급을 계속해도 로그인한 지 이 시간이 지나면 세션이 끝난다. {@link
+   *     #MIN_ROTATION_REMAINING}보다 길어야 한다.
    */
   public record Jwt(
       String secret,
       String localDevSecret,
       @DefaultValue("trupass") String issuer,
       @DefaultValue("30m") Duration accessTokenTtl,
-      @DefaultValue("14d") Duration refreshTokenTtl) {}
+      @DefaultValue("3h") Duration refreshTokenTtl,
+      @DefaultValue("12h") Duration sessionMaxAge) {
+
+    /** 회전 하한. 세션이 이보다 적게 남았으면 재발급하지 않고 세션 만료로 본다(곧 끝날 토큰 쌍을 새로 주지 않는다). */
+    public static final Duration MIN_ROTATION_REMAINING = Duration.ofSeconds(60);
+
+    public Jwt {
+      requirePositive(refreshTokenTtl, "trupass.auth.jwt.refresh-token-ttl");
+      requirePositive(sessionMaxAge, "trupass.auth.jwt.session-max-age");
+      if (sessionMaxAge.compareTo(MIN_ROTATION_REMAINING) <= 0) {
+        throw new IllegalArgumentException(
+            "trupass.auth.jwt.session-max-age must be longer than "
+                + MIN_ROTATION_REMAINING.toSeconds()
+                + "s");
+      }
+    }
+
+    private static void requirePositive(Duration value, String key) {
+      if (value == null || value.isZero() || value.isNegative()) {
+        throw new IllegalArgumentException(key + " must be positive");
+      }
+    }
+
+    /** 세션 절대 만료 시각. */
+    public Instant sessionExpiresAt(Instant sessionStartedAt) {
+      return sessionStartedAt.plus(sessionMaxAge);
+    }
+
+    /** access token 만료 시각. 세션 끝을 넘지 않는다. */
+    public Instant accessTokenExpiresAt(Instant now, Instant sessionStartedAt) {
+      return earlier(now.plus(accessTokenTtl), sessionExpiresAt(sessionStartedAt));
+    }
+
+    /** refresh token 만료 시각(미사용 만료). 세션 끝을 넘지 않는다. */
+    public Instant refreshTokenExpiresAt(Instant now, Instant sessionStartedAt) {
+      return earlier(now.plus(refreshTokenTtl), sessionExpiresAt(sessionStartedAt));
+    }
+
+    private static Instant earlier(Instant a, Instant b) {
+      return a.isBefore(b) ? a : b;
+    }
+  }
 
   /**
    * DB 필드 암호화(결제 토큰 등). {@code encryptionKey}는 base64로 인코딩한 32바이트 AES 키다.
@@ -358,6 +436,52 @@ public record TrupassProperties(
         return encryptionKey;
       }
       return localDevEncryptionKey;
+    }
+  }
+
+  /**
+   * 패스키(WebAuthn) 재확인. {@code rpId} · {@code allowedOrigins}가 맞는지는 여기서 보지 않는다. 비어 있어도 애플리케이션은 떠야
+   * 하고, 대신 {@link PasskeyRelyingParty}가 패스키 기능과 민감 동작을 닫는다.
+   *
+   * @param rpId Relying Party ID. 스킴 · 포트 · 경로 없이 호스트만 적는다
+   * @param rpName 인증기 화면에 보이는 서비스 이름
+   * @param allowedOrigins 패스키를 쓸 수 있는 FE origin. CORS 허용 origin 안에 있어야 한다
+   * @param challengeTtl 등록 · 재확인 challenge 수명
+   * @param stepUpTokenTtl 재확인 토큰 수명
+   * @param recentLoginWindow 로그인 뒤 패스키 없이 첫 패스키를 등록할 수 있는 시간
+   * @param loginTokenMaxAge 로그인에 쓴 Google ID 토큰의 발급 시각이 이보다 오래됐으면 "검증된 최근 로그인"으로 치지 않는다
+   * @param deleteApprovalMinAge 나중에 등록한 패스키가 먼저 등록한 패스키의 삭제를 승인하려면 등록 뒤 이만큼 지나야 한다. 0이면 제약이 없다
+   * @param maxPerUser 한 사용자가 등록할 수 있는 패스키 수
+   */
+  public record Passkey(
+      @DefaultValue("localhost") String rpId,
+      @DefaultValue("Trupass") String rpName,
+      @DefaultValue("http://localhost:5173") List<String> allowedOrigins,
+      @DefaultValue("5m") Duration challengeTtl,
+      @DefaultValue("5m") Duration stepUpTokenTtl,
+      @DefaultValue("10m") Duration recentLoginWindow,
+      @DefaultValue("5m") Duration loginTokenMaxAge,
+      @DefaultValue("72h") Duration deleteApprovalMinAge,
+      @DefaultValue("10") int maxPerUser) {
+
+    public Passkey {
+      requirePositive(challengeTtl, "trupass.passkey.challenge-ttl");
+      requirePositive(stepUpTokenTtl, "trupass.passkey.step-up-token-ttl");
+      requirePositive(recentLoginWindow, "trupass.passkey.recent-login-window");
+      requirePositive(loginTokenMaxAge, "trupass.passkey.login-token-max-age");
+      if (deleteApprovalMinAge == null || deleteApprovalMinAge.isNegative()) {
+        throw new IllegalArgumentException(
+            "trupass.passkey.delete-approval-min-age must not be negative");
+      }
+      if (maxPerUser < 1) {
+        throw new IllegalArgumentException("trupass.passkey.max-per-user must be at least 1");
+      }
+    }
+
+    private static void requirePositive(Duration value, String key) {
+      if (value == null || value.isZero() || value.isNegative()) {
+        throw new IllegalArgumentException(key + " must be positive");
+      }
     }
   }
 }

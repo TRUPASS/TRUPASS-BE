@@ -1,6 +1,7 @@
 package com.trupass.core.domain.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
@@ -98,7 +99,7 @@ class RefreshTokenConcurrencyTest {
               return invocation.callRealMethod();
             })
         .given(jwtTokenProvider)
-        .createAccessToken(anyLong());
+        .createAccessToken(anyLong(), any(), any(), any());
 
     Outcomes outcomes = refreshConcurrently(user.refreshToken());
 

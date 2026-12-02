@@ -56,6 +56,79 @@ class PlaceRecommendationMapperTest {
     assertThat(place.photoPageUrl()).isNull();
   }
 
+  @Test
+  void 사진_출처는_저장한_사진이면_IMAGE_SEARCH이고_사진이_없으면_null이다() {
+    PlaceRecommendationItem item = item();
+    item.changePhoto(null, "https://search1.kakaocdn.net/b", null);
+    PlaceResDTO.RecommendedPlace place = PlaceRecommendationMapper.toPlace(item, "TYO", List.of());
+    assertThat(place.photoSource()).isEqualTo("IMAGE_SEARCH");
+    assertThat(place.photoAuthor()).isNull();
+
+    place = PlaceRecommendationMapper.toPlace(item(), "TYO", List.of());
+    assertThat(place.photoSource()).isNull();
+    assertThat(place.photoAuthor()).isNull();
+  }
+
+  @Test
+  void 사진이_없는_장소에는_Google_Maps_사진을_응답에만_채운다() {
+    PlaceRecommendationItem item = item();
+    PlaceMapPhotoFinder.MapPhoto mapPhoto =
+        new PlaceMapPhotoFinder.MapPhoto(
+            "https://lh3.googleusercontent.com/place-photos/test=s480",
+            "https://www.google.com/maps/place/?photo=test",
+            "Test Author");
+
+    PlaceResDTO.RecommendedPlace place =
+        PlaceRecommendationMapper.toPlace(item, "TYO", List.of(), mapPhoto);
+
+    assertThat(place.photoUrl())
+        .isEqualTo("https://lh3.googleusercontent.com/place-photos/test=s480");
+    assertThat(place.photoThumbnailUrl()).isNull();
+    assertThat(place.photoPageUrl()).isEqualTo("https://www.google.com/maps/place/?photo=test");
+    assertThat(place.photoSource()).isEqualTo("GOOGLE_MAPS");
+    assertThat(place.photoAuthor()).isEqualTo("Test Author");
+    // 저장한 항목에는 쓰지 않는다(Google 약관: 사진 정보는 저장하지 않는다)
+    assertThat(item.getPhotoUrl()).isNull();
+    assertThat(item.getPhotoThumbnailUrl()).isNull();
+    assertThat(item.getPhotoPageUrl()).isNull();
+  }
+
+  @Test
+  void Google_Maps_사진의_주소가_없으면_장소의_지도_링크를_출처로_건다() {
+    PlaceResDTO.RecommendedPlace place =
+        PlaceRecommendationMapper.toPlace(
+            item(),
+            "TYO",
+            List.of(),
+            new PlaceMapPhotoFinder.MapPhoto(
+                "https://lh3.googleusercontent.com/place-photos/test=s480", null, null));
+
+    assertThat(place.photoPageUrl()).isEqualTo(place.mapUrl());
+    assertThat(place.photoSource()).isEqualTo("GOOGLE_MAPS");
+    assertThat(place.photoAuthor()).isNull();
+  }
+
+  @Test
+  void 저장한_사진이_있으면_Google_Maps_사진을_쓰지_않는다() {
+    PlaceRecommendationItem item = item();
+    item.changePhoto(
+        "https://img.example/a.jpg", "https://search1.kakaocdn.net/a", "https://blog.example/a");
+
+    PlaceResDTO.RecommendedPlace place =
+        PlaceRecommendationMapper.toPlace(
+            item,
+            "TYO",
+            List.of(),
+            new PlaceMapPhotoFinder.MapPhoto(
+                "https://lh3.googleusercontent.com/place-photos/test=s480", null, "Test Author"));
+
+    assertThat(place.photoUrl()).isEqualTo("https://img.example/a.jpg");
+    assertThat(place.photoThumbnailUrl()).isEqualTo("https://search1.kakaocdn.net/a");
+    assertThat(place.photoPageUrl()).isEqualTo("https://blog.example/a");
+    assertThat(place.photoSource()).isEqualTo("IMAGE_SEARCH");
+    assertThat(place.photoAuthor()).isNull();
+  }
+
   private static PlaceRecommendationItem item() {
     return new PlaceRecommendationItem(
         1L,

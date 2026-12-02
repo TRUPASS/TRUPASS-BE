@@ -23,8 +23,8 @@ import org.springframework.stereotype.Component;
  *   <li>Google Places({@link PaidProviderPolicies#PURGE_AHEAD})는 다음 실행 전에 만료될 행까지 미리 지운다. 기준은
  *       {@code 지금 - (cache-ttl - 주기)}이고, 주기가 {@code cache-ttl}과 같으면 지금까지 저장한 행을 모두 지운다. 그래서 서버가 떠
  *       있고 제때 돌면 좌표가 30일을 넘겨 남지 않는다. 대신 아직 유효한 행이 최대 한 주기 일찍 사라질 수 있다(다시 부르게 될 뿐 지난 응답을 돌려주지는 않는다).
- *   <li>나머지 공급사(Ignav, SerpApi)는 이미 만료된 행({@code 지금 - cache-ttl})만 지운다. 유효한 행은 일찍 지우지 않는다. 대신 지난 행이
- *       최대 한 주기 더 남을 수 있다(조회는 지난 행을 쓰지 않는다).
+ *   <li>나머지 공급사(Ignav, SerpApi, 추천 장소의 Google 장소 ID)는 이미 만료된 행({@code 지금 - cache-ttl})만 지운다. 유효한 행은
+ *       일찍 지우지 않는다. 대신 지난 행이 최대 한 주기 더 남을 수 있다(조회는 지난 행을 쓰지 않는다).
  *   <li>주기는 Google Places {@code cache-ttl}(기본 30일) 이하여야 한다. 더 길면 한 실행 직후 저장한 좌표가 다음 실행까지 유효기간을 넘겨
  *       남으므로 서버가 뜨지 않는다. 다른 공급사 {@code cache-ttl}보다 길어도 서버는 뜬다.
  *   <li>서버가 꺼져 있거나 뜬 뒤 {@link #INITIAL_DELAY}(1분)를 못 버티고 다시 뜨기를 되풀이하면 이 작업은 돌지 않고, 저장할 때의 정리(새로

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -13,6 +14,8 @@ import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.PlaceRecommendation;
+import com.trupass.core.domain.place.entity.PlaceRecommendationGroup;
+import com.trupass.core.domain.place.entity.PlaceRecommendationItem;
 import com.trupass.core.domain.place.entity.enums.PlaceSelectedBy;
 import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
@@ -34,6 +37,7 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -42,6 +46,11 @@ class PlaceRecommendationServiceTest {
   private static final Instant NOW = Instant.parse("2026-11-30T03:00:00Z");
   private static final SelectedStay STAY =
       new SelectedStay(1L, 1, 10L, "TYO", "미술관", 100L, "우에노 스테이 인", 35.7126, 139.7792, null);
+  private static final PlaceMapPhotoFinder.MapPhoto MAP_PHOTO =
+      new PlaceMapPhotoFinder.MapPhoto(
+          "https://lh3.googleusercontent.com/place-photos/test=s480",
+          "https://www.google.com/maps/place/?photo=test",
+          "Test Author");
 
   private final SelectedStayFinder finder = mock(SelectedStayFinder.class);
   private final StayGeocoder geocoder = mock(StayGeocoder.class);
@@ -50,6 +59,7 @@ class PlaceRecommendationServiceTest {
   private final PlaceRecommendationLock lock = mock(PlaceRecommendationLock.class);
   private final PlaceRateLimiter rateLimiter = mock(PlaceRateLimiter.class);
   private final PlaceReviewFinder reviewFinder = mock(PlaceReviewFinder.class);
+  private final PlaceMapPhotoFinder mapPhotoFinder = mock(PlaceMapPhotoFinder.class);
   private final PlaceRecommendationService service =
       new PlaceRecommendationService(
           finder,
@@ -59,6 +69,7 @@ class PlaceRecommendationServiceTest {
           lock,
           rateLimiter,
           reviewFinder,
+          mapPhotoFinder,
           new CityCatalog(),
           Clock.fixed(NOW, ZoneOffset.UTC),
           properties());
@@ -295,6 +306,72 @@ class PlaceRecommendationServiceTest {
   }
 
   @Test
+  void 새_추천은_잠금을_푼_뒤에_Google_Maps_사진을_찾아_응답에만_채운다() {
+    PlaceRecommendationStore.Loaded saved = loadedWithItem();
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(saved);
+    given(mapPhotoFinder.find(saved)).willReturn(Map.of(5L, MAP_PHOTO));
+
+    PlaceResDTO.Recommendation response = service.recommend(7L, 1L, 1, null);
+
+    // 사진 조회(외부 호출, 최대 3초)가 같은 버전의 다른 요청을 막지 않게 잠금을 먼저 푼다
+    InOrder order = inOrder(store, lock, mapPhotoFinder);
+    order.verify(store).save(eq(STAY), any(), any(), any(), any());
+    order.verify(lock).unlock(held);
+    order.verify(mapPhotoFinder).find(saved);
+    PlaceResDTO.RecommendedPlace place = response.groups().getFirst().places().getFirst();
+    assertThat(place.photoUrl()).isEqualTo(MAP_PHOTO.photoUrl());
+    assertThat(place.photoThumbnailUrl()).isNull();
+    assertThat(place.photoPageUrl()).isEqualTo(MAP_PHOTO.pageUrl());
+    assertThat(place.photoSource()).isEqualTo("GOOGLE_MAPS");
+    assertThat(place.photoAuthor()).isEqualTo("Test Author");
+    // 저장한 항목에는 쓰지 않는다
+    assertThat(saved.items().getFirst().getPhotoUrl()).isNull();
+    assertThat(saved.items().getFirst().getPhotoPageUrl()).isNull();
+  }
+
+  @Test
+  void 추천_저장에_실패하면_사진을_찾지_않는다() {
+    given(store.save(eq(STAY), any(), any(), any(), any()))
+        .willThrow(collision())
+        .willThrow(collision());
+
+    assertThatThrownBy(() -> service.recommend(7L, 1L, 1, null))
+        .isInstanceOf(GeneralException.class);
+
+    verify(mapPhotoFinder, never()).find(any());
+  }
+
+  @Test
+  void 저장한_추천을_볼_때도_Google_Maps_사진을_찾아_응답에만_채운다() {
+    PlaceRecommendationStore.Loaded saved = loadedWithItem();
+    given(store.latest(10L)).willReturn(Optional.of(saved));
+    given(mapPhotoFinder.find(saved)).willReturn(Map.of(5L, MAP_PHOTO));
+
+    PlaceResDTO.Recommendation response = service.latest(7L, 1L, 1);
+
+    PlaceResDTO.RecommendedPlace place = response.groups().getFirst().places().getFirst();
+    assertThat(place.photoUrl()).isEqualTo(MAP_PHOTO.photoUrl());
+    assertThat(place.photoSource()).isEqualTo("GOOGLE_MAPS");
+    assertThat(place.photoAuthor()).isEqualTo("Test Author");
+    assertThat(saved.items().getFirst().getPhotoUrl()).isNull();
+    verify(mapPhotoFinder, times(1)).find(saved);
+  }
+
+  @Test
+  void 사진을_못_찾으면_사진_없이_그대로_응답한다() {
+    PlaceRecommendationStore.Loaded saved = loadedWithItem();
+    given(store.latest(10L)).willReturn(Optional.of(saved));
+    given(mapPhotoFinder.find(saved)).willReturn(Map.of());
+
+    PlaceResDTO.RecommendedPlace place =
+        service.latest(7L, 1L, 1).groups().getFirst().places().getFirst();
+
+    assertThat(place.photoUrl()).isNull();
+    assertThat(place.photoSource()).isNull();
+    assertThat(place.photoAuthor()).isNull();
+  }
+
+  @Test
   void 번호_충돌은_제약_이름으로_가린다() {
     assertThat(PlaceRecommendationStore.isNumberCollision(collision())).isTrue();
     // JDBC 번역기가 붙어 DuplicateKeyException으로 와도 SQLState와 메시지로 가린다
@@ -367,6 +444,37 @@ class PlaceRecommendationServiceTest {
     return loaded(NOW.plus(Duration.ofDays(1)), 35.7126, 139.7792);
   }
 
+  /** 사진이 없는 장소 하나(항목 id 5)가 든 추천. */
+  private static PlaceRecommendationStore.Loaded loadedWithItem() {
+    PlaceRecommendationItem item =
+        new PlaceRecommendationItem(
+            99L,
+            "sight",
+            1,
+            1L,
+            "r-1",
+            "国立西洋美術館",
+            "국립서양미술관",
+            null,
+            "미술관",
+            "이유",
+            null,
+            "art_museum",
+            35.7154,
+            139.7758,
+            437,
+            null,
+            null,
+            List.of());
+    org.springframework.test.util.ReflectionTestUtils.setField(item, "id", 5L);
+    return new PlaceRecommendationStore.Loaded(
+        recommendation(NOW.plus(Duration.ofDays(1))),
+        List.of(new PlaceRecommendationGroup(99L, "sight", 1, "볼거리", null, 1_000)),
+        List.of(item),
+        List.of(),
+        Map.of());
+  }
+
   private static PlaceRecommendationStore.Loaded loaded(
       Instant reviewsExpireAt, Double latitude, Double longitude) {
     return new PlaceRecommendationStore.Loaded(
@@ -428,7 +536,9 @@ class PlaceRecommendationServiceTest {
             null,
             null,
             null,
+            null,
             null),
+        null,
         null,
         null);
   }
