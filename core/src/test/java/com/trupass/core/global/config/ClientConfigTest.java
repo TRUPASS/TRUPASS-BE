@@ -16,8 +16,11 @@ import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
+import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
+import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
+import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClient;
@@ -34,10 +37,12 @@ import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -303,6 +308,139 @@ class ClientConfigTest {
         .withPropertyValues(
             "trupass.search.ignav.enabled=true", "trupass.search.ignav.api-key=test-key")
         .run(context -> assertThat(context.getStartupFailure()).isNotNull());
+  }
+
+  @Test
+  void 장소_사진은_Google_Places_키가_없으면_저장소_없이도_뜨고_꺼져_있다() {
+    runner.run(context -> {
+      assertThat(context).hasNotFailed();
+      PlaceMapPhotoClient client = context.getBean(PlaceMapPhotoClient.class);
+      assertThat(client).isInstanceOf(GooglePlacePhotoClient.class);
+      assertThat(client.enabled()).isFalse();
+    });
+  }
+
+  @Test
+  void 장소_사진을_끄거나_월_한도가_0이면_키가_있어도_꺼져_있다() {
+    SearchProviderCallRepository repo = mock(SearchProviderCallRepository.class);
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.google-places.api-key=test-key",
+            "trupass.places.google-photo.enabled=false")
+        .run(context -> {
+          PlaceMapPhotoClient client = context.getBean(PlaceMapPhotoClient.class);
+          assertThat(client).isInstanceOf(GooglePlacePhotoClient.class);
+          assertThat(client.enabled()).isFalse();
+        });
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.google-places.api-key=test-key",
+            "trupass.places.google-photo.monthly-limit=0")
+        .run(context -> assertThat(context.getBean(PlaceMapPhotoClient.class).enabled()).isFalse());
+  }
+
+  @Test
+  void 장소_사진은_키가_있으면_장소_ID_캐시와_사진_월_한도로_감싼다() {
+    SearchProviderCallRepository repo = mock(SearchProviderCallRepository.class);
+    runner
+        .withBean(SearchProviderCallRepository.class, () -> repo)
+        .withPropertyValues(
+            "trupass.search.google-places.api-key=test-key",
+            "trupass.search.google-places.base-url=https://places.test")
+        .run(context -> {
+          PlaceMapPhotoClient client = context.getBean(PlaceMapPhotoClient.class);
+          assertThat(client).isInstanceOf(PaidPlaceMapPhotoClient.class);
+          assertThat(client.enabled()).isTrue();
+          // 저장소(mock)가 한도를 주지 않아 둘 다 공급사를 부르지 않고 던진다. 어떤 정책으로 물었는지만 본다.
+          assertThatThrownBy(() -> client.placeId("国立西洋美術館", 35.7154, 139.7758))
+              .isInstanceOf(GeneralException.class);
+          assertThatThrownBy(() -> client.photoUri("places/ChIJtest/photos/AbCd", 480))
+              .isInstanceOf(GeneralException.class);
+        });
+
+    ArgumentCaptor<SearchProviderCallRepository.Policy> policy =
+        ArgumentCaptor.forClass(SearchProviderCallRepository.Policy.class);
+    verify(repo, org.mockito.Mockito.times(2)).reserve(policy.capture());
+    assertThat(policy.getAllValues())
+        .containsExactly(
+            new SearchProviderCallRepository.Policy(
+                "google_place_ids",
+                Duration.ofDays(30),
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE),
+            new SearchProviderCallRepository.Policy(
+                "google_place_photos",
+                Duration.ofDays(1),
+                Integer.MAX_VALUE,
+                900,
+                100,
+                Integer.MAX_VALUE));
+  }
+
+  @Test
+  void 장소_사진을_켰는데_저장소가_없으면_뜨지_않는다() {
+    // 같은 키를 쓰는 숙소 위치 검색 bean도 저장소가 없으면 실패한다. 컨텍스트 실패만 보면 어느 bean 때문인지 알 수 없어 이 bean만 따로 만든다.
+    new ApplicationContextRunner()
+        .withUserConfiguration(PropertiesConfig.class, ClockConfig.class)
+        .withPropertyValues("trupass.search.google-places.api-key=test-key")
+        .run(context -> {
+          assertThat(context).doesNotHaveBean(SearchProviderCallRepository.class);
+          assertThatThrownBy(() ->
+                  new ClientConfig()
+                      .placeMapPhotoClient(
+                          context.getBean(TrupassProperties.class),
+                          RestClient.builder(),
+                          context.getBeanProvider(SearchProviderCallRepository.class),
+                          context.getBean(Clock.class)))
+              .isInstanceOf(NoSuchBeanDefinitionException.class);
+        });
+  }
+
+  @Test
+  void 장소_사진을_껐으면_키가_있어도_저장소를_찾지_않는다() {
+    new ApplicationContextRunner()
+        .withUserConfiguration(PropertiesConfig.class, ClockConfig.class)
+        .withPropertyValues(
+            "trupass.search.google-places.api-key=test-key",
+            "trupass.places.google-photo.enabled=false")
+        .run(context -> {
+          PlaceMapPhotoClient client =
+              new ClientConfig()
+                  .placeMapPhotoClient(
+                      context.getBean(TrupassProperties.class),
+                      RestClient.builder(),
+                      context.getBeanProvider(SearchProviderCallRepository.class),
+                      context.getBean(Clock.class));
+          assertThat(client).isInstanceOf(GooglePlacePhotoClient.class);
+          assertThat(client.enabled()).isFalse();
+        });
+  }
+
+  @Test
+  void 장소_사진_한도는_월과_일을_함께_걸고_일_한도가_0_이하면_두지_않는다() {
+    new ApplicationContextRunner()
+        .withUserConfiguration(PropertiesConfig.class, ClockConfig.class)
+        .run(context -> {
+          SearchProviderCallRepository.Policy policy =
+              PaidProviderPolicies.googlePlacePhotos(
+                  context.getBean(TrupassProperties.class).places().googlePhoto());
+          assertThat(policy.provider()).isEqualTo("google_place_photos");
+          assertThat(policy.monthlyLimit()).isEqualTo(900);
+          assertThat(policy.dailyLimit()).isEqualTo(100);
+        });
+    new ApplicationContextRunner()
+        .withUserConfiguration(PropertiesConfig.class, ClockConfig.class)
+        .withPropertyValues("trupass.places.google-photo.daily-limit=0")
+        .run(context ->
+            assertThat(
+                    PaidProviderPolicies.googlePlacePhotos(
+                            context.getBean(TrupassProperties.class).places().googlePhoto())
+                        .dailyLimit())
+                .isEqualTo(Integer.MAX_VALUE));
   }
 
   @Test

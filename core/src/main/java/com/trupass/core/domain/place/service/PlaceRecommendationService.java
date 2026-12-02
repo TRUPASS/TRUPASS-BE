@@ -32,6 +32,8 @@ import org.springframework.stereotype.Service;
  * <ul>
  *   <li>{@link #recommend}: 새로 찾는다. 장소 화면의 수정 요청은 앞서 보낸 수정 요청에 이어 붙여 적용한다(항공·숙소 선택은 그대로다).
  *   <li>{@link #latest}: 가장 최근 추천을 읽는다. 표시 전용 후기는 다시 찾을 시각이 지났으면 다시 찾는다.
+ *   <li>두 응답 모두, 이미지 검색으로 사진을 못 찾은 장소는 응답을 만들 때 Google Maps 사진을 찾아 싣는다({@link
+ *       PlaceMapPhotoFinder}). 그 사진은 저장하지 않는다.
  * </ul>
  *
  * <p>이 클래스는 트랜잭션을 열지 않는다. 숙소 읽기 · 저장은 각자 짧은 트랜잭션이고, 웹 검색 · AI · 후기 검색은 그 밖에서 한다(규칙 6).
@@ -53,6 +55,7 @@ public class PlaceRecommendationService {
   private final PlaceRecommendationLock lock;
   private final PlaceRateLimiter rateLimiter;
   private final PlaceReviewFinder reviewFinder;
+  private final PlaceMapPhotoFinder mapPhotoFinder;
   private final CityCatalog cityCatalog;
   private final Clock clock;
   private final Duration reviewTtl;
@@ -65,6 +68,7 @@ public class PlaceRecommendationService {
       PlaceRecommendationLock lock,
       PlaceRateLimiter rateLimiter,
       PlaceReviewFinder reviewFinder,
+      PlaceMapPhotoFinder mapPhotoFinder,
       CityCatalog cityCatalog,
       Clock clock,
       TrupassProperties properties) {
@@ -75,6 +79,7 @@ public class PlaceRecommendationService {
     this.lock = lock;
     this.rateLimiter = rateLimiter;
     this.reviewFinder = reviewFinder;
+    this.mapPhotoFinder = mapPhotoFinder;
     this.cityCatalog = cityCatalog;
     this.clock = clock;
     this.reviewTtl = properties.places().reviewTtl();
@@ -99,8 +104,10 @@ public class PlaceRecommendationService {
     PlaceRecommendationLock.Held held =
         lock.tryLock(found.searchVersionId())
             .orElseThrow(() -> new GeneralException(PlaceErrorCode.RECOMMENDATION_CONFLICT));
+    SelectedStay stay;
+    PlaceRecommendationStore.Loaded saved;
     try {
-      SelectedStay stay =
+      stay =
           found.latitude() == null || found.longitude() == null ? stayGeocoder.fill(found) : found;
       if (stay.latitude() == null || stay.longitude() == null) {
         throw new GeneralException(PlaceErrorCode.STAY_LOCATION_MISSING);
@@ -132,11 +139,13 @@ public class PlaceRecommendationService {
                   true,
                   true));
       // 스냅샷에는 공급사가 준 좌표만 적는다(found). Google Places로 찾은 좌표는 이번 응답과 장소 검색에만 쓴다.
-      PlaceRecommendationStore.Loaded saved = save(found, revision, result);
-      return PlaceRecommendationMapper.toResponse(saved, stay, stay.latitude(), stay.longitude());
+      saved = save(found, revision, result);
     } finally {
       lock.unlock(held);
     }
+    // 사진이 없는 장소의 Google 사진은 잠금을 푼 뒤에 찾는다(잠금을 쥔 채 외부 호출 시간을 늘리지 않는다). 저장하지 않고 이번 응답에만 싣는다.
+    return PlaceRecommendationMapper.toResponse(
+        saved, stay, stay.latitude(), stay.longitude(), mapPhotoFinder.find(saved));
   }
 
   /**
@@ -203,7 +212,8 @@ public class PlaceRecommendationService {
       latitude = located.map(SearchClientResDTO.StayLocation::latitude).orElse(null);
       longitude = located.map(SearchClientResDTO.StayLocation::longitude).orElse(null);
     }
-    return PlaceRecommendationMapper.toResponse(loaded, currentStay, latitude, longitude);
+    return PlaceRecommendationMapper.toResponse(
+        loaded, currentStay, latitude, longitude, mapPhotoFinder.find(loaded));
   }
 
   /** 다시 찾을 시각: 모두 찾았으면 {@code review-ttl} 뒤, 실패한 장소가 있으면 {@link #REVIEW_RETRY_AFTER} 뒤(더 짧은 쪽). */

@@ -68,7 +68,7 @@ class SearchProviderResponseCleanerTest {
   }
 
   @Test
-  void 기본_설정이면_세_공급사를_지우고_Google_Places만_미리_지운다() {
+  void 기본_설정이면_네_공급사를_지우고_Google_Places만_미리_지운다() {
     SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
 
     // Google Places 키가 비어 있어도 같다
@@ -77,7 +77,28 @@ class SearchProviderResponseCleanerTest {
     verify(repository).deleteExpiring(provider("google_places"), eq(INTERVAL));
     verify(repository).deleteExpiring(provider("ignav"), eq(Duration.ZERO));
     verify(repository).deleteExpiring(provider("serpapi"), eq(Duration.ZERO));
-    verify(repository, times(3)).deleteExpiring(any(Policy.class), any(Duration.class));
+    // 추천 장소의 Google 장소 ID 캐시(30일). 장소 ID는 오래 두어도 되어 만료된 행만 지운다
+    verify(repository).deleteExpiring(provider("google_place_ids"), eq(Duration.ZERO));
+    verify(repository, times(4)).deleteExpiring(any(Policy.class), any(Duration.class));
+  }
+
+  @Test
+  void 사진_주소_한도는_응답을_저장하지_않아_정리_대상이_아니고_장소_ID_유효기간은_설정을_따른다() {
+    SearchProviderCallRepository repository = mock(SearchProviderCallRepository.class);
+
+    new SearchProviderResponseCleaner(
+            repository, properties(Map.of("trupass.places.google-photo.id-ttl", "7d")))
+        .purgeExpired();
+
+    verify(repository)
+        .deleteExpiring(
+            argThat(policy ->
+                policy != null
+                    && policy.provider().equals("google_place_ids")
+                    && policy.cacheTtl().equals(Duration.ofDays(7))),
+            eq(Duration.ZERO));
+    verify(repository, org.mockito.Mockito.never())
+        .deleteExpiring(provider("google_place_photos"), any(Duration.class));
   }
 
   @Test

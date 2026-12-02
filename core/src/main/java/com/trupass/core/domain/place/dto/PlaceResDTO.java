@@ -225,9 +225,15 @@ public final class PlaceResDTO {
    * @param distance "450m"(직선거리).
    * @param mapUrl 구글 지도 검색 링크.
    * @param evidenceNos 이 장소가 나온 웹 근거 번호({@code sources}).
-   * @param photoUrl 대표 사진(표시 전용, 이미지 검색). 원본이 https가 아니면 썸네일이다. 없으면 {@code null}.
-   * @param photoThumbnailUrl 대표 사진 썸네일(https). 없으면 {@code null}.
-   * @param photoPageUrl 대표 사진이 실린 문서(출처 링크). 없으면 {@code null}.
+   * @param photoUrl 대표 사진(표시 전용). 이미지 검색으로 찾은 사진이고, 못 찾았으면 Google Maps 사진이다({@code photoSource}).
+   *     이미지 검색 사진은 원본이 https가 아니면 썸네일이다. 없으면 {@code null}.
+   * @param photoThumbnailUrl 대표 사진 썸네일(https). 없거나 Google Maps 사진이면 {@code null}.
+   * @param photoPageUrl 대표 사진이 실린 문서(출처 링크). Google Maps 사진이면 Google Maps의 그 사진 주소다. 없으면 {@code
+   *     null}.
+   * @param photoSource 대표 사진 출처. {@code IMAGE_SEARCH}(이미지 검색) | {@code GOOGLE_MAPS}(Google Maps).
+   *     사진이 없으면 {@code null}. {@code GOOGLE_MAPS}면 화면에 "Google Maps" 출처를 함께 보여야 한다. Google Maps 사진은
+   *     저장하지 않고 응답마다 찾으므로 같은 추천이라도 있다가 없을 수 있다.
+   * @param photoAuthor Google Maps 사진을 올린 사람 이름(출처와 함께 표시한다). 이미지 검색 사진이거나 없으면 {@code null}.
    * @param reviews 웹 검색으로 찾은 후기(표시 전용). 없으면 빈 배열.
    */
   public record RecommendedPlace(
@@ -252,6 +258,14 @@ public final class PlaceResDTO {
       @Schema(nullable = true) String photoUrl,
       @Schema(nullable = true) String photoThumbnailUrl,
       @Schema(nullable = true) String photoPageUrl,
+      @Schema(
+              nullable = true,
+              allowableValues = {"IMAGE_SEARCH", "GOOGLE_MAPS"},
+              description =
+                  "대표 사진 출처. GOOGLE_MAPS면 화면에 \"Google Maps\" 출처를 함께 표시해야 한다. 사진이 없으면 null.")
+          String photoSource,
+      @Schema(nullable = true, description = "Google Maps 사진을 올린 사람 이름. 이미지 검색 사진이거나 없으면 null.")
+          String photoAuthor,
       List<Review> reviews) {}
 
   /**
