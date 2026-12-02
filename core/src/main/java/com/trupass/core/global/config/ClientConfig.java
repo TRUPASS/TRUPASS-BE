@@ -8,6 +8,8 @@ import com.trupass.core.domain.mandate.client.s3.S3AuditClient;
 import com.trupass.core.domain.merchant.client.MerchantClient;
 import com.trupass.core.domain.merchant.client.duffel.DuffelMerchantClient;
 import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
+import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
+import com.trupass.core.domain.passkey.client.webauthn4j.Webauthn4jVerifier;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
@@ -88,6 +90,8 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.search.google-places.api-key}가 있으면 좌표가 없는 숙소 위치를 Google Places(유료)로 찾는다. 같은
  *       검색어는 캐시하고 월 한도를 넘으면 부르지 않는다. 없으면 부르지 않는다.
  *   <li>{@code trupass.search.mofa.service-key}가 있으면 목적지 여행경보·무비자 표식을 외교부 공공데이터로 채운다. 없으면 부르지 않는다.
+ *   <li>{@code trupass.passkey.rp-id}와 허용 origin이 맞으면 패스키 응답을 webauthn4j로 검증한다. 없거나 틀리면 서버는 뜨지만 패스키
+ *       API와 민감 동작이 {@code PASSKEY503_2}로 닫힌다.
  * </ul>
  *
  * <p>추가 공급사는 약관상 상업적 이용에 제한이 있어 기본으로 꺼 둔다. 켜면 기본 공급사와 동시에 부르고 결과를 합친다. 한 곳이 실패해도 나머지 결과로 진행한다.
@@ -438,5 +442,28 @@ public class ClientConfig {
         properties.auth().google().clientIds(),
         properties.http().connectTimeout(),
         properties.http().readTimeout());
+  }
+
+  /**
+   * 패스키 Relying Party 설정을 한 번 풀어 둔다. 설정이 없거나 틀려도 서버는 뜬다. 그때는 패스키 API와 민감 동작이 {@code PASSKEY503_2}로
+   * 닫힌다.
+   */
+  @Bean
+  PasskeyRelyingParty passkeyRelyingParty(TrupassProperties properties) {
+    PasskeyRelyingParty relyingParty =
+        PasskeyRelyingParty.resolve(properties.passkey(), properties.cors().origins());
+    if (relyingParty.isConfigured()) {
+      log.info("패스키 설정 확인 rpId={}, origins={}", relyingParty.rpId(), relyingParty.origins());
+    } else {
+      log.error(
+          "패스키 설정이 없거나 잘못됐다. 패스키 API 와 민감 동작(탈퇴 · 결제수단 변경)을 닫는다(PASSKEY503_2). 이유: {}",
+          relyingParty.problems());
+    }
+    return relyingParty;
+  }
+
+  @Bean
+  WebAuthnVerifier webAuthnVerifier(PasskeyRelyingParty relyingParty) {
+    return new Webauthn4jVerifier(relyingParty);
   }
 }

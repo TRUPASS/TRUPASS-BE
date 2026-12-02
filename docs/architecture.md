@@ -176,7 +176,7 @@ FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 
 - 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
-- 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소).
+- 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소). 패스키 재확인은 `TRUPASS_PASSKEY_RP_ID`(스킴 · 포트 · 경로 없는 호스트), `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(패스키를 받을 FE origin. CORS 허용 origin에도 있어야 하고 호스트가 RP ID와 같거나 그 하위여야 한다). 없으면 탈퇴 · 결제수단 변경 · 패스키 API가 `PASSKEY503_2`다.
 
 #### 세션 수명
 
@@ -188,7 +188,8 @@ FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 
 | 절대 만료 | `session-max-age` | 12시간 | 로그인한 뒤 지난 시간. 재발급해도 미뤄지지 않는다 |
 
 - `refresh_tokens.session_started_at`이 세션 시작(로그인) 시각이다. 재발급하면 새 토큰이 이 값을 이어받는다. 값이 없는 옛 행은 `created_at`을 세션 시작으로 본다.
-- 발급: refresh token의 `expires_at`은 `min(지금 + refresh-token-ttl, 세션 시작 + session-max-age)`, access token의 `exp`는 `min(지금 + access-token-ttl, 세션 끝)`이다. access token에는 `auth_time`(세션 시작, epoch 초) claim이 들어간다.
+- `refresh_tokens.session_id`가 세션 식별자다. 로그인할 때마다 난수 16바이트(base64url 22자)로 새로 만들고, 재발급하면 새 토큰이 이어받는다. 값이 없는 옛 행은 재발급할 때 새 식별자를 받는다.
+- 발급: refresh token의 `expires_at`은 `min(지금 + refresh-token-ttl, 세션 시작 + session-max-age)`, access token의 `exp`는 `min(지금 + access-token-ttl, 세션 끝)`이다. access token에는 `auth_time`(세션 시작, epoch 초)과 `sid`(세션 식별자) claim이 들어간다. "같은 세션인가"는 `sid`로만 가린다(`auth_time`은 초 단위라 같은 초에 한 두 로그인이 같은 값을 갖는다). `auth_time`은 세션이 얼마나 오래됐는지 잴 때만 쓴다.
 - 미사용 만료는 재발급(refresh token)에만 걸린다. 이미 발급된 access token은 폐기되지 않는 한 자기 `exp`까지 쓸 수 있다. 기본값에서는 access token(30분)이 refresh token(3시간)보다 먼저 끝나 차이가 없고, `refresh-token-ttl`을 `access-token-ttl`보다 짧게 잡을 때만 미사용 만료 뒤에도 access token이 남는다.
 - access token 검증은 `exp`에 시계 오차 60초를 허용한다(Spring Security `JwtTimestampValidator` 기본값, #55 전부터 같다). 그래서 세션 끝에 맞춰 잘린 access token도 세션 절대 만료 뒤 최대 60초까지 API를 통과한다. 재발급은 이 여유 없이 절대 만료 시각에 바로 거절한다.
 - 응답(`tokens`)의 `accessTokenExpiresIn` · `refreshTokenExpiresIn` · `sessionExpiresIn`은 발급 시점에 실제로 남은 초(최소 1)다. `sessionExpiresIn`은 세션 절대 만료까지 남은 시간이다.

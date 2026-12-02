@@ -75,16 +75,20 @@ class JwtTokenProviderTest {
   }
 
   @Test
-  void access_token은_access_token_ttl만큼_가고_auth_time에_세션_시작_시각을_담는다() {
+  void access_token은_access_token_ttl만큼_가고_세션_시작_시각과_세션_식별자를_담는다() {
     JwtTokenProvider provider = provider(jwt(SECRET, null), Clock.fixed(NOW, ZoneOffset.UTC));
     Instant sessionStartedAt = NOW.minus(Duration.ofHours(2));
 
-    Jwt token = provider.decoder().decode(provider.createAccessToken(7L, NOW, sessionStartedAt));
+    Jwt token =
+        provider
+            .decoder()
+            .decode(provider.createAccessToken(7L, NOW, sessionStartedAt, "session-a"));
 
     assertThat(token.getSubject()).isEqualTo("7");
     assertThat(token.getIssuedAt()).isEqualTo(NOW);
     assertThat(token.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
     assertThat(token.<Long>getClaim("auth_time")).isEqualTo(sessionStartedAt.getEpochSecond());
+    assertThat(token.<String>getClaim("sid")).isEqualTo("session-a");
   }
 
   @Test
@@ -93,7 +97,10 @@ class JwtTokenProviderTest {
     // 세션(12시간)이 10분 남았다
     Instant sessionStartedAt = NOW.minus(Duration.ofHours(12)).plus(Duration.ofMinutes(10));
 
-    Jwt token = provider.decoder().decode(provider.createAccessToken(7L, NOW, sessionStartedAt));
+    Jwt token =
+        provider
+            .decoder()
+            .decode(provider.createAccessToken(7L, NOW, sessionStartedAt, "session-a"));
 
     assertThat(token.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(10)));
     assertThat(token.getExpiresAt()).isEqualTo(sessionStartedAt.plus(Duration.ofHours(12)));
@@ -108,6 +115,7 @@ class JwtTokenProviderTest {
             null,
             null,
             new TrupassProperties.Auth(null, jwt),
+            null,
             null,
             null,
             null,

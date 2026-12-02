@@ -19,6 +19,12 @@ dependencies {
     implementation libs.springdoc.openapi.webmvc.ui
     implementation libs.jsoup
     implementation libs.httpclient5
+    // 패스키(WebAuthn) 검증. webauthn4j가 끌어오는 Jackson 3.2.x 대신 Spring Boot BOM이 관리하는 버전을 쓰도록 전이 의존성을 뺀다.
+    implementation(libs.webauthn4j.core) {
+        exclude group: 'tools.jackson.core'
+        exclude group: 'tools.jackson.dataformat'
+    }
+    implementation libs.jackson.dataformat.cbor
     runtimeOnly libs.postgresql
 
     testImplementation platform(libs.spring.boot.bom)
@@ -29,6 +35,10 @@ dependencies {
     testImplementation libs.testcontainers.postgresql
     testImplementation libs.testcontainers.junit.jupiter
     testImplementation libs.archunit.junit5
+    testImplementation(libs.webauthn4j.test) {
+        exclude group: 'tools.jackson.core'
+        exclude group: 'tools.jackson.dataformat'
+    }
     testRuntimeOnly libs.junit.platform.launcher
 }
 

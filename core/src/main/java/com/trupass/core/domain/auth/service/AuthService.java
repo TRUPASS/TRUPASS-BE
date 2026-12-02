@@ -11,6 +11,8 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import com.trupass.core.global.security.JwtTokenProvider;
+import com.trupass.core.global.security.LoginSessions;
+import com.trupass.core.global.security.VerifiedLoginStore;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService {
   private static final String TOKEN_TYPE = "Bearer";
+  private static final long FUTURE_ISSUED_AT_TOLERANCE_SECONDS = 60;
 
   private final GoogleAuthClient googleAuthClient;
   private final UserService userService;
@@ -35,6 +38,7 @@ public class AuthService {
   private final JwtTokenProvider jwtTokenProvider;
   private final TrupassProperties properties;
   private final Clock clock;
+  private final VerifiedLoginStore verifiedLoginStore;
 
   public AuthService(
       GoogleAuthClient googleAuthClient,
@@ -42,13 +46,15 @@ public class AuthService {
       RefreshTokenService refreshTokenService,
       JwtTokenProvider jwtTokenProvider,
       TrupassProperties properties,
-      Clock clock) {
+      Clock clock,
+      VerifiedLoginStore verifiedLoginStore) {
     this.googleAuthClient = googleAuthClient;
     this.userService = userService;
     this.refreshTokenService = refreshTokenService;
     this.jwtTokenProvider = jwtTokenProvider;
     this.properties = properties;
     this.clock = clock;
+    this.verifiedLoginStore = verifiedLoginStore;
   }
 
   public AuthResDTO.Login loginWithGoogle(AuthReqDTO.GoogleLogin request) {
@@ -60,10 +66,31 @@ public class AuthService {
         userService.loginWithGoogle(
             new UserReqDTO.GoogleProfile(
                 idToken.sub(), idToken.email(), idToken.name(), idToken.picture()));
-    // 로그인한 지금이 세션 시작이다. 재발급은 이 시각을 이어받는다.
+    // 로그인한 지금이 세션 시작이다. 재발급은 이 시각과 세션 식별자를 이어받는다.
     Instant now = clock.instant();
+    Long userId = login.user().userId();
+    // 세션은 시각이 아니라 로그인마다 새로 만드는 무작위 식별자로 가린다. 시각(초 단위)만 보면 같은 초에 한 다른 로그인과 구분되지 않는다.
+    String sessionId = LoginSessions.newId();
+    // 방금 발급된 ID 토큰을 처음 제출한 로그인만 "검증된 최근 로그인"으로 적는다. 아니어도 로그인은 그대로 성공한다.
+    if (isFresh(idToken, now) && verifiedLoginStore.claimToken(idToken.tokenId())) {
+      verifiedLoginStore.markVerified(userId, sessionId);
+    }
     return new AuthResDTO.Login(
-        issueTokens(login.user().userId(), now, now), login.user(), login.newUser());
+        issueTokens(userId, now, now, sessionId), login.user(), login.newUser());
+  }
+
+  /**
+   * ID 토큰이 방금 발급된 것인가. 가로챈 ID 토큰은 만료(약 1시간) 전까지 다시 보낼 수 있어서, 세션 시작 시각만으로는 "방금 Google 인증을 했다"가 되지
+   * 않는다. 서버 시계가 조금 느린 경우를 봐서 발급 시각이 60초까지 앞서는 것은 받는다.
+   */
+  private boolean isFresh(GoogleAuthClientResDTO.IdToken idToken, Instant now) {
+    Instant issuedAt = idToken.issuedAt();
+    if (issuedAt == null || idToken.tokenId() == null) {
+      return false;
+    }
+    Duration maxAge = properties.passkey().loginTokenMaxAge();
+    return !issuedAt.isBefore(now.minus(maxAge))
+        && !issuedAt.isAfter(now.plusSeconds(FUTURE_ISSUED_AT_TOLERANCE_SECONDS));
   }
 
   /**
@@ -75,12 +102,17 @@ public class AuthService {
    *
    * <p>재사용으로 판단하면 {@code consume}이 예외를 던지면서도 폐기는 커밋돼야 하므로 여기도 {@code noRollbackFor}를 둔다.
    *
-   * <p>새 토큰 쌍은 이전 토큰의 세션 시작 시각을 이어받는다. 재발급을 계속해도 세션 끝({@code session-max-age})은 미뤄지지 않는다(#55).
+   * <p>새 토큰 쌍은 이전 토큰의 세션 시작 시각을 이어받는다. 재발급을 계속해도 세션 끝({@code session-max-age})은 미뤄지지 않는다(#55). 세션
+   * 식별자도 이어받아서, 재발급한 토큰도 같은 세션으로 가려진다.
    */
   @Transactional(noRollbackFor = GeneralException.class)
   public AuthResDTO.Tokens refresh(AuthReqDTO.Refresh request) {
     RefreshTokenService.Consumed consumed = refreshTokenService.consume(request.refreshToken());
-    return issueTokens(consumed.userId(), consumed.consumedAt(), consumed.sessionStartedAt());
+    return issueTokens(
+        consumed.userId(),
+        consumed.consumedAt(),
+        consumed.sessionStartedAt(),
+        consumed.sessionId());
   }
 
   public void logout(AuthReqDTO.Logout request) {
@@ -88,13 +120,14 @@ public class AuthService {
   }
 
   /** access token · refresh token · 응답의 남은 시간을 모두 같은 {@code now}로 계산한다. */
-  private AuthResDTO.Tokens issueTokens(Long userId, Instant now, Instant sessionStartedAt) {
+  private AuthResDTO.Tokens issueTokens(
+      Long userId, Instant now, Instant sessionStartedAt, String sessionId) {
     var jwt = properties.auth().jwt();
     return new AuthResDTO.Tokens(
         TOKEN_TYPE,
-        jwtTokenProvider.createAccessToken(userId, now, sessionStartedAt),
+        jwtTokenProvider.createAccessToken(userId, now, sessionStartedAt, sessionId),
         secondsUntil(now, jwt.accessTokenExpiresAt(now, sessionStartedAt)),
-        refreshTokenService.issue(userId, now, sessionStartedAt),
+        refreshTokenService.issue(userId, now, sessionStartedAt, sessionId),
         secondsUntil(now, jwt.refreshTokenExpiresAt(now, sessionStartedAt)),
         secondsUntil(now, jwt.sessionExpiresAt(sessionStartedAt)));
   }

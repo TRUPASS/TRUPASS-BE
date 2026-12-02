@@ -11,12 +11,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.support.StepUpTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -35,6 +38,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
+@Import(StepUpTestSupport.class)
 class PaymentMethodFlowTest {
 
   @Container @ServiceConnection
@@ -51,6 +55,7 @@ class PaymentMethodFlowTest {
   @Autowired MockMvc mockMvc;
   @Autowired PaymentMethodService paymentMethodService;
   @Autowired JdbcTemplate jdbcTemplate;
+  @Autowired StepUpTestSupport stepUp;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -288,10 +293,17 @@ class PaymentMethodFlowTest {
         .andExpect(jsonPath("$.code").value("COMMON401"));
   }
 
+  /** 패스키로 재확인한 것으로 치고 지운다. 재확인 토큰은 한 번만 쓸 수 있어 요청마다 새로 받는다. */
   private ResultActions remove(String accessToken, long paymentMethodId) throws Exception {
     return mockMvc.perform(
         delete("/payment-methods/{id}", paymentMethodId)
-            .header("Authorization", "Bearer " + accessToken));
+            .header("Authorization", "Bearer " + accessToken)
+            .header(
+                StepUpTestSupport.HEADER,
+                stepUp.tokenFor(
+                    accessToken,
+                    StepUpAction.PAYMENT_METHOD_DELETE,
+                    String.valueOf(paymentMethodId))));
   }
 
   private long registeredId(String accessToken, String authKey, String customerKey)
@@ -317,11 +329,15 @@ class PaymentMethodFlowTest {
         list(accessToken).andReturn().getResponse().getContentAsString(), "$.result.customerKey");
   }
 
+  /** 패스키로 재확인한 것으로 치고 등록한다. 재확인 자체는 {@code StepUpFlowTest}가 본다. */
   private ResultActions register(String accessToken, String authKey, String customerKey)
       throws Exception {
     return mockMvc.perform(
         post("/payment-methods")
             .header("Authorization", "Bearer " + accessToken)
+            .header(
+                StepUpTestSupport.HEADER,
+                stepUp.tokenFor(accessToken, StepUpAction.PAYMENT_METHOD_REGISTER, null))
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"authKey\":\"" + authKey + "\",\"customerKey\":\"" + customerKey + "\"}"));
   }

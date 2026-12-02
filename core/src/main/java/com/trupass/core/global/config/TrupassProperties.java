@@ -25,7 +25,8 @@ public record TrupassProperties(
     @DefaultValue Search search,
     @DefaultValue Places places,
     @DefaultValue Payment payment,
-    @DefaultValue Crypto crypto) {
+    @DefaultValue Crypto crypto,
+    @DefaultValue Passkey passkey) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -406,6 +407,52 @@ public record TrupassProperties(
         return encryptionKey;
       }
       return localDevEncryptionKey;
+    }
+  }
+
+  /**
+   * 패스키(WebAuthn) 재확인. {@code rpId} · {@code allowedOrigins}가 맞는지는 여기서 보지 않는다. 비어 있어도 애플리케이션은 떠야
+   * 하고, 대신 {@link PasskeyRelyingParty}가 패스키 기능과 민감 동작을 닫는다.
+   *
+   * @param rpId Relying Party ID. 스킴 · 포트 · 경로 없이 호스트만 적는다
+   * @param rpName 인증기 화면에 보이는 서비스 이름
+   * @param allowedOrigins 패스키를 쓸 수 있는 FE origin. CORS 허용 origin 안에 있어야 한다
+   * @param challengeTtl 등록 · 재확인 challenge 수명
+   * @param stepUpTokenTtl 재확인 토큰 수명
+   * @param recentLoginWindow 로그인 뒤 패스키 없이 첫 패스키를 등록할 수 있는 시간
+   * @param loginTokenMaxAge 로그인에 쓴 Google ID 토큰의 발급 시각이 이보다 오래됐으면 "검증된 최근 로그인"으로 치지 않는다
+   * @param deleteApprovalMinAge 나중에 등록한 패스키가 먼저 등록한 패스키의 삭제를 승인하려면 등록 뒤 이만큼 지나야 한다. 0이면 제약이 없다
+   * @param maxPerUser 한 사용자가 등록할 수 있는 패스키 수
+   */
+  public record Passkey(
+      @DefaultValue("localhost") String rpId,
+      @DefaultValue("Trupass") String rpName,
+      @DefaultValue("http://localhost:5173") List<String> allowedOrigins,
+      @DefaultValue("5m") Duration challengeTtl,
+      @DefaultValue("5m") Duration stepUpTokenTtl,
+      @DefaultValue("10m") Duration recentLoginWindow,
+      @DefaultValue("5m") Duration loginTokenMaxAge,
+      @DefaultValue("72h") Duration deleteApprovalMinAge,
+      @DefaultValue("10") int maxPerUser) {
+
+    public Passkey {
+      requirePositive(challengeTtl, "trupass.passkey.challenge-ttl");
+      requirePositive(stepUpTokenTtl, "trupass.passkey.step-up-token-ttl");
+      requirePositive(recentLoginWindow, "trupass.passkey.recent-login-window");
+      requirePositive(loginTokenMaxAge, "trupass.passkey.login-token-max-age");
+      if (deleteApprovalMinAge == null || deleteApprovalMinAge.isNegative()) {
+        throw new IllegalArgumentException(
+            "trupass.passkey.delete-approval-min-age must not be negative");
+      }
+      if (maxPerUser < 1) {
+        throw new IllegalArgumentException("trupass.passkey.max-per-user must be at least 1");
+      }
+    }
+
+    private static void requirePositive(Duration value, String key) {
+      if (value == null || value.isZero() || value.isNegative()) {
+        throw new IllegalArgumentException(key + " must be positive");
+      }
     }
   }
 }

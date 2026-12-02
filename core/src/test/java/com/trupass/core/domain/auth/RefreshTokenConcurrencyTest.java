@@ -99,7 +99,7 @@ class RefreshTokenConcurrencyTest {
               return invocation.callRealMethod();
             })
         .given(jwtTokenProvider)
-        .createAccessToken(anyLong(), any(), any());
+        .createAccessToken(anyLong(), any(), any(), any());
 
     Outcomes outcomes = refreshConcurrently(user.refreshToken());
 

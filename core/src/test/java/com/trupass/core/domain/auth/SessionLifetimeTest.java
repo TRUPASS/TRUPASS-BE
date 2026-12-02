@@ -10,23 +10,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
+import com.trupass.core.support.ClockOverride;
+import com.trupass.core.support.MutableClock;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,9 +44,10 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
+@Import(ClockOverride.class)
 class SessionLifetimeTest {
 
-  private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
+  private static final Instant T0 = ClockOverride.T0;
   private static final long ACCESS_TTL = Duration.ofMinutes(30).toSeconds();
   private static final long IDLE_TTL = Duration.ofHours(3).toSeconds();
   private static final Duration SESSION_MAX_AGE = Duration.ofHours(12);
@@ -63,16 +62,6 @@ class SessionLifetimeTest {
   @ServiceConnection(name = "redis")
   static final GenericContainer<?> redis =
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
-
-  /** 운영의 {@code Clock} 빈({@code ClockConfig}) 대신 주입된다. */
-  @TestConfiguration(proxyBeanMethods = false)
-  static class ClockOverride {
-    @Bean
-    @Primary
-    MutableClock mutableClock() {
-      return new MutableClock(T0);
-    }
-  }
 
   @Autowired MockMvc mockMvc;
   @Autowired MutableClock clock;
@@ -99,6 +88,55 @@ class SessionLifetimeTest {
     assertThat(seconds(claims, "$.auth_time")).isEqualTo(T0.getEpochSecond());
     assertThat(seconds(claims, "$.iat")).isEqualTo(T0.getEpochSecond());
     assertThat(seconds(claims, "$.exp")).isEqualTo(T0.getEpochSecond() + ACCESS_TTL);
+  }
+
+  @Test
+  void 세션_식별자는_로그인마다_다르고_재발급해도_그대로다() throws Exception {
+    String login = loginAs("session-id");
+    // 같은 초에 한 다른 로그인. auth_time은 같지만 세션 식별자는 다르다.
+    String otherLogin = loginAs("session-id");
+    long userId = userId(login);
+    String sessionId = sessionId(JsonPath.read(login, "$.result.tokens.accessToken"));
+    String otherSessionId = sessionId(JsonPath.read(otherLogin, "$.result.tokens.accessToken"));
+
+    assertThat(sessionId).matches("^[A-Za-z0-9_-]{22}$").isNotEqualTo(otherSessionId);
+    assertThat(
+            seconds(
+                claims(JsonPath.read(otherLogin, "$.result.tokens.accessToken")), "$.auth_time"))
+        .isEqualTo(T0.getEpochSecond());
+
+    String refreshToken = JsonPath.read(login, "$.result.tokens.refreshToken");
+    for (int hours = 2; hours <= 4; hours += 2) {
+      clock.set(T0.plus(Duration.ofHours(hours)));
+      String refreshed = ok(refresh(refreshToken));
+      assertThat(sessionId(JsonPath.read(refreshed, "$.result.accessToken"))).isEqualTo(sessionId);
+      refreshToken = JsonPath.read(refreshed, "$.result.refreshToken");
+    }
+    assertThat(count("user_id = ? and session_id = ?", userId, sessionId)).isEqualTo(3);
+    assertThat(count("user_id = ? and session_id = ?", userId, otherSessionId)).isEqualTo(1);
+  }
+
+  @Test
+  void 세션_식별자가_없는_옛_토큰은_재발급할_때_식별자를_받아_이어_간다() throws Exception {
+    String login = loginAs("session-legacy-id");
+    long userId = userId(login);
+    assertThat(
+            jdbcTemplate.update(
+                "update refresh_tokens set session_id = null where user_id = ?", userId))
+        .isEqualTo(1);
+
+    clock.set(T0.plus(Duration.ofHours(1)));
+    String refreshed = ok(refresh(JsonPath.read(login, "$.result.tokens.refreshToken")));
+    String sessionId = sessionId(JsonPath.read(refreshed, "$.result.accessToken"));
+    // 로그인 때 받은 식별자는 DB에 없었으므로 이어받을 수 없다. 새로 만든 값이다.
+    assertThat(sessionId)
+        .matches("^[A-Za-z0-9_-]{22}$")
+        .isNotEqualTo(sessionId(JsonPath.read(login, "$.result.tokens.accessToken")));
+
+    clock.set(T0.plus(Duration.ofHours(2)));
+    String again = ok(refresh(JsonPath.read(refreshed, "$.result.refreshToken")));
+    assertThat(sessionId(JsonPath.read(again, "$.result.accessToken"))).isEqualTo(sessionId);
+    assertThat(count("user_id = ? and session_id = ?", userId, sessionId)).isEqualTo(2);
   }
 
   @Test
@@ -326,6 +364,11 @@ class SessionLifetimeTest {
     return seconds(loginResponse, "$.result.user.userId");
   }
 
+  /** access token의 세션 식별자({@code sid}). */
+  private static String sessionId(String accessToken) {
+    return JsonPath.read(claims(accessToken), "$.sid");
+  }
+
   private static long seconds(String json, String path) {
     return ((Number) JsonPath.read(json, path)).longValue();
   }
@@ -360,37 +403,5 @@ class SessionLifetimeTest {
         post("/auth/refresh")
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
-  }
-
-  /** 테스트에서 시각을 옮길 수 있는 Clock. */
-  static final class MutableClock extends Clock {
-    private volatile Instant now;
-
-    MutableClock(Instant now) {
-      this.now = now;
-    }
-
-    void set(Instant instant) {
-      now = instant;
-    }
-
-    void advance(Duration duration) {
-      now = now.plus(duration);
-    }
-
-    @Override
-    public ZoneId getZone() {
-      return ZoneOffset.UTC;
-    }
-
-    @Override
-    public Clock withZone(ZoneId zone) {
-      return this;
-    }
-
-    @Override
-    public Instant instant() {
-      return now;
-    }
   }
 }

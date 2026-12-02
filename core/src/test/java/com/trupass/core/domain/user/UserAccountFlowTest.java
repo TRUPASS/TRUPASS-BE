@@ -14,10 +14,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.support.StepUpTestSupport;
 import java.time.Year;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -27,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -42,6 +45,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
+@Import(StepUpTestSupport.class)
 class UserAccountFlowTest {
 
   @Container @ServiceConnection
@@ -58,6 +62,7 @@ class UserAccountFlowTest {
   @Autowired MockMvc mockMvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired UserService userService;
+  @Autowired StepUpTestSupport stepUp;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -77,10 +82,7 @@ class UserAccountFlowTest {
     Integer userId = JsonPath.read(login, "$.result.user.userId");
     putProfile(accessToken, profile(true)).andExpect(status().isOk());
 
-    mockMvc
-        .perform(delete("/users/me").header("Authorization", "Bearer " + accessToken))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.isSuccess").value(true));
+    withdraw(accessToken).andExpect(status().isOk()).andExpect(jsonPath("$.isSuccess").value(true));
 
     // 개인정보는 지우고 행은 남긴다
     Map<String, Object> row = jdbc.queryForMap("select * from users where id = ?", userId);
@@ -141,7 +143,7 @@ class UserAccountFlowTest {
     putProfile(accessToken, profile(true)); // 같은 값
     putProfile(accessToken, profile(false))
         .andExpect(jsonPath("$.result.agreements.marketingAgreedAt").isEmpty());
-    mockMvc.perform(delete("/users/me").header("Authorization", "Bearer " + accessToken));
+    withdraw(accessToken).andExpect(status().isOk());
 
     assertThat(history(userId))
         .containsExactly(
@@ -169,7 +171,7 @@ class UserAccountFlowTest {
             new UserResDTO.TravelPreference(
                 30, List.of(TravelInterest.FOOD, TravelInterest.NATURE)));
 
-    mockMvc.perform(delete("/users/me").header("Authorization", "Bearer " + accessToken));
+    withdraw(accessToken).andExpect(status().isOk());
     assertThatThrownBy(() -> userService.getTravelPreference(userId))
         .isInstanceOf(GeneralException.class)
         .extracting(e -> ((GeneralException) e).getErrorCode().getCode())
@@ -213,6 +215,16 @@ class UserAccountFlowTest {
         post("/auth/google")
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"idToken\":\"" + sub + "\"}"));
+  }
+
+  /** 패스키로 재확인한 것으로 치고 탈퇴한다. 재확인 자체는 {@code StepUpFlowTest}가 본다. */
+  private ResultActions withdraw(String accessToken) throws Exception {
+    return mockMvc.perform(
+        delete("/users/me")
+            .header("Authorization", "Bearer " + accessToken)
+            .header(
+                StepUpTestSupport.HEADER,
+                stepUp.tokenFor(accessToken, StepUpAction.USER_WITHDRAW, null)));
   }
 
   private ResultActions putProfile(String accessToken, String body) throws Exception {
