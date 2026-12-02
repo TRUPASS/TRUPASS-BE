@@ -7,18 +7,27 @@ import static org.mockito.Mockito.mock;
 import com.trupass.core.global.config.TrupassProperties;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 class JwtTokenProviderTest {
   private static final String SECRET = "a".repeat(32);
   private static final String DEV_SECRET = "d".repeat(32);
+  private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
 
   private static TrupassProperties.Jwt jwt(String secret, String localDevSecret) {
     return new TrupassProperties.Jwt(
-        secret, localDevSecret, "trupass", Duration.ofMinutes(30), Duration.ofDays(14));
+        secret,
+        localDevSecret,
+        "trupass",
+        Duration.ofMinutes(30),
+        Duration.ofHours(3),
+        Duration.ofHours(12));
   }
 
   @Test
@@ -61,21 +70,49 @@ class JwtTokenProviderTest {
 
   @Test
   void secret이_32바이트보다_짧으면_거부한다() {
-    assertThatThrownBy(() ->
-            new JwtTokenProvider(
-                new TrupassProperties(
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    new TrupassProperties.Auth(null, jwt("short", null)),
-                    null,
-                    null,
-                    null,
-                    null),
-                Clock.systemUTC(),
-                mock(AccessTokenRevocationStore.class)))
+    assertThatThrownBy(() -> provider(jwt("short", null), Clock.systemUTC()))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void access_token은_access_token_ttl만큼_가고_auth_time에_세션_시작_시각을_담는다() {
+    JwtTokenProvider provider = provider(jwt(SECRET, null), Clock.fixed(NOW, ZoneOffset.UTC));
+    Instant sessionStartedAt = NOW.minus(Duration.ofHours(2));
+
+    Jwt token = provider.decoder().decode(provider.createAccessToken(7L, NOW, sessionStartedAt));
+
+    assertThat(token.getSubject()).isEqualTo("7");
+    assertThat(token.getIssuedAt()).isEqualTo(NOW);
+    assertThat(token.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+    assertThat(token.<Long>getClaim("auth_time")).isEqualTo(sessionStartedAt.getEpochSecond());
+  }
+
+  @Test
+  void 세션이_access_token_ttl보다_적게_남았으면_만료를_세션_끝에_맞춘다() {
+    JwtTokenProvider provider = provider(jwt(SECRET, null), Clock.fixed(NOW, ZoneOffset.UTC));
+    // 세션(12시간)이 10분 남았다
+    Instant sessionStartedAt = NOW.minus(Duration.ofHours(12)).plus(Duration.ofMinutes(10));
+
+    Jwt token = provider.decoder().decode(provider.createAccessToken(7L, NOW, sessionStartedAt));
+
+    assertThat(token.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(10)));
+    assertThat(token.getExpiresAt()).isEqualTo(sessionStartedAt.plus(Duration.ofHours(12)));
+  }
+
+  private static JwtTokenProvider provider(TrupassProperties.Jwt jwt, Clock clock) {
+    return new JwtTokenProvider(
+        new TrupassProperties(
+            null,
+            null,
+            null,
+            null,
+            null,
+            new TrupassProperties.Auth(null, jwt),
+            null,
+            null,
+            null,
+            null),
+        clock,
+        mock(AccessTokenRevocationStore.class));
   }
 }

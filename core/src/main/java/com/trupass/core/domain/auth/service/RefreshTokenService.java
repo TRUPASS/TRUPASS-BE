@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -25,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>로그아웃 · 재사용 감지 · 탈퇴로 refresh token을 폐기할 때는 {@link AccessTokenRevokedEvent}도 발행해, 이미 발급한 access
  * token까지 막는다.
+ *
+ * <p>세션 수명은 두 한도로 제한한다(#55). 미사용 만료({@code refresh-token-ttl})는 마지막 발급 뒤 재발급 없이 지난 시간이고, 절대
+ * 만료({@code session-max-age})는 로그인한 뒤 지난 시간이다. 교체한 토큰은 세션 시작 시각을 이어받으므로 재발급을 계속해도 세션 끝은 미뤄지지 않는다.
  */
 @Service
 public class RefreshTokenService {
@@ -58,19 +62,30 @@ public class RefreshTokenService {
     events.publishEvent(new AccessTokenRevokedEvent(event.userId(), now));
   }
 
-  /** 새 refresh token을 만들어 저장하고 원문을 돌려준다. */
+  /**
+   * 새 refresh token을 만들어 저장하고 원문을 돌려준다.
+   *
+   * <p>만료 시각은 {@code now + refresh-token-ttl}과 세션 끝({@code sessionStartedAt + session-max-age}) 중
+   * 이른 쪽이다.
+   *
+   * @param now 이 토큰 쌍의 발급 시각. access token · 응답의 남은 시간과 같은 시각을 쓰도록 부르는 쪽이 넘긴다.
+   * @param sessionStartedAt 로그인이면 {@code now}, 재발급이면 {@link #consume}이 돌려준 이전 토큰의 세션 시작 시각.
+   */
   @Transactional
-  public String issue(Long userId) {
-    Instant now = clock.instant();
+  public String issue(Long userId, Instant now, Instant sessionStartedAt) {
     String raw = newRawToken();
     refreshTokenRepository.save(
         new RefreshToken(
-            userId, hash(raw), now.plus(properties.auth().jwt().refreshTokenTtl()), now));
+            userId,
+            hash(raw),
+            properties.auth().jwt().refreshTokenExpiresAt(now, sessionStartedAt),
+            now,
+            sessionStartedAt));
     return raw;
   }
 
   /**
-   * refresh token을 한 번 쓰고 폐기한다. 돌려준 userId로 새 토큰 쌍을 발급한다.
+   * refresh token을 한 번 쓰고 폐기한다. 돌려준 userId · 세션 시작 시각 · 기준 시각으로 새 토큰 쌍을 발급한다.
    *
    * <p>이미 폐기된 토큰이 다시 오면 탈취로 보고 그 사용자의 refresh token을 모두 폐기하고 access token도 막는다. 예외를 던지지만 {@code
    * noRollbackFor}라서 폐기는 커밋되고, access token 폐기 기록은 그 커밋 뒤에 남는다.
@@ -81,9 +96,16 @@ public class RefreshTokenService {
    *
    * <p>{@code now}는 락을 잡은 뒤에 읽는다. 뒤에 온 요청의 기준 시각이 앞 요청이 커밋 전에 만든 access token의 발급 시각보다 앞서지 않게 하기
    * 위해서다.
+   *
+   * <p>폐기되지 않은 토큰은 수명을 본다(#55). 세션 절대 만료가 지났거나 {@link
+   * TrupassProperties.Jwt#MIN_ROTATION_REMAINING}보다 적게 남았으면, 또는 미사용 만료가 지났으면 {@code AUTH401_4}다.
+   * 한도는 저장된 {@code expires_at}만 믿지 않고 지금 설정으로 다시 계산하므로, 한도를 줄이기 전에 발급된 토큰(14일짜리)도 새 한도를 따른다.
+   *
+   * <p>만료로 거절할 때는 토큰을 폐기하지 않는다. 폐기하면 클라이언트가 같은 토큰으로 다시 시도했을 때 위의 재사용 분기로 들어가 그 사용자의 모든 기기가 로그아웃된다.
+   * 이 경로는 DB를 바꾸지 않으므로 트랜잭션이 커밋되든 롤백되든 결과가 같다.
    */
   @Transactional(noRollbackFor = GeneralException.class)
-  public Long consume(String rawToken) {
+  public Consumed consume(String rawToken) {
     RefreshToken token =
         refreshTokenRepository
             .findByTokenHashForUpdate(hash(rawToken))
@@ -94,12 +116,37 @@ public class RefreshTokenService {
       events.publishEvent(new AccessTokenRevokedEvent(token.getUserId(), now));
       throw new GeneralException(AuthErrorCode.INVALID_REFRESH_TOKEN);
     }
-    if (token.isExpired(now)) {
-      throw new GeneralException(AuthErrorCode.INVALID_REFRESH_TOKEN);
+    if (isSessionExpired(token, now) || isIdleExpired(token, now)) {
+      throw new GeneralException(AuthErrorCode.SESSION_EXPIRED);
     }
     token.revoke(now);
-    return token.getUserId();
+    return new Consumed(token.getUserId(), token.getSessionStartedAt(), now);
   }
+
+  /** 세션 절대 만료. 끝났거나, 새 토큰 쌍을 줘도 쓸 시간이 회전 하한보다 적게 남은 경우다. */
+  private boolean isSessionExpired(RefreshToken token, Instant now) {
+    var jwt = properties.auth().jwt();
+    Duration remaining = Duration.between(now, jwt.sessionExpiresAt(token.getSessionStartedAt()));
+    return remaining.compareTo(TrupassProperties.Jwt.MIN_ROTATION_REMAINING) < 0;
+  }
+
+  /**
+   * 미사용 만료. 저장된 {@code expires_at}과 지금 설정으로 계산한 {@code 발급 시각 + refresh-token-ttl} 중 이른 쪽을 넘겼는지 본다.
+   */
+  private boolean isIdleExpired(RefreshToken token, Instant now) {
+    Instant byCurrentTtl = token.getCreatedAt().plus(properties.auth().jwt().refreshTokenTtl());
+    Instant idleExpiresAt =
+        token.getExpiresAt().isBefore(byCurrentTtl) ? token.getExpiresAt() : byCurrentTtl;
+    return !now.isBefore(idleExpiresAt);
+  }
+
+  /**
+   * {@link #consume} 결과.
+   *
+   * @param sessionStartedAt 새 토큰이 이어받을 세션 시작 시각.
+   * @param consumedAt 락을 잡은 뒤 읽은 기준 시각. 새 토큰 쌍의 발급 시각으로 쓴다.
+   */
+  public record Consumed(Long userId, Instant sessionStartedAt, Instant consumedAt) {}
 
   /**
    * 로그아웃. 이 refresh token을 폐기하고, 이 사용자의 access token을 모두 막는다(다른 기기도 401을 받고 자기 refresh token으로

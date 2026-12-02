@@ -3,6 +3,7 @@ package com.trupass.core.global.config;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -337,13 +338,60 @@ public record TrupassProperties(
    *
    * <p>{@code localDevSecret}은 local 프로필에만 있는 개발용 키다. {@code secret}이 없거나 빈 값이면 이 값을 쓴다. {@code
    * .env}에 {@code TRUPASS_JWT_SECRET=}처럼 빈 값으로 있어도 로컬에서 뜨게 하려는 것이다.
+   *
+   * <p>세션 수명은 두 한도로 제한한다(#55). 둘 다 0 이하면 서버가 뜨지 않는다("0 = 무제한" 같은 뜻은 없다).
+   *
+   * @param refreshTokenTtl 미사용 만료. 마지막 재발급(또는 로그인) 뒤 이 시간 안에 다시 재발급하지 않으면 세션이 끝난다.
+   * @param sessionMaxAge 절대 만료. 재발급을 계속해도 로그인한 지 이 시간이 지나면 세션이 끝난다. {@link
+   *     #MIN_ROTATION_REMAINING}보다 길어야 한다.
    */
   public record Jwt(
       String secret,
       String localDevSecret,
       @DefaultValue("trupass") String issuer,
       @DefaultValue("30m") Duration accessTokenTtl,
-      @DefaultValue("14d") Duration refreshTokenTtl) {}
+      @DefaultValue("3h") Duration refreshTokenTtl,
+      @DefaultValue("12h") Duration sessionMaxAge) {
+
+    /** 회전 하한. 세션이 이보다 적게 남았으면 재발급하지 않고 세션 만료로 본다(곧 끝날 토큰 쌍을 새로 주지 않는다). */
+    public static final Duration MIN_ROTATION_REMAINING = Duration.ofSeconds(60);
+
+    public Jwt {
+      requirePositive(refreshTokenTtl, "trupass.auth.jwt.refresh-token-ttl");
+      requirePositive(sessionMaxAge, "trupass.auth.jwt.session-max-age");
+      if (sessionMaxAge.compareTo(MIN_ROTATION_REMAINING) <= 0) {
+        throw new IllegalArgumentException(
+            "trupass.auth.jwt.session-max-age must be longer than "
+                + MIN_ROTATION_REMAINING.toSeconds()
+                + "s");
+      }
+    }
+
+    private static void requirePositive(Duration value, String key) {
+      if (value == null || value.isZero() || value.isNegative()) {
+        throw new IllegalArgumentException(key + " must be positive");
+      }
+    }
+
+    /** 세션 절대 만료 시각. */
+    public Instant sessionExpiresAt(Instant sessionStartedAt) {
+      return sessionStartedAt.plus(sessionMaxAge);
+    }
+
+    /** access token 만료 시각. 세션 끝을 넘지 않는다. */
+    public Instant accessTokenExpiresAt(Instant now, Instant sessionStartedAt) {
+      return earlier(now.plus(accessTokenTtl), sessionExpiresAt(sessionStartedAt));
+    }
+
+    /** refresh token 만료 시각(미사용 만료). 세션 끝을 넘지 않는다. */
+    public Instant refreshTokenExpiresAt(Instant now, Instant sessionStartedAt) {
+      return earlier(now.plus(refreshTokenTtl), sessionExpiresAt(sessionStartedAt));
+    }
+
+    private static Instant earlier(Instant a, Instant b) {
+      return a.isBefore(b) ? a : b;
+    }
+  }
 
   /**
    * DB 필드 암호화(결제 토큰 등). {@code encryptionKey}는 base64로 인코딩한 32바이트 AES 키다.
