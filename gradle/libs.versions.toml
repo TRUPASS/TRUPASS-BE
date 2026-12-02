@@ -8,6 +8,7 @@ archunit = "1.5.1"
 spotless = "8.11.0"
 google-java-format = "2.0.0"
 jsoup = "1.24.1"
+webauthn4j = "0.31.10.RELEASE"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -28,6 +29,10 @@ springdoc-openapi-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starte
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 # 후기 썸네일 읽기: 연결 직전 DNS 결과를 검사하는 리졸버(SSRF 방어)를 끼울 수 있는 HTTP 클라이언트. 버전은 Spring Boot BOM이 관리한다.
 httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5" }
+# 패스키(WebAuthn) 등록·인증 응답 검증. Jackson 3.2.x를 끌어오므로 core/build.gradle에서 Jackson 전이 의존성을 빼고 쓴다.
+webauthn4j-core = { module = "com.webauthn4j:webauthn4j-core", version.ref = "webauthn4j" }
+# webauthn4j가 쓰는 CBOR 모듈. 버전은 Spring Boot BOM이 관리한다(다른 Jackson 모듈과 같은 버전으로 맞춘다).
+jackson-dataformat-cbor = { module = "tools.jackson.dataformat:jackson-dataformat-cbor" }
 
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
@@ -37,6 +42,8 @@ testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgr
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
+# 테스트용 가짜 인증기(ClientPlatform)
+webauthn4j-test = { module = "com.webauthn4j:webauthn4j-test", version.ref = "webauthn4j" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

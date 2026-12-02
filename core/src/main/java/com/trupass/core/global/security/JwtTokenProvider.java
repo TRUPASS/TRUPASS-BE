@@ -34,6 +34,9 @@ public class JwtTokenProvider {
   /** 세션 시작 시각(epoch 초). OpenID Connect의 {@code auth_time}과 같은 뜻이다. */
   static final String AUTH_TIME_CLAIM = "auth_time";
 
+  /** 세션 식별자. 로그인마다 새로 만드는 무작위 값이고, OpenID Connect의 {@code sid}와 같은 뜻이다. */
+  static final String SESSION_ID_CLAIM = "sid";
+
   private final JwtEncoder encoder;
   private final NimbusJwtDecoder decoder;
   private final TrupassProperties.Jwt jwtProperties;
@@ -75,11 +78,13 @@ public class JwtTokenProvider {
 
   /**
    * access token을 만든다. 만료({@code exp})는 {@code now + access-token-ttl}과 세션 끝 중 이른 쪽이라 세션 끝을 넘지 않는다.
-   * {@code auth_time}에는 세션이 시작된(로그인한) 시각을 epoch 초로 넣는다.
+   * {@code auth_time}에는 세션이 시작된(로그인한) 시각을 epoch 초로, {@code sid}에는 세션 식별자를 넣는다.
    *
    * @param now 발급 시각({@code iat}). refresh token과 같은 시각을 쓰도록 부르는 쪽이 넘긴다.
+   * @param sessionId 로그인할 때 만든 세션 식별자({@link LoginSessions#newId()}). 재발급은 이전 토큰의 값을 이어받는다.
    */
-  public String createAccessToken(Long userId, Instant now, Instant sessionStartedAt) {
+  public String createAccessToken(
+      Long userId, Instant now, Instant sessionStartedAt, String sessionId) {
     JwtClaimsSet claims =
         JwtClaimsSet.builder()
             .issuer(jwtProperties.issuer())
@@ -87,6 +92,7 @@ public class JwtTokenProvider {
             .issuedAt(now)
             .expiresAt(jwtProperties.accessTokenExpiresAt(now, sessionStartedAt))
             .claim(AUTH_TIME_CLAIM, sessionStartedAt.getEpochSecond())
+            .claim(SESSION_ID_CLAIM, sessionId)
             .build();
     JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
     return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();

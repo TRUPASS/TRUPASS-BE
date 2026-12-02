@@ -20,8 +20,12 @@
 		reverse_proxy core:8080
 	}
 
+	# 패스키 재확인 토큰(X-Step-Up-Token)은 액세스 로그에 남기지 않는다. Caddy가 기본으로 가리는 헤더(Authorization, Cookie 등)에 들어 있지 않다.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>headers>X-Step-Up-Token delete
+		}
 	}
 }

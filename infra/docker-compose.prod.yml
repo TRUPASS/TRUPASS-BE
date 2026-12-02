@@ -3,7 +3,8 @@
 #   IMAGE_TAG=sha-<커밋> docker compose -f docker-compose.prod.yml up -d
 #
 # 이미지는 main 머지 시 docker-publish.yml이 GHCR에 올린다.
-# .env에는 .env.example 키에 더해 API_DOMAIN, ACME_EMAIL, TRUPASS_CORS_ALLOWED_ORIGINS가 필요하다.
+# .env에는 .env.example 키에 더해 API_DOMAIN, ACME_EMAIL, TRUPASS_CORS_ALLOWED_ORIGINS,
+# TRUPASS_PASSKEY_RP_ID, TRUPASS_PASSKEY_ALLOWED_ORIGINS가 필요하다.
 name: trupass
 
 services:
@@ -35,7 +36,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # access token 폐기 기준 시각(TTL 30분)만 둔다. 외부에 포트를 열지 않는다.
+  # access token 폐기 기준 시각(TTL 30분), 패스키 challenge · 재확인 토큰 · 로그인 검증 표식(모두 TTL 10분 이하)을 둔다. 외부에 포트를 열지 않는다.
   # 재시작하면 메모리가 비어 이미 폐기한 토큰이 다시 통과하므로, 스냅샷 대신 AOF로 쓰기를 남겨 되살린다.
   redis:
     image: redis:8.12.0-alpine
@@ -76,7 +77,8 @@ services:
         condition: service_healthy
       mock-merchant:
         condition: service_healthy
-      # fail-open이라 Redis가 건강해질 때까지 기다리지 않는다. 떠 있기만 하면 된다.
+      # Redis가 없으면 폐기 확인은 통과시키고(fail-open) 패스키 재확인은 요청 단위로 503을 낸다(fail-closed).
+      # 어느 쪽이든 기동은 기다리지 않는다. 떠 있기만 하면 된다.
       redis:
         condition: service_started
     healthcheck:

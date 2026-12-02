@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
@@ -20,6 +21,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
 import com.trupass.core.global.common.crypto.AesGcmCipher;
+import com.trupass.core.support.StepUpTestSupport;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -58,6 +61,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(properties = "trupass.clients.payment=toss")
 @AutoConfigureMockMvc
 @Testcontainers
+@Import(StepUpTestSupport.class)
 class PaymentMethodTossLiveTest {
 
   @Container @ServiceConnection
@@ -75,6 +79,7 @@ class PaymentMethodTossLiveTest {
   @Autowired JdbcTemplate jdbcTemplate;
   @Autowired AesGcmCipher cipher;
   @Autowired PaymentClient paymentClient;
+  @Autowired StepUpTestSupport stepUp;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -99,6 +104,10 @@ class PaymentMethodTossLiveTest {
             .perform(
                 post("/payment-methods")
                     .header("Authorization", "Bearer " + accessToken)
+                    // 패스키로 재확인한 것으로 친다
+                    .header(
+                        StepUpTestSupport.HEADER,
+                        stepUp.tokenFor(accessToken, StepUpAction.PAYMENT_METHOD_REGISTER, null))
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
                         "{\"authKey\":\""
@@ -133,7 +142,13 @@ class PaymentMethodTossLiveTest {
     mockMvc
         .perform(
             delete("/payment-methods/{id}", paymentMethodId)
-                .header("Authorization", "Bearer " + accessToken))
+                .header("Authorization", "Bearer " + accessToken)
+                .header(
+                    StepUpTestSupport.HEADER,
+                    stepUp.tokenFor(
+                        accessToken,
+                        StepUpAction.PAYMENT_METHOD_DELETE,
+                        String.valueOf(paymentMethodId))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.code").value("COMMON200"));
     mockMvc
@@ -160,7 +175,13 @@ class PaymentMethodTossLiveTest {
     mockMvc
         .perform(
             delete("/payment-methods/{id}", paymentMethodId)
-                .header("Authorization", "Bearer " + accessToken))
+                .header("Authorization", "Bearer " + accessToken)
+                .header(
+                    StepUpTestSupport.HEADER,
+                    stepUp.tokenFor(
+                        accessToken,
+                        StepUpAction.PAYMENT_METHOD_DELETE,
+                        String.valueOf(paymentMethodId))))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("PAYMENT404_2"));
     System.out.println("[toss-live] delete again 404 OK");
