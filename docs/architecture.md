@@ -189,6 +189,7 @@ FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 
 
 - `refresh_tokens.session_started_at`이 세션 시작(로그인) 시각이다. 재발급하면 새 토큰이 이 값을 이어받는다. 값이 없는 옛 행은 `created_at`을 세션 시작으로 본다.
 - 발급: refresh token의 `expires_at`은 `min(지금 + refresh-token-ttl, 세션 시작 + session-max-age)`, access token의 `exp`는 `min(지금 + access-token-ttl, 세션 끝)`이다. access token에는 `auth_time`(세션 시작, epoch 초) claim이 들어간다.
+- 미사용 만료는 재발급(refresh token)에만 걸린다. 이미 발급된 access token은 폐기되지 않는 한 자기 `exp`까지 쓸 수 있다. 기본값에서는 access token(30분)이 refresh token(3시간)보다 먼저 끝나 차이가 없고, `refresh-token-ttl`을 `access-token-ttl`보다 짧게 잡을 때만 미사용 만료 뒤에도 access token이 남는다.
 - access token 검증은 `exp`에 시계 오차 60초를 허용한다(Spring Security `JwtTimestampValidator` 기본값, #55 전부터 같다). 그래서 세션 끝에 맞춰 잘린 access token도 세션 절대 만료 뒤 최대 60초까지 API를 통과한다. 재발급은 이 여유 없이 절대 만료 시각에 바로 거절한다.
 - 응답(`tokens`)의 `accessTokenExpiresIn` · `refreshTokenExpiresIn` · `sessionExpiresIn`은 발급 시점에 실제로 남은 초(최소 1)다. `sessionExpiresIn`은 세션 절대 만료까지 남은 시간이다.
 - 재발급 판정(`RefreshTokenService.consume`, 행을 잠근 뒤 이 순서):
