@@ -10,6 +10,8 @@ import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -48,6 +51,19 @@ public class SearchController {
   public ApiResponse<SearchResDTO.Started> start(
       @LoginUserId Long userId, @Valid @RequestBody SearchReqDTO.Start request) {
     return ApiResponse.onSuccess(commandService.start(userId, request));
+  }
+
+  @GetMapping
+  @Operation(
+      summary = "최근 검색",
+      description =
+          "새 검색 화면의 최근 검색. 내 검색을 최근에 한 것부터 limit 건(기본 5, 1–20) 준다. 검색마다 한 줄이고, 줄의 versionNo 는 "
+              + "다시 열 버전(COMPLETED · IN_PROGRESS 인 버전 중 가장 최신)이다. COMPLETED 면 결과 화면으로, IN_PROGRESS 면 "
+              + "검색 중 화면으로 연다. 실패 · 취소한 버전만 있는 검색은 나오지 않는다. 문장 해석이 끝나기 전에는 "
+              + "destinationText · 일정 · 인원이 null 이다. limit 이 범위를 벗어나면 COMMON400_1.")
+  public ApiResponse<List<SearchResDTO.RecentSearch>> recent(
+      @LoginUserId Long userId, @RequestParam(defaultValue = "5") @Min(1) @Max(20) int limit) {
+    return ApiResponse.onSuccess(queryService.recent(userId, limit));
   }
 
   @GetMapping(VERSION_PATH + "/progress")
