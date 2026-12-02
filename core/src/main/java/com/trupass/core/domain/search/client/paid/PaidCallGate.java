@@ -21,8 +21,13 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 유료 공급사 호출 앞의 캐시·한도·단일 호출. 같은 조건은 저장한 응답을 쓰고, 없을 때만 한도를 잡고 부른다. */
-final class PaidCallGate<R> {
+/**
+ * 유료 공급사 호출 앞의 캐시·한도·단일 호출. 같은 조건은 저장한 응답을 쓰고, 없을 때만 한도를 잡고 부른다.
+ *
+ * <p>장소 도메인의 client 구현체(Google 장소 ID 캐시)도 같이 쓰도록 클래스 · 생성자 · {@link #fetch} · {@link Result}만
+ * public이다.
+ */
+public final class PaidCallGate<R> {
   /** 저장 형식 버전. 키 앞의 {@code "v1|"}에 들어 있어서 형식을 바꾸면 접두어를 올리고 옛 행은 그냥 빗나간다. */
   static final int PAYLOAD_VERSION = 1;
 
@@ -43,7 +48,7 @@ final class PaidCallGate<R> {
    * @param stamp 캐시에서 꺼낸 offer에 조회 시각을 붙인다. offer가 가진 시각이 더 이르면 그대로 둔다.
    * @param available 공급사가 지금 부를 수 있는지(키·결제 오류로 꺼졌으면 false). false면 한도를 잡지 않는다.
    */
-  PaidCallGate(
+  public PaidCallGate(
       SearchProviderCallRepository repository,
       SearchProviderCallRepository.Policy policy,
       TypeReference<List<R>> type,
@@ -80,7 +85,7 @@ final class PaidCallGate<R> {
    * 받은 목록과 부르지 못했는지. {@code skipped}는 저장소 실패·한도 초과·공급사 꺼짐처럼 캐시도 공급사도 답하지 못해 빈 목록인 경우이고, 저장한 빈 결과나
    * 공급사가 준 빈 결과는 {@code skipped}가 아니다.
    */
-  record Result<T>(List<T> items, boolean skipped) {
+  public record Result<T>(List<T> items, boolean skipped) {
     static <T> Result<T> found(List<T> items) {
       return new Result<>(items, false);
     }
@@ -91,7 +96,7 @@ final class PaidCallGate<R> {
   }
 
   /** {@link #search}와 같지만 부르지 못해 빈 목록인지를 함께 준다(위치 검색이 일시 실패와 못 찾음을 나눈다). */
-  Result<R> fetch(String canonical, boolean requestedDates, Supplier<List<R>> call) {
+  public Result<R> fetch(String canonical, boolean requestedDates, Supplier<List<R>> call) {
     String name = policy.provider();
     String key = requestKey(canonical);
     String shortKey = key.substring(0, 12);

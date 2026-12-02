@@ -106,6 +106,16 @@ public final class PlaceClientResDTO {
   public record PlaceImage(String imageUrl, String thumbnailUrl, String pageUrl) {}
 
   /**
+   * 지도 서비스(Google Places)가 가진 장소 사진 한 장의 정보. 사진 주소는 따로 받는다({@code PlaceMapPhotoClient#photoUri}).
+   * Google 약관상 사진 이름은 저장하지 않는다(그때그때 받아 쓴다).
+   *
+   * @param name 사진 리소스 이름({@code places/<장소 ID>/photos/<사진>}).
+   * @param pageUrl 지도 서비스의 그 사진 주소(https, Google 호스트). 없으면 {@code null}.
+   * @param author 사진을 올린 사람 이름. 없으면 {@code null}.
+   */
+  public record MapPhotoRef(String name, String pageUrl, String author) {}
+
+  /**
    * LLM 장소 선정 결과(agent {@code PlaceSelectResponse}). agent가 후보에 없는 key나 받지 않은 근거 번호를 버렸지만, core가 한
    * 번 더 확인한다.
    *

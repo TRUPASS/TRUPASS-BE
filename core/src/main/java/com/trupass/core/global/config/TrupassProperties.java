@@ -269,6 +269,7 @@ public record TrupassProperties(
    * @param selectionTimeout AI 장소 선정(agent) 읽기 타임아웃. 넘으면 규칙 순위로 고른다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 웹 검색·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    * @param reviewTtl 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간. 검색 결과를 오래 두지 않는다.
+   * @param googlePhoto 이미지 검색으로 사진을 못 찾은 장소의 Google Places 사진.
    */
   public record Places(
       @DefaultValue("8s") Duration readTimeout,
@@ -279,7 +280,35 @@ public record TrupassProperties(
       @DefaultValue Tavily tavily,
       @DefaultValue Exa exa,
       @DefaultValue Kakao kakao,
-      @DefaultValue LinkPreview linkPreview) {}
+      @DefaultValue LinkPreview linkPreview,
+      @DefaultValue GooglePhoto googlePhoto) {}
+
+  /**
+   * 이미지 검색으로 대표 사진을 못 찾은 추천 장소의 Google Places 사진. 키와 주소는 {@code trupass.search.google-places} 것을 같이
+   * 쓰고, 키가 비어 있으면 부르지 않는다.
+   *
+   * <p>사진 주소를 받는 호출만 유료다(Place Details Photos). 장소 ID와 사진 목록은 ID만 받는 무료 호출이다. Google 약관상 사진 이름 ·
+   * 주소는 저장하면 안 되어 DB에 쓰지 않고 서버 메모리에만 잠깐 둔다. 오래 저장하는 것은 장소 ID뿐이다.
+   *
+   * @param enabled false면 부르지 않는다.
+   * @param monthlyLimit 한 달(한국 시간)에 사진 주소를 받을 수 있는 횟수. 0 이하면 부르지 않는다.
+   * @param dailyLimit 하루(한국 시간)에 사진 주소를 받을 수 있는 횟수. 이미지 검색이 장애일 때처럼 대상이 한꺼번에 늘어도 월 한도를 하루에 다 쓰지 않게
+   *     한다. 0 이하면 일 한도를 두지 않는다.
+   * @param photoTtl 찾은 사진 주소를 다시 쓰는 시간(서버 메모리). 주소가 오래가지 않아 짧게 둔다.
+   * @param missTtl 사진이 없는 장소를 다시 찾지 않는 시간(서버 메모리).
+   * @param idTtl 찾은 장소 ID(못 찾은 결과 포함)를 다시 쓰는 시간(DB).
+   * @param maxWidthPx 받을 사진의 최대 너비.
+   * @param timeout 한 응답에서 사진을 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 찾은 사진만 준다.
+   */
+  public record GooglePhoto(
+      @DefaultValue("true") boolean enabled,
+      @DefaultValue("900") int monthlyLimit,
+      @DefaultValue("100") int dailyLimit,
+      @DefaultValue("10m") Duration photoTtl,
+      @DefaultValue("6h") Duration missTtl,
+      @DefaultValue("30d") Duration idTtl,
+      @DefaultValue("480") int maxWidthPx,
+      @DefaultValue("3s") Duration timeout) {}
 
   /** 자체 호스팅 SearXNG 주소(예: {@code http://localhost:8888}). 비어 있으면 쓰지 않는다. */
   public record Searxng(@DefaultValue("") String baseUrl) {}

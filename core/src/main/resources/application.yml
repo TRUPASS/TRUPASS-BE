@@ -116,7 +116,7 @@ trupass:
     # 유료 공급사 응답 캐시(search_provider_responses) 정리 주기. 서버가 뜬 뒤 1분에 처음 돌고, 그 뒤 이 주기마다 돈다.
     # Google Places만 다음 실행 전에 유효기간이 끝날 행까지 미리 지운다(지금 - (cache-ttl - 주기)). 그래서 서버가 떠 있고 제때 돌면 좌표가 30일을 넘겨 남지 않고,
     # 아직 유효한 좌표가 최대 한 주기 일찍 사라진다. 주기가 cache-ttl과 같으면 돌 때마다 모두 지운다.
-    # Ignav·SerpApi는 이미 만료된 행만 지운다(지금 - cache-ttl). 유효한 행은 일찍 지우지 않고, 지난 행이 최대 한 주기 더 남을 수 있다(조회는 지난 행을 쓰지 않는다).
+    # Ignav·SerpApi·장소 사진의 Google 장소 ID(google_place_ids)는 이미 만료된 행만 지운다(지금 - cache-ttl). 유효한 행은 일찍 지우지 않고, 지난 행이 최대 한 주기 더 남을 수 있다(조회는 지난 행을 쓰지 않는다).
     # 주기는 Google Places cache-ttl(기본 30일) 이하여야 한다. 더 길면 한 번 돈 직후 저장한 좌표가 다음 실행까지 30일을 넘겨 남으므로 서버가 뜨지 않는다.
     # 서버가 꺼져 있거나 1분을 못 버티고 다시 뜨기를 되풀이하면 저장할 때의 정리(같은 공급사의 이미 지난 행)만 남아 지난 행이 남을 수 있다.
     provider-cache-purge-interval: ${TRUPASS_SEARCH_PROVIDER_CACHE_PURGE_INTERVAL:1h}
@@ -139,6 +139,31 @@ trupass:
     # 블로그 검색(후기)과 이미지 검색(장소 대표 사진)에 같은 키를 쓴다.
     kakao:
       rest-api-key: ${KAKAO_REST_API_KEY:}
+    # 이미지 검색(카카오)으로 대표 사진을 못 찾은 장소의 Google Places 사진. 키·주소는 위 search.google-places 것을 같이 쓰고, 키가 비어 있으면 부르지 않는다.
+    # 사진도 후기 썸네일도 없는 장소만, 한 응답에 10곳까지 찾는다. 응답을 만들 때마다 찾고 사진 때문에 응답이 실패하지는 않는다(못 찾으면 사진 없이 준다).
+    # 장소 ID 찾기(Text Search, 필드 places.id)와 사진 목록(Place Details, 필드 id,photos)은 무료 SKU이고, 사진 주소를 받는 호출(Place Details Photos)만 유료 SKU다.
+    # 유료 호출은 사진이 있다고 확인된 장소에만 쓰고, 월 한도를 넘으면 부르지 않는다(search_provider_budgets, provider = google_place_photos).
+    # Google 약관상 사진 이름·주소는 저장하면 안 되어 DB에 쓰지 않는다(서버 메모리에만 잠깐 둔다). DB에 두는 것은 장소 ID뿐이다(search_provider_responses, provider = google_place_ids).
+    # 화면에는 사진과 함께 "Google Maps" 출처를 보여야 한다(응답의 photoSource = GOOGLE_MAPS). 썸네일처럼 자리가 좁으면 올린 사람 이름(photoAuthor)은
+    # 빼도 되지만, 큰 사진과 올린 사람이 나오는 곳(photoPageUrl)으로 갈 수 있어야 한다.
+    google-photo:
+      enabled: ${TRUPASS_PLACES_GOOGLE_PHOTO_ENABLED:true}
+      # 한 달(한국 시간)에 사진 주소를 받을 수 있는 횟수. 무료 제공량(월 1,000회) 안쪽으로 둔다. 0 이하면 끈다.
+      # Google은 무료 제공량을 태평양 시간 달로 세서, 한국 시간 월초 16~17시간은 Google 쪽에서 아직 앞 달이다. 이 값만으로 무료 범위가
+      # 보장되지는 않으므로 Google Cloud 콘솔에서 Places API(New)의 할당량 상한도 함께 건다.
+      monthly-limit: ${TRUPASS_PLACES_GOOGLE_PHOTO_MONTHLY_LIMIT:900}
+      # 하루(한국 시간)에 사진 주소를 받을 수 있는 횟수. 이미지 검색(카카오)이 장애이면 평소 사진이 있던 장소까지 대상이 되므로,
+      # 월 한도를 하루에 다 쓰지 않게 막는다. 0 이하면 일 한도를 두지 않는다.
+      daily-limit: ${TRUPASS_PLACES_GOOGLE_PHOTO_DAILY_LIMIT:100}
+      # 찾은 사진 주소를 서버 메모리에서 다시 쓰는 시간. 주소가 오래가지 않아 짧게 둔다.
+      photo-ttl: 10m
+      # 사진이 없는 장소(Google에 없는 장소 포함)를 다시 찾지 않는 시간(서버 메모리). 실패한 조회는 1분 뒤 다시 찾는다.
+      miss-ttl: 6h
+      # 찾은 장소 ID(못 찾은 결과 포함)를 DB에 두는 시간.
+      id-ttl: 30d
+      max-width-px: 480
+      # 한 응답에서 사진을 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 찾은 사진만 준다.
+      timeout: 3s
   # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
   payment:
     toss:

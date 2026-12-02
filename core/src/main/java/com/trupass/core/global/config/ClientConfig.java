@@ -13,12 +13,15 @@ import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceImageClient;
+import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.exa.ExaPlaceWebSearchClient;
+import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
+import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
 import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
@@ -87,6 +90,8 @@ import org.springframework.web.client.RestClient;
  *       바꾼다. 꺼지면 고정 환율이다.
  *   <li>{@code trupass.search.google-places.api-key}가 있으면 좌표가 없는 숙소 위치를 Google Places(유료)로 찾는다. 같은
  *       검색어는 캐시하고 월 한도를 넘으면 부르지 않는다. 없으면 부르지 않는다.
+ *   <li>{@code trupass.places.google-photo.enabled} = true이고 위의 Google Places 키가 있으면, 이미지 검색으로 사진을
+ *       못 찾은 추천 장소의 사진을 Google Places(사진 주소만 유료)로 채운다. 월 한도를 넘으면 부르지 않는다.
  *   <li>{@code trupass.search.mofa.service-key}가 있으면 목적지 여행경보·무비자 표식을 외교부 공공데이터로 채운다. 없으면 부르지 않는다.
  * </ul>
  *
@@ -386,6 +391,40 @@ public class ClientConfig {
                   restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
               places.kakao().restApiKey());
     };
+  }
+
+  /**
+   * 장소 사진(Google Places). 이미지 검색으로 사진을 못 찾은 장소에만 쓴다. 숙소 위치 검색과 같은 키 · 주소를 쓴다. 키가 비어 있거나 꺼져 있거나 월
+   * 한도가 0 이하면 {@code enabled()}가 false이고 부르지 않는다(저장소도 찾지 않는다).
+   */
+  @Bean
+  PlaceMapPhotoClient placeMapPhotoClient(
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<SearchProviderCallRepository> providerCalls,
+      Clock clock) {
+    TrupassProperties.GooglePlaces places = properties.search().googlePlaces();
+    TrupassProperties.GooglePhoto photo = properties.places().googlePhoto();
+    boolean keyed = places.apiKey() != null && !places.apiKey().isBlank();
+    boolean on = keyed && photo.enabled() && photo.monthlyLimit() > 0;
+    GooglePlacePhotoClient client =
+        new GooglePlacePhotoClient(
+            searchRestClient(restClientBuilder, properties, places.baseUrl(), photo.timeout()),
+            on ? places.apiKey() : "",
+            clock);
+    if (!on) {
+      log.info(
+          "Google place photos off ({})",
+          !keyed ? "api key is blank" : !photo.enabled() ? "disabled" : "monthly limit is 0");
+      return client;
+    }
+    return new PaidPlaceMapPhotoClient(
+        client,
+        providerCalls.getObject(),
+        PaidProviderPolicies.googlePlaceIds(photo),
+        PaidProviderPolicies.googlePlacePhotos(photo),
+        client::available,
+        clock);
   }
 
   /** 장소 추천의 LLM 선정. 검색 추천과 같은 agent를 부르고, 타임아웃만 따로 둔다(넘으면 규칙 순위로 고른다). */

@@ -10,6 +10,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
@@ -17,6 +18,7 @@ import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -28,6 +30,7 @@ import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceImageClient;
+import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
@@ -106,6 +109,9 @@ class PlaceRecommendationFlowTest {
   @MockitoBean LinkPreviewClient linkPreviewClient;
   @MockitoBean PlaceImageClient placeImageClient;
   @MockitoBean PlaceSelectionClient selectionClient;
+
+  /** 장소 사진(Google Places). 따로 정하지 않으면 꺼져 있다({@code enabled()}가 false). */
+  @MockitoBean PlaceMapPhotoClient mapPhotoClient;
 
   /** 가짜 후기 검색이 받은 검색어 */
   private final List<String> reviewQueries = new CopyOnWriteArrayList<>();
@@ -363,6 +369,89 @@ class PlaceRecommendationFlowTest {
           // 사진 검색 실패는 후기 실패 안내에 넣지 않는다
           .andExpect(jsonPath("$.result.notices", empty()));
     }
+  }
+
+  @Test
+  void 이미지_검색으로_사진을_못_찾은_장소는_Google_Maps_사진을_응답에만_채우고_저장하지_않는다() throws Exception {
+    String token = accessToken("sub-place-map-photo");
+    CompletedSearch search = completedSearch("sub-place-map-photo");
+    // 미술관만 이미지 검색 결과가 없고, 후기에는 썸네일이 없다
+    willAnswer(
+            invocation -> {
+              String query = invocation.getArgument(0);
+              return query.equals("도쿄 국립서양미술관") ? Optional.empty() : Optional.of(photo(query, ""));
+            })
+        .given(placeImageClient)
+        .search(anyString());
+    willAnswer(
+            invocation -> {
+              PlaceClientReqDTO.ReviewSearch request = invocation.getArgument(0);
+              return List.of(
+                  new PlaceClientResDTO.ReviewLink(
+                      "https://blog.naver.com/" + Math.abs(request.query().hashCode()),
+                      request.query() + " 후기",
+                      "요약",
+                      "blog.naver.com",
+                      null,
+                      null));
+            })
+        .given(reviewLinkClient)
+        .search(any());
+    String photoName = "places/ChIJtest_Place-01/photos/AbCd_ef-123";
+    String photoUri = "https://lh3.googleusercontent.com/place-photos/flow-test=s480";
+    String photoPage = "https://www.google.com/maps/place/?photo=flow-test";
+    given(mapPhotoClient.enabled()).willReturn(true);
+    given(mapPhotoClient.placeId(anyString(), anyDouble(), anyDouble()))
+        .willReturn(Optional.of("ChIJtest_Place-01"));
+    given(mapPhotoClient.firstPhoto("ChIJtest_Place-01"))
+        .willReturn(
+            Optional.of(new PlaceClientResDTO.MapPhotoRef(photoName, photoPage, "Test Author")));
+    given(mapPhotoClient.photoUri(photoName, 480)).willReturn(Optional.of(photoUri));
+
+    // 새로 추천할 때도, 저장한 추천을 다시 읽을 때도 같다
+    recommend(token, search, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[0].places[0].name").value("국립서양미술관"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoUrl").value(photoUri))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoThumbnailUrl").value(nullValue()))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoPageUrl").value(photoPage))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoSource").value("GOOGLE_MAPS"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoAuthor").value("Test Author"))
+        // 이미지 검색으로 찾은 사진은 그대로다
+        .andExpect(
+            jsonPath("$.result.groups[1].places[0].photoUrl")
+                .value(photo("도쿄 우에노 동물원", "").imageUrl()))
+        .andExpect(jsonPath("$.result.groups[1].places[0].photoSource").value("IMAGE_SEARCH"))
+        .andExpect(jsonPath("$.result.groups[1].places[0].photoAuthor").value(nullValue()));
+    latest(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoUrl").value(photoUri))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoSource").value("GOOGLE_MAPS"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].photoAuthor").value("Test Author"));
+
+    // 사진이 없는 장소는 미술관 하나뿐이라 그 장소만, 현지 이름과 좌표로 찾는다
+    verify(mapPhotoClient, times(1)).placeId(anyString(), anyDouble(), anyDouble());
+    verify(mapPhotoClient).placeId("国立西洋美術館", 35.7154, 139.7758);
+    // 두 번째 응답은 서버 메모리의 결과를 써서 유료 호출이 한 번뿐이다
+    verify(mapPhotoClient, times(1)).photoUri(photoName, 480);
+    // Google 사진 정보는 DB에 쓰지 않는다
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM place_recommendation_items i"
+                    + " JOIN place_recommendations r ON r.id = i.recommendation_id"
+                    + " WHERE r.search_version_id = ? AND i.name = '国立西洋美術館'"
+                    + " AND i.photo_url IS NULL AND i.photo_thumbnail_url IS NULL"
+                    + " AND i.photo_page_url IS NULL",
+                Integer.class,
+                search.versionId()))
+        .isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM place_recommendation_items"
+                    + " WHERE photo_url LIKE '%googleusercontent%'"
+                    + " OR photo_page_url LIKE '%google.com/maps/place%'",
+                Integer.class))
+        .isZero();
   }
 
   private static PlaceClientResDTO.PlaceImage photo(String query, String tag) {
