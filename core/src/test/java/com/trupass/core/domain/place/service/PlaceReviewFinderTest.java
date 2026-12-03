@@ -5,13 +5,20 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
+import com.trupass.core.domain.place.client.memory.CachedLinkPreviewClient;
+import com.trupass.core.domain.place.client.memory.CachedPlaceImageClient;
+import com.trupass.core.domain.place.client.memory.CachedReviewLinkClient;
 import com.trupass.core.domain.place.exception.PlaceErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -82,6 +89,42 @@ class PlaceReviewFinderTest {
     assertThat(found.failed()).isEqualTo(1);
     assertThat(found.reviews().get(1L)).isEmpty();
     assertThat(found.photos()).containsEntry(1L, Optional.of(photo()));
+  }
+
+  @Test
+  void 메모리에_두는_client로_감싸면_같은_장소를_다시_찾아도_공급사를_또_부르지_않는다() {
+    // 썸네일이 없는 후기라 원문 대표 이미지도 읽는다.
+    PlaceClientResDTO.ReviewLink bare =
+        new PlaceClientResDTO.ReviewLink(
+            "https://blog.example/1", "후기", "요약", "blog.example", null, null);
+    given(reviewLinkClient.search(any())).willReturn(List.of(bare));
+    given(placeImageClient.search(anyString())).willReturn(Optional.of(photo()));
+    given(linkPreviewClient.imageOf(anyString())).willReturn(Optional.of("https://img.example/og"));
+    Clock clock = Clock.systemUTC();
+    Duration ttl = Duration.ofHours(6);
+    PlaceReviewFinder cached =
+        new PlaceReviewFinder(
+            new CachedReviewLinkClient(reviewLinkClient, ttl, clock),
+            new CachedLinkPreviewClient(linkPreviewClient, ttl, clock),
+            new CachedPlaceImageClient(placeImageClient, ttl, clock));
+    List<PlaceReviewFinder.Target<Long>> targets =
+        List.of(
+            new PlaceReviewFinder.Target<>(1L, "도쿄 국립서양미술관"),
+            new PlaceReviewFinder.Target<>(2L, "도쿄 우에노 공원"));
+
+    PlaceReviewFinder.Found<Long> first = cached.find(targets, true);
+    PlaceReviewFinder.Found<Long> second = cached.find(targets, true);
+
+    assertThat(second).isEqualTo(first);
+    assertThat(first.failed()).isZero();
+    assertThat(first.reviews().get(1L))
+        .singleElement()
+        .satisfies(review -> assertThat(review.thumbnailUrl()).isEqualTo("https://img.example/og"));
+    assertThat(first.photos()).containsEntry(2L, Optional.of(photo()));
+    // 장소마다 후기 한 번 · 사진 한 번, 같은 원문 주소는 한 번만 읽었다.
+    verify(reviewLinkClient, times(2)).search(any());
+    verify(placeImageClient, times(2)).search(anyString());
+    verify(linkPreviewClient, times(1)).imageOf(anyString());
   }
 
   private static PlaceClientResDTO.ReviewLink link(String url) {
