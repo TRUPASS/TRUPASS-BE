@@ -130,6 +130,11 @@ trupass:
     daily-limit: ${TRUPASS_PLACES_DAILY_LIMIT:30}
     # 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간(후기 검색 결과를 오래 두지 않는다).
     review-ttl: 24h
+    # 후기 · 대표 사진 검색 결과를 서버 메모리에 두고 같은 검색어에 다시 쓰는 시간(DB에 저장하지 않는다).
+    # review-ttl 뒤 후기를 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않는다.
+    # 그래서 화면의 후기 · 사진은 최대 review-ttl + review-cache-ttl 전 결과일 수 있다. 0이면 끈다.
+    # 못 찾은 결과("없음")는 이 값과 상관없이 길어도 6시간만 둔다(없음이 오래 남으면 Google 유료 사진 호출이 이어진다).
+    review-cache-ttl: ${TRUPASS_PLACES_REVIEW_CACHE_TTL:48h}
     searxng:
       # 로컬: docker compose -f infra/docker-compose.yml --profile search up -d searxng
       base-url: ${SEARXNG_BASE_URL:}

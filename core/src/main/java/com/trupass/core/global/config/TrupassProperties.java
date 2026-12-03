@@ -271,6 +271,9 @@ public record TrupassProperties(
    * @param selectionTimeout AI 장소 선정(agent) 읽기 타임아웃. 넘으면 규칙 순위로 고른다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 웹 검색·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    * @param reviewTtl 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간. 검색 결과를 오래 두지 않는다.
+   * @param reviewCacheTtl 후기 · 대표 사진 검색 결과와 후기 원문 대표 이미지 주소를 서버 메모리에 두고 다시 쓰는 시간(DB에 저장하지 않는다).
+   *     {@code reviewTtl} 뒤 후기를 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않아, 화면의 후기 · 사진은 최대 {@code
+   *     reviewTtl + reviewCacheTtl} 전 결과일 수 있다. 못 찾은 결과("없음")는 이 값과 상관없이 길어도 6시간만 둔다. 0 이하면 두지 않는다.
    * @param googlePhoto 이미지 검색으로 사진을 못 찾은 장소의 Google Places 사진.
    */
   public record Places(
@@ -278,6 +281,7 @@ public record TrupassProperties(
       @DefaultValue("20s") Duration selectionTimeout,
       @DefaultValue("30") int dailyLimit,
       @DefaultValue("24h") Duration reviewTtl,
+      @DefaultValue("48h") Duration reviewCacheTtl,
       @DefaultValue Searxng searxng,
       @DefaultValue Tavily tavily,
       @DefaultValue Exa exa,

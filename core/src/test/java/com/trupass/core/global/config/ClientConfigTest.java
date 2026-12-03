@@ -16,12 +16,23 @@ import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
+import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
+import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
 import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
+import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
+import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
+import com.trupass.core.domain.place.client.memory.CachedLinkPreviewClient;
+import com.trupass.core.domain.place.client.memory.CachedPlaceImageClient;
+import com.trupass.core.domain.place.client.memory.CachedReviewLinkClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
+import com.trupass.core.domain.place.client.mock.MockReviewLinkClient;
+import com.trupass.core.domain.place.client.opengraph.OpenGraphLinkPreviewClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClient;
 import com.trupass.core.domain.search.client.FxRateClients;
@@ -37,15 +48,25 @@ import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.web.client.RestClient;
 
 class ClientConfigTest {
@@ -441,6 +462,132 @@ class ClientConfigTest {
                             context.getBean(TrupassProperties.class).places().googlePhoto())
                         .dailyLimit())
                 .isEqualTo(Integer.MAX_VALUE));
+  }
+
+  @Test
+  void 후기와_대표_사진_검색은_kakao면_기본_48시간_메모리에_두는_client로_감싼다() {
+    runner
+        .withPropertyValues("trupass.clients.review-link=kakao")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(TrupassProperties.class).places().reviewCacheTtl())
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(CachedReviewLinkClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(CachedPlaceImageClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(CachedLinkPreviewClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+        });
+  }
+
+  @Test
+  void review_cache_ttl이_0이면_감싸지_않는다() {
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao", "trupass.places.review-cache-ttl=0")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(KakaoReviewLinkClient.class);
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(KakaoPlaceImageClient.class);
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(OpenGraphLinkPreviewClient.class);
+        });
+  }
+
+  @Test
+  void 후기와_대표_사진_검색이_mock이면_감싸지_않는다() {
+    // 기본값이 mock이다. 원문 대표 이미지는 review-link와 상관없이 감싼다.
+    runner.run(context -> {
+      assertThat(context.getBean(ReviewLinkClient.class)).isInstanceOf(MockReviewLinkClient.class);
+      assertThat(context.getBean(PlaceImageClient.class)).isInstanceOf(MockPlaceImageClient.class);
+      assertThat(context.getBean(LinkPreviewClient.class))
+          .isInstanceOf(CachedLinkPreviewClient.class);
+    });
+  }
+
+  @Test
+  void 메모리에_두는_시간은_review_ttl보다_길어도_review_cache_ttl_그대로다() {
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao",
+            "trupass.places.review-cache-ttl=72h",
+            "trupass.places.review-ttl=24h")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+        });
+  }
+
+  @Test
+  void review_ttl이_0이어도_review_cache_ttl이_양수면_감싼다() {
+    // review-ttl은 저장한 후기를 다시 찾는 주기일 뿐, 메모리에 두는 것을 켜고 끄지 않는다.
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao",
+            "trupass.places.review-ttl=0",
+            "trupass.places.review-cache-ttl=1h")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(CachedReviewLinkClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(CachedPlaceImageClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(CachedLinkPreviewClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+        });
+  }
+
+  @Test
+  void application_yml의_review_cache_ttl은_기본_48시간이고_환경_변수로_바꾼다() throws IOException {
+    assertThat(reviewCacheTtlInYml(Map.of())).isEqualTo(Duration.ofHours(48));
+    assertThat(reviewCacheTtlInYml(Map.of("TRUPASS_PLACES_REVIEW_CACHE_TTL", "72h")))
+        .isEqualTo(Duration.ofHours(72));
+    assertThat(reviewCacheTtlInYml(Map.of("TRUPASS_PLACES_REVIEW_CACHE_TTL", "0")))
+        .isEqualTo(Duration.ZERO);
+  }
+
+  /**
+   * {@code application.yml}의 기본 문서(프로필 조건이 없는 것)로 {@code trupass.places.review-cache-ttl}을 묶는다. 이
+   * 기계의 환경 변수는 보지 않고 {@code env}만 본다.
+   */
+  private static Duration reviewCacheTtlInYml(Map<String, Object> env) throws IOException {
+    MutablePropertySources sources = new MutablePropertySources();
+    sources.addLast(new MapPropertySource("env", env));
+    for (PropertySource<?> document :
+        new YamlPropertySourceLoader()
+            .load("application.yml", new ClassPathResource("application.yml"))) {
+      if (!document.containsProperty("spring.config.activate.on-profile")) {
+        sources.addLast(document);
+      }
+    }
+    return new Binder(
+            ConfigurationPropertySources.from(sources),
+            new PropertySourcesPlaceholdersResolver(sources))
+        .bind("trupass.places.review-cache-ttl", Duration.class)
+        .get();
   }
 
   @Test
