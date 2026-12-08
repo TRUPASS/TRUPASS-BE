@@ -77,6 +77,20 @@ public class PaymentMethodService {
   }
 
   /**
+   * 결제 권한(mandate)에 묶을 내 카드 한 건. 삭제한 카드와 남의 카드는 없는 것으로 본다. 결제 토큰은 꺼내지 않는다.
+   *
+   * @throws GeneralException 내 ACTIVE 결제수단이 아니면 {@code PAYMENT404_2}
+   */
+  public PaymentMethodResDTO.PaymentMethodInfo activeCard(Long userId, Long paymentMethodId) {
+    PaymentMethod paymentMethod =
+        paymentMethodRepository
+            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    // 결제 권한 기능이 생기면 유효한 권한에 묶였는지 채운다.
+    return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
+  }
+
+  /**
    * 카드 등록창이 돌려준 authKey로 결제 토큰을 발급받아 카드를 등록한다.
    *
    * <p>customerKey는 그 사용자에게 서버가 만들어 준 값이어야 한다. 다른 사람의 고객 키로 발급받은 토큰을 내 카드로 등록하는 것을 막는다.

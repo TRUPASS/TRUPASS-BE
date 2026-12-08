@@ -122,6 +122,29 @@ class PaymentMethodServiceTest {
     verify(paymentClient, never()).revokeBillingKey(any());
   }
 
+  @Test
+  void 결제_권한에_묶을_내_카드_한_건을_카드_정보만_담아_돌려준다() {
+    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
+        .willReturn(Optional.of(card()));
+
+    var info = service.activeCard(1L, 3L);
+
+    assertThat(info.cardCompany()).isEqualTo("목업카드");
+    assertThat(info.cardLast4()).isEqualTo("4821");
+    assertThat(info.cardType()).isEqualTo(CardType.CREDIT);
+    assertThat(info.status()).isEqualTo(PaymentMethodStatus.ACTIVE);
+  }
+
+  @Test
+  void 내_ACTIVE_결제수단이_아니면_결제_권한에_묶을_수_없다() {
+    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
+        .willReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.activeCard(1L, 3L))
+        .isInstanceOf(GeneralException.class)
+        .hasMessage(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND.getMessage());
+  }
+
   private static PaymentMethod card() {
     return new PaymentMethod(1L, "mock_bk_1", "목업카드", CardType.CREDIT, "4821", 12, 2029, NOW);
   }
