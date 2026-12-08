@@ -3,6 +3,7 @@ package com.trupass.core.domain.passkey.service;
 import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
+import com.trupass.core.domain.passkey.dto.StepUpResDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyCredential;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
@@ -87,6 +88,29 @@ public class PasskeyService {
         passkeyCredentialRepository.findAllByUserIdOrderByIdAsc(userId).stream()
             .map(PasskeyResDTO.Item::of)
             .toList());
+  }
+
+  /**
+   * 다른 도메인(결제 권한 서명 등)이 패스키 서명을 받을 때 브라우저에 넘길 옵션. 내 패스키를 모두 {@code allowCredentials}에 담는다.
+   *
+   * <p>challenge는 부르는 쪽이 만들고 저장한다. 난수가 아니라 서명할 원문의 해시처럼 내용에 묶인 바이트를 넘길 수 있다. 검증도 부르는 쪽이 같은
+   * challenge로 한다. 이 메서드는 아무것도 저장하지 않는다.
+   *
+   * @throws GeneralException 패스키 설정이 없으면 {@code PASSKEY503_2}, 등록한 패스키가 없으면 {@code PASSKEY403_1}
+   */
+  public StepUpResDTO.RequestOptions authenticationOptions(Long userId, byte[] challenge) {
+    requireConfigured();
+    List<PasskeyCredential> passkeys =
+        passkeyCredentialRepository.findAllByUserIdOrderByIdAsc(userId);
+    if (passkeys.isEmpty()) {
+      throw new GeneralException(PasskeyErrorCode.NO_PASSKEY);
+    }
+    return new StepUpResDTO.RequestOptions(
+        Base64Url.encode(challenge),
+        TIMEOUT_MILLIS,
+        relyingParty.rpId(),
+        passkeys.stream().map(PasskeyResDTO.CredentialDescriptor::of).toList(),
+        "required");
   }
 
   /**
