@@ -1,0 +1,59 @@
+package com.trupass.core.domain.mandate.dto;
+
+import com.trupass.core.domain.mandate.entity.enums.AllowedItem;
+import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
+import com.trupass.core.domain.mandate.service.MandateDocument;
+import com.trupass.core.domain.passkey.dto.StepUpResDTO;
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+public final class MandateResDTO {
+  private MandateResDTO() {}
+
+  /**
+   * {@code POST /mandates/signing-options}.
+   *
+   * @param signingRequestId 결제 권한 등록({@code POST /mandates})에 그대로 보낸다
+   * @param document 화면에 보여 줄 권한 증명서
+   * @param signedPayload 서명 원문. challenge는 이 원문(UTF-8)의 SHA-256이다
+   * @param publicKey FE가 {@code startAuthentication({ optionsJSON })}에 그대로 넘기는 값
+   * @param expiresAt 이 서명 요청이 만료되는 시각. 지나면 다시 서명 준비부터 한다
+   */
+  public record SigningOptions(
+      String signingRequestId,
+      Document document,
+      @Schema(description = "서명 원문(정규화한 JSON). challenge 는 이 원문 UTF-8 바이트의 SHA-256 이다")
+          String signedPayload,
+      StepUpResDTO.RequestOptions publicKey,
+      Instant expiresAt) {}
+
+  /** 권한 증명서. */
+  public record Document(
+      @Schema(description = "발급 대상 이름(Google 계정 이름, 없으면 닉네임)") String holderName,
+      String email,
+      String cardCompany,
+      @Schema(description = "카드 번호 끝 4자리. PG가 가린 자리는 * 로 온다") String cardLast4,
+      @Schema(description = "1회 한도(원)") long perPaymentLimit,
+      @Schema(description = "월 누적 한도(원)") long monthlyLimit,
+      List<AllowedItem> allowedItems,
+      @Schema(description = "유효기간 시작(서명일, 한국 시간)") LocalDate validFrom,
+      @Schema(description = "유효기간 끝(그날 포함, 한국 시간)") LocalDate validUntil,
+      ApprovalMode approvalMode) {
+
+    public static Document from(MandateDocument document) {
+      return new Document(
+          document.holderName(),
+          document.email(),
+          document.cardCompany(),
+          document.cardLast4(),
+          document.perPaymentLimit(),
+          document.monthlyLimit(),
+          document.allowedItems(),
+          document.validFrom(),
+          document.validUntil(),
+          document.approvalMode());
+    }
+  }
+}
