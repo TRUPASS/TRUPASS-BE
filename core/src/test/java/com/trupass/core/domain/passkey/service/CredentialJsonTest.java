@@ -205,6 +205,21 @@ class CredentialJsonTest {
   }
 
   @Test
+  void 인증_응답의_바이트_필드가_base64url이_아니면_검증_실패다() {
+    // 표준 base64 문자(+ /), 그 밖의 문자, 길이가 맞지 않는 값
+    for (String bad : new String[] {"ab+c", "ab/c", "e30!", "e30 ", "A"}) {
+      for (String field : new String[] {"id", "rawId"}) {
+        assertRejected(() -> CredentialJson.assertion(mutate(assertion(), c -> c.put(field, bad))));
+      }
+      for (String field :
+          new String[] {"clientDataJSON", "authenticatorData", "signature", "userHandle"}) {
+        assertRejected(
+            () -> CredentialJson.assertion(mutate(assertion(), c -> response(c).put(field, bad))));
+      }
+    }
+  }
+
+  @Test
   void type이_public_key가_아니면_검증_실패다() {
     assertRejected(
         () -> CredentialJson.registration(mutate(registration(), c -> c.put("type", "password"))));

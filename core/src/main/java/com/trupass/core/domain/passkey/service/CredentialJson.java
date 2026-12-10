@@ -2,6 +2,7 @@ package com.trupass.core.domain.passkey.service;
 
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.util.Base64;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -14,6 +15,9 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>요청 본문을 그대로 라이브러리에 넘기지 않는다. 브라우저 · 비밀번호 관리자마다 덧붙이는 필드가 다르고, 모르는 필드나 틀린 타입 하나로 해석이 실패할 수 있다. 필수
  * 필드가 없거나 타입이 다르면 {@code PASSKEY400_2}다.
+ *
+ * <p>인증 응답의 바이트 필드(id · rawId · clientDataJSON · authenticatorData · signature · userHandle)는
+ * base64url인지도 여기서 본다. 형식이 틀린 요청은 challenge(서명 요청)를 꺼내기 전에 거절해야 한 번뿐인 challenge가 소모되지 않는다.
  */
 final class CredentialJson {
   /** 다시 만든 JSON의 최대 길이. 정상 응답은 수 KB를 넘지 않는다. */
@@ -21,6 +25,7 @@ final class CredentialJson {
 
   private static final String PUBLIC_KEY = "public-key";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
+  private static final Base64.Decoder BASE64URL = Base64.getUrlDecoder();
 
   private CredentialJson() {}
 
@@ -38,14 +43,16 @@ final class CredentialJson {
   /** 인증 응답({@code navigator.credentials.get()}의 결과). */
   static String assertion(@Nullable JsonNode credential) {
     ObjectNode rebuilt = base(credential);
+    requiredBase64Url(credential, "id");
+    requiredBase64Url(credential, "rawId");
     JsonNode response = credential.path("response");
     ObjectNode rebuiltResponse = rebuilt.putObject("response");
-    rebuiltResponse.put("clientDataJSON", requiredText(response, "clientDataJSON"));
-    rebuiltResponse.put("authenticatorData", requiredText(response, "authenticatorData"));
-    rebuiltResponse.put("signature", requiredText(response, "signature"));
+    rebuiltResponse.put("clientDataJSON", requiredBase64Url(response, "clientDataJSON"));
+    rebuiltResponse.put("authenticatorData", requiredBase64Url(response, "authenticatorData"));
+    rebuiltResponse.put("signature", requiredBase64Url(response, "signature"));
     JsonNode userHandle = response.path("userHandle");
     if (userHandle.isString() && !userHandle.stringValue().isEmpty()) {
-      rebuiltResponse.put("userHandle", userHandle.stringValue());
+      rebuiltResponse.put("userHandle", requiredBase64Url(response, "userHandle"));
     }
     return write(rebuilt);
   }
@@ -93,6 +100,16 @@ final class CredentialJson {
       throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
     }
     return value.stringValue();
+  }
+
+  private static String requiredBase64Url(JsonNode node, String field) {
+    String value = requiredText(node, field);
+    try {
+      BASE64URL.decode(value);
+    } catch (IllegalArgumentException e) {
+      throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
+    }
+    return value;
   }
 
   private static String write(ObjectNode rebuilt) {
