@@ -5,7 +5,7 @@ import com.trupass.core.domain.mandate.client.dto.AuditClientReqDTO;
 import com.trupass.core.domain.mandate.client.dto.AuditClientResDTO;
 import org.springframework.stereotype.Service;
 
-/** 사용자 서명(AP2 Mandate) 검증과 서명 원본·영수증 보관. 서명 검증은 WebAuthn 라이브러리를 정한 뒤 추가한다(ADR-0003). */
+/** 서명 원본·영수증 보관. 결제 권한 서명 검증은 {@link MandateRegisterService}가 패스키 서비스로 한다. */
 @Service
 public class MandateService {
   private final AuditClient auditClient;

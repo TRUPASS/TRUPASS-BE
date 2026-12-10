@@ -2,12 +2,15 @@ package com.trupass.core.domain.mandate.dto;
 
 import com.trupass.core.domain.mandate.entity.enums.AllowedItem;
 import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
+import com.trupass.core.domain.mandate.entity.enums.MandateStatus;
+import com.trupass.core.domain.mandate.entity.enums.TermType;
 import com.trupass.core.domain.mandate.service.MandateDocument;
 import com.trupass.core.domain.passkey.dto.StepUpResDTO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 public final class MandateResDTO {
   private MandateResDTO() {}
@@ -56,4 +59,57 @@ public final class MandateResDTO {
           document.approvalMode());
     }
   }
+
+  /** {@code POST /mandates}. 등록한 결제 권한. */
+  public record Mandate(
+      Long mandateId,
+      @Schema(description = "화면에 보여 줄 권한 번호. TP-M-{서명한 날 yyMMdd}{id}", example = "TP-M-26111002")
+          String mandateNo,
+      String holderName,
+      PaymentMethod paymentMethod,
+      @Schema(description = "1회 한도(원)") long perPaymentLimit,
+      @Schema(description = "월 누적 한도(원)") long monthlyLimit,
+      boolean allowFlight,
+      boolean allowStay,
+      boolean allowExperience,
+      TermType termType,
+      @Schema(description = "유효기간 시작(한국 날짜)") LocalDate validFrom,
+      @Schema(description = "유효기간 끝(그날 포함, 한국 날짜)") LocalDate validUntil,
+      ApprovalMode approvalMode,
+      @Schema(description = "ACTIVE | EXPIRED | REVOKED. 유효기간이 지난 권한은 EXPIRED")
+          MandateStatus status,
+      Instant signedAt,
+      @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt) {
+
+    /**
+     * @param today 한국 날짜. 유효기간이 지났는지 볼 때 쓴다
+     */
+    public static Mandate of(
+        com.trupass.core.domain.mandate.entity.Mandate mandate, LocalDate today) {
+      return new Mandate(
+          mandate.getId(),
+          mandate.mandateNo(),
+          mandate.getHolderName(),
+          new PaymentMethod(
+              mandate.getPaymentMethodId(), mandate.getCardCompany(), mandate.getCardLast4()),
+          mandate.getPerPaymentLimit(),
+          mandate.getMonthlyLimit(),
+          mandate.isAllowFlight(),
+          mandate.isAllowStay(),
+          mandate.isAllowExperience(),
+          mandate.getTermType(),
+          mandate.getValidFrom(),
+          mandate.getValidUntil(),
+          mandate.getApprovalMode(),
+          mandate.statusOn(today),
+          mandate.getSignedAt(),
+          mandate.getRevokedAt());
+    }
+  }
+
+  /** 결제 권한에 묶인 카드. 서명할 때의 값이다. */
+  public record PaymentMethod(
+      Long paymentMethodId,
+      String cardCompany,
+      @Schema(description = "카드 번호 끝 4자리. PG가 가린 자리는 * 로 온다") String cardLast4) {}
 }

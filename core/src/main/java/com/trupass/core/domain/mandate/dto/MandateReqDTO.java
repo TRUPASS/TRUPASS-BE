@@ -4,10 +4,13 @@ import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
 import com.trupass.core.domain.mandate.entity.enums.TermType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 public final class MandateReqDTO {
   private MandateReqDTO() {}
@@ -57,4 +60,22 @@ public final class MandateReqDTO {
       return (termType == TermType.CUSTOM) == (validUntil != null);
     }
   }
+
+  /**
+   * {@code POST /mandates}.
+   *
+   * @param signingRequestId 서명 준비({@code POST /mandates/signing-options})가 준 값
+   * @param credential 브라우저의 {@code navigator.credentials.get()} 결과(AuthenticationResponseJSON). FE는
+   *     가공하지 않고 그대로 보낸다
+   */
+  public record Register(
+      @NotBlank @Size(max = 64) String signingRequestId,
+      @Schema(
+              type = "object",
+              description =
+                  "startAuthentication() 이 돌려준 AuthenticationResponseJSON 그대로. 서버는 id, rawId, type, "
+                      + "response.clientDataJSON, response.authenticatorData, response.signature, "
+                      + "response.userHandle, authenticatorAttachment 만 읽는다")
+          @NotNull
+          JsonNode credential) {}
 }
