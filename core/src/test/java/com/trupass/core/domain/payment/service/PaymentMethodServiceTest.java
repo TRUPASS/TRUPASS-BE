@@ -222,7 +222,7 @@ class PaymentMethodServiceTest {
   void 연결을_풀_때는_그_결제_권한에_묶여_있을_때만_푼다() {
     PaymentMethod card = card();
     card.linkMandate(11L, LocalDate.parse("2027-11-28"), NOW);
-    given(paymentMethodRepository.findByIdAndUserId(3L, 1L)).willReturn(Optional.of(card));
+    given(paymentMethodRepository.findForUpdate(3L, 1L)).willReturn(Optional.of(card));
 
     service.unlinkMandate(1L, 3L, 10L);
     assertThat(card.getMandateId()).isEqualTo(11L);

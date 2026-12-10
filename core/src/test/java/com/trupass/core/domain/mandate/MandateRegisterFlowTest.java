@@ -397,6 +397,28 @@ class MandateRegisterFlowTest {
         .isEqualTo("ACTIVE");
   }
 
+  @Test
+  void 유효기간이_지난_권한의_카드를_지우는_동안_연결을_풀어도_카드는_DELETED로_남는다() throws Exception {
+    Session session = stepUp.verifiedLogin("mandate-register-race-unlink");
+    long cardId = registerCard(session.userId(), "bln_register_race_3");
+    // 어제(2026-11-30) 끝난 권한에 묶인 카드는 지울 수 있다
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(status ->
+            paymentMethodService.linkMandate(
+                session.userId(), cardId, 998L, LocalDate.parse("2026-11-30")));
+
+    Future<Throwable> unlink =
+        whileHolding(
+            () -> paymentMethodService.delete(session.userId(), cardId),
+            () -> paymentMethodService.unlinkMandate(session.userId(), cardId, 998L));
+
+    assertThat(unlink.get(10, TimeUnit.SECONDS)).isNull();
+    assertThat(
+            jdbc.queryForMap("SELECT status, mandate_id FROM payment_methods WHERE id = ?", cardId))
+        .containsEntry("status", "DELETED")
+        .containsEntry("mandate_id", null);
+  }
+
   /**
    * {@code first}를 트랜잭션 안에서 실행하고 커밋하기 전에 멈춘 채, 다른 스레드의 트랜잭션에서 {@code second}를 시작한다. {@code second}가
    * 기다리는 것을 확인한 뒤 {@code first}를 커밋하고, {@code second}가 던진 예외(없으면 null)를 돌려준다.

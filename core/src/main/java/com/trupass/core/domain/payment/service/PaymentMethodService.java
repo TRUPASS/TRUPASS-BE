@@ -185,10 +185,15 @@ public class PaymentMethodService {
     paymentMethodRepository.save(paymentMethod);
   }
 
-  /** 결제 권한을 폐기하거나 새 권한으로 바꿀 때 부른다. 카드가 그 권한에 묶여 있을 때만 연결을 푼다. 카드가 없으면 아무것도 하지 않는다. */
+  /**
+   * 결제 권한을 폐기하거나 새 권한으로 바꿀 때 부른다. 카드가 그 권한에 묶여 있을 때만 연결을 푼다. 카드가 없으면 아무것도 하지 않는다.
+   *
+   * <p>부르는 쪽의 트랜잭션 안에서 카드 행을 잠그고 읽는다. 유효기간이 지난 권한에 묶인 카드는 지울 수 있어서, 잠그지 않으면 그사이 커밋된 삭제를 읽은
+   * 상태(ACTIVE)로 되돌려 쓸 수 있다. 잠그면 삭제가 끝난 뒤의 값(DELETED)을 읽고 연결 열만 비운다.
+   */
   public void unlinkMandate(Long userId, Long paymentMethodId, Long mandateId) {
     paymentMethodRepository
-        .findByIdAndUserId(paymentMethodId, userId)
+        .findForUpdate(paymentMethodId, userId)
         .ifPresent(paymentMethod -> {
           paymentMethod.unlinkMandate(mandateId, clock.instant());
           paymentMethodRepository.save(paymentMethod);

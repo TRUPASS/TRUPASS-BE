@@ -30,6 +30,11 @@ public interface PaymentMethodRepository extends JpaRepository<PaymentMethod, Lo
           + " and p.status = com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus.ACTIVE")
   Optional<PaymentMethod> findActiveForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
-  /** 내 결제수단 한 건(삭제한 것 포함). 남의 것이면 비어 있다. */
-  Optional<PaymentMethod> findByIdAndUserId(Long id, Long userId);
+  /**
+   * 내 결제수단 한 건(삭제한 것 포함)을 {@code SELECT ... FOR UPDATE}로 잠근다. 결제 권한 연결을 풀 때 쓴다. 잠그지 않고 읽으면 그사이 커밋된
+   * 삭제(DELETED)를 읽은 값(ACTIVE)으로 덮어쓸 수 있다. 트랜잭션 안에서만 쓸 수 있다.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select p from PaymentMethod p where p.id = :id and p.userId = :userId")
+  Optional<PaymentMethod> findForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 }
