@@ -11,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -93,6 +94,39 @@ class LocalFileAuditClientTest {
 
     assertThat(Files.readAllLines(dir.resolve("receipts.jsonl"))).hasSize(1);
     assertThat(dir.resolve("mandates.jsonl")).doesNotExist();
+  }
+
+  @Test
+  void 앞선_실패가_남긴_꼬리를_잘라_내고_그_자리에_새_줄을_쓴다() throws Exception {
+    LocalFileAuditClient client = new LocalFileAuditClient(dir);
+    AuditClientResDTO.Stored a = client.appendMandate(mandate("msr_a", new byte[] {1}));
+    Path file = dir.resolve("mandates.jsonl").toAbsolutePath().normalize();
+    long completeEnd = Files.size(file);
+    // 쓰다 만 기록. 청크(8KB)보다 길게 두어 여러 번 거슬러 읽는 경우도 본다.
+    Files.writeString(
+        file, "{\"mandateId\":\"msr_broken\"," + "x".repeat(20_000), StandardOpenOption.APPEND);
+
+    AuditClientResDTO.Stored b = client.appendMandate(mandate("msr_b", new byte[] {2}));
+
+    assertThat(offsetOf(b)).isEqualTo(completeEnd);
+    List<String> lines = Files.readAllLines(file);
+    assertThat(lines).hasSize(2);
+    assertThat(MAPPER.readTree(lineAt(file, offsetOf(a))).get("mandateId").asString())
+        .isEqualTo("msr_a");
+    assertThat(MAPPER.readTree(lineAt(file, offsetOf(b))).get("mandateId").asString())
+        .isEqualTo("msr_b");
+  }
+
+  @Test
+  void 완전한_줄이_하나도_없는_꼬리는_모두_잘라_낸다() throws Exception {
+    LocalFileAuditClient client = new LocalFileAuditClient(dir);
+    Path file = dir.resolve("mandates.jsonl").toAbsolutePath().normalize();
+    Files.writeString(file, "{\"mandateId\":\"msr_broken\"");
+
+    AuditClientResDTO.Stored a = client.appendMandate(mandate("msr_a", new byte[] {1}));
+
+    assertThat(offsetOf(a)).isZero();
+    assertThat(Files.readAllLines(file)).hasSize(1);
   }
 
   @Test

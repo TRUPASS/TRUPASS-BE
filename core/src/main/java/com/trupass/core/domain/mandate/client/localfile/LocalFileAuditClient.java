@@ -30,6 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>한 건을 한 줄로 끝에 붙이고 디스크에 바로 쓴다(fsync). 원문은 base64로 넣는다. 돌려주는 위치는 {@code 파일 경로#그 줄이 시작하는 바이트
  * 위치}이고, 해시는 원문의 SHA-256(hex)이다. 쓰지 못하면 {@code MANDATE500_1}이다.
+ *
+ * <p>쓰다가 실패하면 그 줄의 시작 위치까지 파일을 되돌린다. 되돌리기도 실패해 줄바꿈으로 끝나지 않는 꼬리가 남으면, 다음 기록이 그 꼬리를 먼저 잘라 내고 쓴다. 실패한
+ * 기록은 호출한 쪽에 실패로 알렸으므로 잘라도 잃는 기록은 없고, 줄 단위로 읽어도 한 줄에 기록 두 개가 섞이지 않는다.
  */
 public class LocalFileAuditClient implements AuditClient {
   private static final Logger log = LoggerFactory.getLogger(LocalFileAuditClient.class);
@@ -78,21 +81,76 @@ public class LocalFileAuditClient implements AuditClient {
                 FileChannel.open(
                     file,
                     StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE,
-                    StandardOpenOption.APPEND);
+                    StandardOpenOption.READ,
+                    StandardOpenOption.WRITE);
             FileLock ignored = channel.lock()) {
-          long offset = channel.size();
-          ByteBuffer buffer = ByteBuffer.wrap(line);
-          while (buffer.hasRemaining()) {
-            channel.write(buffer);
+          long offset = endOfLastLine(channel, file);
+          try {
+            ByteBuffer buffer = ByteBuffer.wrap(line);
+            while (buffer.hasRemaining()) {
+              channel.write(buffer, offset + buffer.position());
+            }
+            channel.force(true);
+          } catch (IOException e) {
+            rollBack(channel, file, offset);
+            throw e;
           }
-          channel.force(true);
           return new AuditClientResDTO.Stored(file + "#" + offset, sha256);
         }
       } catch (IOException e) {
         log.error("감사 기록을 파일에 쓰지 못했다. file={}", file, e);
         throw new GeneralException(MandateErrorCode.AUDIT_WRITE_FAILED, e);
       }
+    }
+  }
+
+  /** 마지막 완전한 줄이 끝나는 위치. 파일이 줄바꿈으로 끝나지 않으면(앞선 실패가 남긴 꼬리) 마지막 줄바꿈 뒤를 잘라 내고 그 위치를 돌려준다. */
+  private static long endOfLastLine(FileChannel channel, Path file) throws IOException {
+    long size = channel.size();
+    if (size == 0 || byteAt(channel, size - 1) == '\n') {
+      return size;
+    }
+    long end = 0;
+    ByteBuffer chunk = ByteBuffer.allocate(8192);
+    for (long chunkEnd = size; chunkEnd > 0 && end == 0; ) {
+      long chunkStart = Math.max(0, chunkEnd - chunk.capacity());
+      chunk.clear().limit((int) (chunkEnd - chunkStart));
+      while (chunk.hasRemaining()) {
+        if (channel.read(chunk, chunkStart + chunk.position()) < 0) {
+          throw new IOException("파일을 끝까지 읽지 못했다");
+        }
+      }
+      for (int i = chunk.limit() - 1; i >= 0; i--) {
+        if (chunk.get(i) == '\n') {
+          end = chunkStart + i + 1;
+          break;
+        }
+      }
+      chunkEnd = chunkStart;
+    }
+    log.warn("감사 파일 끝에 완성되지 않은 기록이 있어 잘라 낸다. file={}, from={}, to={}", file, end, size);
+    channel.truncate(end);
+    channel.force(true);
+    return end;
+  }
+
+  private static byte byteAt(FileChannel channel, long position) throws IOException {
+    ByteBuffer one = ByteBuffer.allocate(1);
+    if (channel.read(one, position) != 1) {
+      throw new IOException("파일을 읽지 못했다");
+    }
+    return one.get(0);
+  }
+
+  /** 실패한 쓰기를 그 줄의 시작 위치까지 되돌린다. 되돌리지 못하면 다음 기록이 꼬리를 잘라 낸다. */
+  private static void rollBack(FileChannel channel, Path file, long offset) {
+    try {
+      if (channel.size() > offset) {
+        channel.truncate(offset);
+        channel.force(true);
+      }
+    } catch (IOException e) {
+      log.error("실패한 감사 기록을 되돌리지 못했다. 다음 기록이 잘라 낸다. file={}, offset={}", file, offset, e);
     }
   }
 
