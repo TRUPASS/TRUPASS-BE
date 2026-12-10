@@ -17,6 +17,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /workspace/app.jar ./app.jar
+# 감사 보관소(audit-data 볼륨) 마운트 지점. 이미지에 ubuntu 소유로 만들어 두어야 새 볼륨도 ubuntu 소유가 된다.
+RUN mkdir -p /app/data/audit && chown -R ubuntu:ubuntu /app/data
 USER ubuntu
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=5 \
