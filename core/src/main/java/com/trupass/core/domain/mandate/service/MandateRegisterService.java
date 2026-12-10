@@ -115,7 +115,8 @@ public class MandateRegisterService {
         userId,
         saved.getId(),
         verified.passkeyId());
-    return MandateResDTO.Mandate.of(saved, today);
+    // 방금 등록한 권한이라 이번 달 결제액은 0이다
+    return MandateResDTO.Mandate.of(saved, today, 0);
   }
 
   private Mandate save(
