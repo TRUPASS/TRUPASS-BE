@@ -2,15 +2,19 @@ package com.trupass.core.domain.mandate.controller;
 
 import com.trupass.core.domain.mandate.dto.MandateReqDTO;
 import com.trupass.core.domain.mandate.dto.MandateResDTO;
+import com.trupass.core.domain.mandate.service.MandateRegisterService;
 import com.trupass.core.domain.mandate.service.MandateSigningService;
 import com.trupass.core.global.apiPayload.ApiResponse;
+import com.trupass.core.global.apiPayload.code.GeneralSuccessCode;
 import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -18,9 +22,33 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "mandates")
 public class MandateController {
   private final MandateSigningService mandateSigningService;
+  private final MandateRegisterService mandateRegisterService;
 
-  public MandateController(MandateSigningService mandateSigningService) {
+  public MandateController(
+      MandateSigningService mandateSigningService, MandateRegisterService mandateRegisterService) {
     this.mandateSigningService = mandateSigningService;
+    this.mandateRegisterService = mandateRegisterService;
+  }
+
+  @PostMapping
+  @ResponseStatus(HttpStatus.CREATED)
+  @Operation(
+      summary = "결제 권한 등록",
+      description =
+          "POST /mandates/signing-options 로 받은 signingRequestId 와, 그 publicKey 로 startAuthentication() 이 "
+              + "돌려준 결과(credential)를 그대로 보낸다. 서버가 패스키 서명을 검증하고, 서명 원문과 서명 값을 감사 보관소에 남긴 뒤 "
+              + "결제 권한을 등록해 201 COMMON201 을 돌려준다. 이미 유효한 결제 권한이 있으면 그 권한은 REVOKED 가 되고(사용자마다 "
+              + "ACTIVE 권한은 하나), 카드 연결도 새 권한의 카드로 바뀐다. 서명 요청은 한 번만 쓸 수 있다: 서명 준비와 같은 로그인 세션에서 "
+              + "5분 안에 보내야 하고, 실패해도 다시 쓸 수 없으니 서명 준비부터 다시 한다. "
+              + "필수 값 누락은 COMMON400_1, credential 형식이 틀리거나 서명을 확인하지 못하면(내 패스키가 아님, 다른 원문에 서명함 등) "
+              + "MANDATE400_2, 서명 요청이 없으면(만료 · 이미 씀 · 새 요청으로 바뀜 · 다른 로그인 세션) MANDATE410_1, 서명 준비 뒤에 "
+              + "결제수단을 삭제했으면 PAYMENT404_2, 서명 원본 보관 실패는 MANDATE500_1, 서명 요청 저장소 장애는 MANDATE503_1. "
+              + "로그인하지 않았으면 401. 서명 실패를 401 이 아닌 400 으로 주는 것은, 401 이면 토큰 갱신 뒤 재시도가 410 으로 바뀌어 "
+              + "원인이 가려지기 때문이다.")
+  public ApiResponse<MandateResDTO.Mandate> register(
+      @LoginUserId Long userId, @Valid @RequestBody MandateReqDTO.Register request) {
+    return ApiResponse.of(
+        GeneralSuccessCode.CREATED, mandateRegisterService.register(userId, request));
   }
 
   @PostMapping("/signing-options")
