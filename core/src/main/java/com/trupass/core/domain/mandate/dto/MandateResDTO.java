@@ -114,6 +114,61 @@ public final class MandateResDTO {
   }
 
   /**
+   * {@code GET /mandates/{mandateId}}. 결제 권한 등록 응답({@link Mandate})과 같은 필드에 {@code
+   * passkeyDeviceName} · {@code signedPayload}가 더해진다. 서명 값(assertion)은 내려 주지 않는다.
+   */
+  public record Certificate(
+      Long mandateId,
+      @Schema(description = "화면에 보여 줄 권한 번호. TP-M-{서명한 날 yyMMdd}{id}", example = "TP-M-26111002")
+          String mandateNo,
+      String holderName,
+      PaymentMethod paymentMethod,
+      @Schema(description = "1회 한도(원)") long perPaymentLimit,
+      @Schema(description = "월 누적 한도(원)") long monthlyLimit,
+      boolean allowFlight,
+      boolean allowStay,
+      boolean allowExperience,
+      TermType termType,
+      @Schema(description = "유효기간 시작(한국 날짜)") LocalDate validFrom,
+      @Schema(description = "유효기간 끝(그날 포함, 한국 날짜)") LocalDate validUntil,
+      ApprovalMode approvalMode,
+      @Schema(description = "ACTIVE | EXPIRED | REVOKED. 유효기간이 지난 권한은 EXPIRED")
+          MandateStatus status,
+      Instant signedAt,
+      @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt,
+      @Schema(description = "이번 달(한국 날짜) 이 권한으로 결제한 누적 금액(원). 결제 기능 전까지는 0", example = "0")
+          long monthlyUsedAmount,
+      @Schema(description = "서명에 쓴 패스키의 기기 이름. 패스키에 이름을 저장하지 않아 지금은 항상 null")
+          @Nullable String passkeyDeviceName,
+      @Schema(description = "서명한 권한 내용 원문(정규화한 JSON). 서명 준비 응답의 signedPayload 와 같다")
+          String signedPayload) {
+
+    public static Certificate of(
+        Mandate mandate, @Nullable String passkeyDeviceName, String signedPayload) {
+      return new Certificate(
+          mandate.mandateId(),
+          mandate.mandateNo(),
+          mandate.holderName(),
+          mandate.paymentMethod(),
+          mandate.perPaymentLimit(),
+          mandate.monthlyLimit(),
+          mandate.allowFlight(),
+          mandate.allowStay(),
+          mandate.allowExperience(),
+          mandate.termType(),
+          mandate.validFrom(),
+          mandate.validUntil(),
+          mandate.approvalMode(),
+          mandate.status(),
+          mandate.signedAt(),
+          mandate.revokedAt(),
+          mandate.monthlyUsedAmount(),
+          passkeyDeviceName,
+          signedPayload);
+    }
+  }
+
+  /**
    * {@code GET /mandates/me}.
    *
    * @param registered 지금 유효한 결제 권한이 있는지

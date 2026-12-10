@@ -1,6 +1,7 @@
 package com.trupass.core.domain.mandate.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
@@ -9,7 +10,9 @@ import com.trupass.core.domain.mandate.entity.Mandate;
 import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
 import com.trupass.core.domain.mandate.entity.enums.MandateStatus;
 import com.trupass.core.domain.mandate.entity.enums.TermType;
+import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.repository.MandateRepository;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -89,6 +92,62 @@ class MandateQueryServiceTest {
 
     assertThat(me.registered()).isFalse();
     assertThat(me.mandate()).isNull();
+  }
+
+  @Test
+  void 권한_증명서는_등록_응답_필드에_서명_원문을_더하고_기기_이름은_null이다() {
+    given(mandateRepository.findByIdAndUserId(7L, USER_ID)).willReturn(Optional.of(mandate()));
+
+    MandateResDTO.Certificate certificate =
+        service(Instant.parse("2026-12-01T00:00:00Z")).certificate(USER_ID, 7L);
+
+    MandateResDTO.Mandate mandate =
+        MandateResDTO.Mandate.of(mandate(), LocalDate.parse("2026-12-01"), 0);
+    assertThat(certificate)
+        .isEqualTo(
+            MandateResDTO.Certificate.of(mandate, null, "{\"type\":\"trupass.mandate.v1\"}"));
+    assertThat(certificate.mandateNo()).isEqualTo("TP-M-26111007");
+    assertThat(certificate.status()).isEqualTo(MandateStatus.ACTIVE);
+    assertThat(certificate.passkeyDeviceName()).isNull();
+    assertThat(certificate.signedPayload()).isEqualTo("{\"type\":\"trupass.mandate.v1\"}");
+  }
+
+  @Test
+  void 폐기한_권한도_조회되고_REVOKED와_폐기_시각이_보인다() {
+    Mandate revoked = mandate();
+    Instant revokedAt = Instant.parse("2026-11-20T00:00:00Z");
+    revoked.close(LocalDate.parse("2026-11-20"), revokedAt);
+    given(mandateRepository.findByIdAndUserId(7L, USER_ID)).willReturn(Optional.of(revoked));
+
+    MandateResDTO.Certificate certificate =
+        service(Instant.parse("2026-12-01T00:00:00Z")).certificate(USER_ID, 7L);
+
+    assertThat(certificate.status()).isEqualTo(MandateStatus.REVOKED);
+    assertThat(certificate.revokedAt()).isEqualTo(revokedAt);
+  }
+
+  @Test
+  void 유효기간이_지난_권한도_조회되고_EXPIRED로_보인다() {
+    given(mandateRepository.findByIdAndUserId(7L, USER_ID)).willReturn(Optional.of(mandate()));
+
+    // KST 2027-11-10 00:00
+    MandateResDTO.Certificate certificate =
+        service(Instant.parse("2027-11-09T15:00:00Z")).certificate(USER_ID, 7L);
+
+    assertThat(certificate.status()).isEqualTo(MandateStatus.EXPIRED);
+    assertThat(certificate.revokedAt()).isNull();
+  }
+
+  @Test
+  void 없거나_남의_권한이면_MANDATE404_1이다() {
+    // 저장소는 내 것만 찾는다(findByIdAndUserId). 없을 때와 남의 것일 때 모두 비어 있다
+    given(mandateRepository.findByIdAndUserId(7L, USER_ID)).willReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () -> service(Instant.parse("2026-12-01T00:00:00Z")).certificate(USER_ID, 7L))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(MandateErrorCode.MANDATE_NOT_FOUND));
   }
 
   private MandateQueryService service(Instant now) {
