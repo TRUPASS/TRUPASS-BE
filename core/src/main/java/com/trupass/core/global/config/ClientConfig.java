@@ -26,6 +26,9 @@ import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
 import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
 import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
+import com.trupass.core.domain.place.client.memory.CachedLinkPreviewClient;
+import com.trupass.core.domain.place.client.memory.CachedPlaceImageClient;
+import com.trupass.core.domain.place.client.memory.CachedReviewLinkClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceWebSearchClient;
@@ -81,6 +84,8 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code trupass.clients.stay-search} = liteapi (기본 공급사)
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
  *   <li>{@code trupass.clients.review-link} = mock | kakao (후기와 장소 대표 사진을 함께 고른다. 같은 카카오 키를 쓴다)
+ *   <li>{@code trupass.places.review-cache-ttl}(기본 48시간) 동안 후기 · 대표 사진 검색 결과(kakao일 때)와 후기 원문 대표
+ *       이미지 주소를 서버 메모리에 두고 다시 쓴다. 0 이하면 끈다({@code review-ttl}과는 상관없다).
  *   <li>{@code trupass.clients.place-selection} = agent | mock
  *   <li>{@code trupass.search.kiwi.enabled} = true면 항공 검색에 Kiwi.com을 더한다.
  *   <li>{@code trupass.search.myrealtrip.enabled} = true면 항공·숙소 검색에 마이리얼트립을 더한다.
@@ -368,33 +373,57 @@ public class ClientConfig {
     return new PlaceWebSearchClients(primary, List.of(mock, searxng, tavily, exa));
   }
 
+  /** 표시 전용 후기(카카오 블로그 검색). kakao면 같은 검색어의 결과를 서버 메모리에 두고 다시 쓴다({@link #reviewCacheTtl}). */
   @Bean
   ReviewLinkClient reviewLinkClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties, RestClient.Builder restClientBuilder, Clock clock) {
     var places = properties.places();
     return switch (properties.clients().reviewLink()) {
       case MOCK -> new MockReviewLinkClient();
-      case KAKAO ->
-          new KakaoReviewLinkClient(
-              restClient(
-                  restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
-              places.kakao().restApiKey());
+      case KAKAO -> {
+        ReviewLinkClient kakao =
+            new KakaoReviewLinkClient(
+                restClient(
+                    restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
+                places.kakao().restApiKey());
+        Duration ttl = reviewCacheTtl(places);
+        yield ttl.isPositive() ? new CachedReviewLinkClient(kakao, ttl, clock) : kakao;
+      }
     };
   }
 
-  /** 장소 대표 사진(카카오 이미지 검색). 후기와 같은 설정({@code review-link})과 키를 쓴다. */
+  /**
+   * 장소 대표 사진(카카오 이미지 검색). 후기와 같은 설정({@code review-link})과 키를 쓰고, kakao면 후기처럼 결과를 서버 메모리에 둔다({@link
+   * #reviewCacheTtl}).
+   */
   @Bean
   PlaceImageClient placeImageClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties, RestClient.Builder restClientBuilder, Clock clock) {
     var places = properties.places();
     return switch (properties.clients().reviewLink()) {
       case MOCK -> new MockPlaceImageClient();
-      case KAKAO ->
-          new KakaoPlaceImageClient(
-              restClient(
-                  restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
-              places.kakao().restApiKey());
+      case KAKAO -> {
+        PlaceImageClient kakao =
+            new KakaoPlaceImageClient(
+                restClient(
+                    restClientBuilder, properties, places.kakao().baseUrl(), places.readTimeout()),
+                places.kakao().restApiKey());
+        Duration ttl = reviewCacheTtl(places);
+        yield ttl.isPositive() ? new CachedPlaceImageClient(kakao, ttl, clock) : kakao;
+      }
     };
+  }
+
+  /**
+   * 후기 · 대표 사진 검색 결과와 후기 원문 대표 이미지 주소를 서버 메모리에 두는 시간({@code review-cache-ttl} 그대로, 기본 48시간). 0 이하면
+   * 두지 않는다.
+   *
+   * <p>{@code review-ttl}로 줄이지 않는다. 저장한 후기를 {@code review-ttl}(24시간) 뒤 다시 찾을 때도 메모리에 남아 있으면 검색 API를
+   * 다시 부르지 않으므로, 화면의 후기 · 사진은 최대 {@code review-ttl + review-cache-ttl} 전 결과일 수 있다.
+   */
+  private static Duration reviewCacheTtl(TrupassProperties.Places places) {
+    Duration ttl = places.reviewCacheTtl();
+    return ttl == null ? Duration.ZERO : ttl;
   }
 
   /**
@@ -449,9 +478,10 @@ public class ClientConfig {
     };
   }
 
+  /** 후기 원문의 대표 이미지({@code og:image}). 같은 주소의 결과는 서버 메모리에 두고 다시 쓴다({@link #reviewCacheTtl}). */
   @Bean
   LinkPreviewClient linkPreviewClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties, RestClient.Builder restClientBuilder, Clock clock) {
     var linkPreview = properties.places().linkPreview();
     // 연결 직전 DNS 결과를 검사하는 전용 요청 팩토리(SSRF·DNS 재바인딩 방어). 리다이렉트는 client가 직접 따라가며 다시 검사한다.
     RestClient restClient =
@@ -461,8 +491,11 @@ public class ClientConfig {
                 OpenGraphLinkPreviewClient.requestFactory(
                     properties.http().connectTimeout(), linkPreview.readTimeout()))
             .build();
-    return new OpenGraphLinkPreviewClient(
-        restClient, linkPreview.maxBytes(), OpenGraphLinkPreviewClient.publicHostsOnly());
+    LinkPreviewClient openGraph =
+        new OpenGraphLinkPreviewClient(
+            restClient, linkPreview.maxBytes(), OpenGraphLinkPreviewClient.publicHostsOnly());
+    Duration ttl = reviewCacheTtl(properties.places());
+    return ttl.isPositive() ? new CachedLinkPreviewClient(openGraph, ttl, clock) : openGraph;
   }
 
   private static RestClient restClient(
