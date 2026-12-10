@@ -86,6 +86,7 @@ class MandateSigningServiceTest {
     assertThat(saved.getValue().sessionId()).isEqualTo("session-a");
     assertThat(saved.getValue().paymentMethodId()).isEqualTo(3L);
     assertThat(saved.getValue().signedPayload()).isEqualTo(response.signedPayload());
+    assertThat(saved.getValue().termType()).isEqualTo(TermType.ONE_YEAR);
 
     var document = response.document();
     assertThat(document.holderName()).isEqualTo("김여행");

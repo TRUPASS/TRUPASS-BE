@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.mandate.entity.enums.AllowedItem;
 import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
+import com.trupass.core.domain.mandate.entity.enums.TermType;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.service.MandateSigningRequestStore.SigningRequest;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -25,8 +26,11 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class MandateSigningRequestStoreTest {
+  private static final JsonMapper MAPPER = JsonMapper.builder().build();
   private static final SigningRequest REQUEST =
       new SigningRequest(
           "msr_test",
@@ -44,7 +48,8 @@ class MandateSigningRequestStoreTest {
               List.of(AllowedItem.FLIGHT, AllowedItem.STAY),
               LocalDate.parse("2026-11-10"),
               LocalDate.parse("2027-11-09"),
-              ApprovalMode.AUTO_WITHIN_LIMIT));
+              ApprovalMode.AUTO_WITHIN_LIMIT),
+          TermType.ONE_YEAR);
 
   private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
@@ -72,6 +77,18 @@ class MandateSigningRequestStoreTest {
   @Test
   void 해석할_수_없는_기록은_없는_것으로_본다() {
     given(values.getAndDelete("mandate:signing:7")).willReturn("{깨진 값");
+
+    assertThat(store.take(7L)).isEmpty();
+  }
+
+  @Test
+  void 유효기간_종류가_없는_이전_형식_기록은_없는_것으로_본다() {
+    store.save(7L, REQUEST);
+    ArgumentCaptor<String> value = ArgumentCaptor.forClass(String.class);
+    verify(values).set(eq("mandate:signing:7"), value.capture(), any(Duration.class));
+    ObjectNode legacy = (ObjectNode) MAPPER.readTree(value.getValue());
+    legacy.remove("termType");
+    given(values.getAndDelete("mandate:signing:7")).willReturn(MAPPER.writeValueAsString(legacy));
 
     assertThat(store.take(7L)).isEmpty();
   }

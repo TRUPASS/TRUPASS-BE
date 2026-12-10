@@ -14,18 +14,23 @@ import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
 import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 결제수단(카드) 등록. PG 호출은 {@link PaymentClient}로만 한다.
  *
- * <p>PG 호출 동안 DB 트랜잭션을 잡고 있지 않도록 메서드 전체를 트랜잭션으로 묶지 않는다. 조회와 저장은 repository가 각각 트랜잭션을 연다.
+ * <p>PG 호출 동안 DB 트랜잭션을 잡고 있지 않도록 메서드 전체를 트랜잭션으로 묶지 않는다. 조회와 저장은 repository가 각각 트랜잭션을 연다. 예외는
+ * 삭제({@link #delete})다. 결제 권한 연결과 겹치지 않게 카드 행을 잠근 채 PG를 부른다.
  */
 @Service
 public class PaymentMethodService {
   private static final Logger log = LoggerFactory.getLogger(PaymentMethodService.class);
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   private final PaymentClient paymentClient;
   private final PaymentCustomerRepository customerRepository;
@@ -66,12 +71,14 @@ public class PaymentMethodService {
   /** 내 카드 목록과 고객 키. 삭제한 카드는 빼고 최근 등록 순으로 준다. 고객 키가 아직 없으면 이때 만든다(여러 번 불러도 같은 값이다). */
   public PaymentMethodResDTO.PaymentMethods list(Long userId) {
     String customerKey = customerKey(userId);
-    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다.
+    LocalDate today = today();
     var paymentMethods =
         paymentMethodRepository
             .findAllByUserIdAndStatusOrderByIdDesc(userId, PaymentMethodStatus.ACTIVE)
             .stream()
-            .map(paymentMethod -> PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false))
+            .map(paymentMethod ->
+                PaymentMethodResDTO.PaymentMethodInfo.of(
+                    paymentMethod, paymentMethod.isLinkedToMandate(today)))
             .toList();
     return new PaymentMethodResDTO.PaymentMethods(customerKey, paymentMethods);
   }
@@ -86,8 +93,8 @@ public class PaymentMethodService {
         paymentMethodRepository
             .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
-    // 결제 권한 기능이 생기면 유효한 권한에 묶였는지 채운다.
-    return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
+    return PaymentMethodResDTO.PaymentMethodInfo.of(
+        paymentMethod, paymentMethod.isLinkedToMandate(today()));
   }
 
   /**
@@ -125,7 +132,7 @@ public class PaymentMethodService {
       throw e;
     }
 
-    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다. 새로 등록한 카드는 묶여 있지 않다.
+    // 새로 등록한 카드는 결제 권한에 묶여 있지 않다.
     return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
   }
 
@@ -133,13 +140,22 @@ public class PaymentMethodService {
    * 내 카드를 삭제한다. PG 결제 토큰을 먼저 폐기하고 DELETED로 바꾼다. PG 폐기가 실패하면 카드는 그대로 남고, 다시 시도하면 된다(PG 폐기는 여러 번 불러도
    * 결과가 같다). 반대 순서면 PG가 실패했을 때 아무도 정리하지 못하는 토큰이 남는다.
    *
-   * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다.
+   * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다. 유효한 결제 권한에 묶인 카드는 PAYMENT409_1이고 PG를 부르지 않는다.
+   *
+   * <p>카드 행을 잠근 트랜잭션 안에서 확인 · PG 폐기 · 저장을 한다. 결제 권한 등록의 연결({@link #linkMandate})도 같은 행을 잠그므로, 연결
+   * 여부를 확인한 뒤 PG를 부르는 사이에 등록이 이 카드를 묶을 수 없다(등록은 기다렸다가 삭제된 카드로 보고 PAYMENT404_2, 반대로 등록이 먼저면 삭제가
+   * PAYMENT409_1). PG 응답을 기다리는 동안 DB 연결과 이 행의 잠금을 잡지만, 한 카드에만 걸리고 PG 호출 시간 제한 안에서 끝난다. PG가 실패하거나
+   * 서버가 멈추면 트랜잭션이 되돌아가 카드는 ACTIVE로 남고, 다시 삭제하면 된다.
    */
+  @Transactional
   public void delete(Long userId, Long paymentMethodId) {
     PaymentMethod paymentMethod =
         paymentMethodRepository
-            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .findActiveForUpdate(paymentMethodId, userId)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    if (paymentMethod.isLinkedToMandate(today())) {
+      throw new GeneralException(PaymentErrorCode.PAYMENT_METHOD_LINKED_TO_MANDATE);
+    }
     // 결제수단이 있으면 등록할 때 쓴 고객 키도 있다.
     String customerKey =
         customerRepository
@@ -152,6 +168,40 @@ public class PaymentMethodService {
 
     paymentMethod.delete(clock.instant());
     paymentMethodRepository.save(paymentMethod);
+  }
+
+  /**
+   * 결제 권한 등록에서 부른다. 내 ACTIVE 카드를 그 결제 권한에 묶는다. 부르는 쪽의 트랜잭션 안에서 카드 행을 잠그고 저장한다(삭제와 한 줄로 선다).
+   *
+   * @param validUntil 결제 권한의 유효기간 마지막 날(한국 날짜)
+   * @throws GeneralException 내 ACTIVE 결제수단이 아니면 {@code PAYMENT404_2}
+   */
+  public void linkMandate(Long userId, Long paymentMethodId, Long mandateId, LocalDate validUntil) {
+    PaymentMethod paymentMethod =
+        paymentMethodRepository
+            .findActiveForUpdate(paymentMethodId, userId)
+            .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    paymentMethod.linkMandate(mandateId, validUntil, clock.instant());
+    paymentMethodRepository.save(paymentMethod);
+  }
+
+  /**
+   * 결제 권한을 폐기하거나 새 권한으로 바꿀 때 부른다. 카드가 그 권한에 묶여 있을 때만 연결을 푼다. 카드가 없으면 아무것도 하지 않는다.
+   *
+   * <p>부르는 쪽의 트랜잭션 안에서 카드 행을 잠그고 읽는다. 유효기간이 지난 권한에 묶인 카드는 지울 수 있어서, 잠그지 않으면 그사이 커밋된 삭제를 읽은
+   * 상태(ACTIVE)로 되돌려 쓸 수 있다. 잠그면 삭제가 끝난 뒤의 값(DELETED)을 읽고 연결 열만 비운다.
+   */
+  public void unlinkMandate(Long userId, Long paymentMethodId, Long mandateId) {
+    paymentMethodRepository
+        .findForUpdate(paymentMethodId, userId)
+        .ifPresent(paymentMethod -> {
+          paymentMethod.unlinkMandate(mandateId, clock.instant());
+          paymentMethodRepository.save(paymentMethod);
+        });
+  }
+
+  private LocalDate today() {
+    return LocalDate.ofInstant(clock.instant(), SEOUL);
   }
 
   private void revokeQuietly(String billingKey, String customerKey) {
