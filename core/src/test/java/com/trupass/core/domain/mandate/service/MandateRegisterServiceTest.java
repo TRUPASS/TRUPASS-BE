@@ -192,6 +192,30 @@ class MandateRegisterServiceTest {
   }
 
   @Test
+  void 서명_준비_뒤_자정이_지나_끝_날짜가_이미_지났으면_기존_권한을_건드리지_않고_MANDATE400_1() {
+    // 2026-11-09 23:59에 끝 날짜를 그날로 서명 준비하고, 2026-11-10에 등록한다
+    given(store.take(7L))
+        .willReturn(
+            Optional.of(signingRequest("msr_1", "session-a", LocalDate.parse("2026-11-09"))));
+
+    assertError(() -> service.register(7L, request("msr_1")), MandateErrorCode.INVALID_VALIDITY);
+    verify(assertionService, never()).verify(anyLong(), any(), any());
+    verifyNoInteractions(mandateService, repository);
+    verify(paymentMethodService, never()).unlinkMandate(anyLong(), anyLong(), anyLong());
+  }
+
+  @Test
+  void 끝_날짜가_오늘이면_등록한다() {
+    given(store.take(7L))
+        .willReturn(
+            Optional.of(signingRequest("msr_1", "session-a", LocalDate.parse("2026-11-10"))));
+
+    var response = service.register(7L, request("msr_1"));
+
+    assertThat(response.validUntil()).isEqualTo(LocalDate.parse("2026-11-10"));
+  }
+
+  @Test
   void 서명_검증에_실패하면_보관도_저장도_하지_않고_MANDATE400_2() {
     given(assertionService.verify(eq(7L), eq(ASSERTION), any()))
         .willThrow(new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED));
@@ -225,6 +249,11 @@ class MandateRegisterServiceTest {
 
   private static MandateSigningRequestStore.SigningRequest signingRequest(
       String signingRequestId, String sessionId) {
+    return signingRequest(signingRequestId, sessionId, LocalDate.parse("2027-11-09"));
+  }
+
+  private static MandateSigningRequestStore.SigningRequest signingRequest(
+      String signingRequestId, String sessionId, LocalDate validUntil) {
     return new MandateSigningRequestStore.SigningRequest(
         signingRequestId,
         sessionId,
@@ -240,7 +269,7 @@ class MandateRegisterServiceTest {
             5_000_000L,
             List.of(AllowedItem.FLIGHT, AllowedItem.STAY),
             LocalDate.parse("2026-11-10"),
-            LocalDate.parse("2027-11-09"),
+            validUntil,
             ApprovalMode.AUTO_WITHIN_LIMIT),
         TermType.ONE_YEAR);
   }

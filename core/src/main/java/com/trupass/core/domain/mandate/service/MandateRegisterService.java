@@ -70,8 +70,8 @@ public class MandateRegisterService {
   }
 
   /**
-   * 에러: credential 형식 · 서명 검증 실패 MANDATE400_2, 서명 요청 없음 · 다른 세션 MANDATE410_1, 서명 요청 저장소 장애
-   * MANDATE503_1, 카드가 삭제됨 PAYMENT404_2, 감사 보관 실패 MANDATE500_1.
+   * 에러: credential 형식 · 서명 검증 실패 MANDATE400_2, 서명 요청 없음 · 다른 세션 MANDATE410_1, 유효기간 끝 날짜가 이미 지남
+   * MANDATE400_1, 서명 요청 저장소 장애 MANDATE503_1, 카드가 삭제됨 PAYMENT404_2, 감사 보관 실패 MANDATE500_1.
    */
   public MandateResDTO.Mandate register(Long userId, MandateReqDTO.Register request) {
     // 형식이 틀린 요청으로 서명 요청을 소모하지 않게 먼저 본다.
@@ -86,6 +86,14 @@ public class MandateRegisterService {
             .filter(found -> found.sessionId().equals(sessionId))
             .orElseThrow(() -> new GeneralException(MandateErrorCode.SIGNING_REQUEST_EXPIRED));
 
+    // 서명 준비를 자정 전에 하고 등록을 자정 뒤에 하면 끝 날짜가 이미 지났을 수 있다(CUSTOM 끝 날짜가 서명 준비한 날일 때).
+    // 기존 권한을 닫기 전에 거절해야 유효한 권한과 카드 연결이 그대로 남는다. 끝 날짜가 오늘이면 그날 하루는 유효하므로 받는다.
+    Instant now = clock.instant();
+    LocalDate today = LocalDate.ofInstant(now, SEOUL);
+    if (signingRequest.document().validUntil().isBefore(today)) {
+      throw new GeneralException(MandateErrorCode.INVALID_VALIDITY);
+    }
+
     PasskeyAssertionService.Verified verified =
         signatureCheck(() ->
             passkeyAssertionService.verify(
@@ -94,10 +102,8 @@ public class MandateRegisterService {
     // 서명 준비 뒤에 카드를 지웠을 수 있다.
     paymentMethodService.activeCard(userId, signingRequest.paymentMethodId());
 
-    Instant now = clock.instant();
     AuditClientResDTO.Stored stored = storeAudit(userId, signingRequest, verified, now);
 
-    LocalDate today = LocalDate.ofInstant(now, SEOUL);
     Mandate saved =
         transaction.execute(status -> save(userId, signingRequest, verified, stored, now, today));
     log.info(
