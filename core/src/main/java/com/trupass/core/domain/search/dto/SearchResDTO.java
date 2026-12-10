@@ -337,6 +337,28 @@ public final class SearchResDTO {
       Instant completedAt) {}
 
   /**
+   * {@code GET /searches}의 한 줄(새 검색 화면의 최근 검색). 검색마다 다시 열 버전 하나를 준다.
+   *
+   * @param versionNo 다시 열 버전. 끝났거나 진행 중인 버전 중 가장 최신이다.
+   * @param status {@code COMPLETED} 또는 {@code IN_PROGRESS}.
+   * @param destinationText 해석한 목적지(예: 도쿄). 문장 해석 전이면 일정 · 인원과 함께 null.
+   * @param searchedAt 그 버전을 시작한 시각.
+   */
+  public record RecentSearch(
+      Long searchId,
+      int versionNo,
+      String status,
+      String flightSentence,
+      String staySentence,
+      String experienceSentence,
+      String destinationText,
+      LocalDate departureDate,
+      LocalDate returnDate,
+      Integer nights,
+      Integer adultCount,
+      Instant searchedAt) {}
+
+  /**
    * {@code GET …/offers}. 결과 화면 한 장. 항공 1–3순위가 있고, 항공마다 그 일정에 맞춘 숙소 1–3순위가 있다. 기본 선택은 항공 1순위 + 그
    * 항공의 숙소 1순위이고 {@code GET …/combination}으로 읽는다. 검색이 끝나기 전에는 {@code flights}가 비어 있다.
    *

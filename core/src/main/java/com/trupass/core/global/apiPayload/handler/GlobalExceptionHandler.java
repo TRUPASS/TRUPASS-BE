@@ -19,6 +19,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /** 모든 예외를 {@link ApiResponse} 형식으로 바꿔 내려준다. */
@@ -66,6 +67,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     for (FieldError fieldError : e.getBindingResult().getFieldErrors()) {
       errors.putIfAbsent(fieldError.getField(), fieldError.getDefaultMessage());
     }
+    BaseErrorCode code = GeneralErrorCode.INVALID_INPUT;
+    return ResponseEntity.status(code.getStatus()).body(ApiResponse.onFailure(code, errors));
+  }
+
+  /** 쿼리 값 검증 실패({@code @RequestParam @Min} 등)도 본문 검증과 같은 {@code COMMON400_1}로 알린다. */
+  @Override
+  protected @Nullable ResponseEntity<Object> handleHandlerMethodValidationException(
+      HandlerMethodValidationException e,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
+    Map<String, String> errors = new LinkedHashMap<>();
+    e.getParameterValidationResults()
+        .forEach(result ->
+            result
+                .getResolvableErrors()
+                .forEach(error ->
+                    errors.putIfAbsent(
+                        result.getMethodParameter().getParameterName(),
+                        error.getDefaultMessage())));
     BaseErrorCode code = GeneralErrorCode.INVALID_INPUT;
     return ResponseEntity.status(code.getStatus()).body(ApiResponse.onFailure(code, errors));
   }

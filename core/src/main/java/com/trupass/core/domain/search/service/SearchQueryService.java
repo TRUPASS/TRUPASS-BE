@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +45,10 @@ public class SearchQueryService {
           "HK", "홍콩",
           "SG", "싱가포르",
           "VN", "베트남");
+
+  /** 최근 검색에서 다시 열 수 있는 버전의 상태. 실패 · 취소한 버전은 열 화면이 없다. */
+  private static final List<SearchStatus> REOPENABLE =
+      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS);
 
   private final SearchVersionFinder finder;
   private final SearchConditionRepository conditionRepository;
@@ -215,6 +220,28 @@ public class SearchQueryService {
                 v.getRevisionRequest(),
                 v.getStartedAt(),
                 v.getCompletedAt()))
+        .toList();
+  }
+
+  /** 새 검색 화면의 최근 검색. 검색마다 다시 열 버전 하나를 최근에 시작한 것부터 준다. 실패 · 취소한 버전만 있는 검색은 뺀다. */
+  public List<SearchResDTO.RecentSearch> recent(Long userId, int limit) {
+    return versionRepository
+        .findLatestPerSearchByUserIdAndStatusIn(userId, REOPENABLE, Limit.of(limit))
+        .stream()
+        .map(v ->
+            new SearchResDTO.RecentSearch(
+                v.getSearchId(),
+                v.getVersionNo(),
+                v.getStatus().name(),
+                v.getFlightSentence(),
+                v.getStaySentence(),
+                v.getExperienceSentence(),
+                v.getDestinationText(),
+                v.getDepartureDate(),
+                v.getReturnDate(),
+                v.getNights(),
+                v.getAdultCount(),
+                v.getStartedAt()))
         .toList();
   }
 
