@@ -4,6 +4,7 @@ import com.trupass.core.domain.mandate.dto.MandateReqDTO;
 import com.trupass.core.domain.mandate.dto.MandateResDTO;
 import com.trupass.core.domain.mandate.service.MandateQueryService;
 import com.trupass.core.domain.mandate.service.MandateRegisterService;
+import com.trupass.core.domain.mandate.service.MandateRevokeService;
 import com.trupass.core.domain.mandate.service.MandateSigningService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import com.trupass.core.global.apiPayload.code.GeneralSuccessCode;
@@ -12,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,14 +29,31 @@ public class MandateController {
   private final MandateSigningService mandateSigningService;
   private final MandateRegisterService mandateRegisterService;
   private final MandateQueryService mandateQueryService;
+  private final MandateRevokeService mandateRevokeService;
 
   public MandateController(
       MandateSigningService mandateSigningService,
       MandateRegisterService mandateRegisterService,
-      MandateQueryService mandateQueryService) {
+      MandateQueryService mandateQueryService,
+      MandateRevokeService mandateRevokeService) {
     this.mandateSigningService = mandateSigningService;
     this.mandateRegisterService = mandateRegisterService;
     this.mandateQueryService = mandateQueryService;
+    this.mandateRevokeService = mandateRevokeService;
+  }
+
+  @DeleteMapping("/{mandateId}")
+  @Operation(
+      summary = "결제 권한 폐기",
+      description =
+          "내 결제 권한을 폐기한다(status 를 REVOKED 로 바꾸고 revokedAt 기록). 폐기하면 카드와의 연결도 풀려 그 카드를 삭제할 수 "
+              + "있다. 폐기한 뒤에는 새로 서명해 등록해야 결제할 수 있고, 이미 승인돼 진행 중인 결제에는 영향을 주지 않는다. 권한을 "
+              + "바꾸려면 폐기하지 않고 새로 등록해도 된다(기존 권한은 자동 폐기). 권한을 줄이는 동작이라 패스키 재확인"
+              + "(X-Step-Up-Token)은 받지 않는다. 없거나 남의 권한이면 MANDATE404_1, 이미 폐기했거나 유효기간(KST 마지막 날까지)이 "
+              + "지난 권한이면 MANDATE409_1, 로그인하지 않았으면 401.")
+  public ApiResponse<MandateResDTO.Revoked> revoke(
+      @LoginUserId Long userId, @PathVariable Long mandateId) {
+    return ApiResponse.onSuccess(mandateRevokeService.revoke(userId, mandateId));
   }
 
   @GetMapping("/me")
