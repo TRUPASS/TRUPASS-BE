@@ -15,4 +15,7 @@ public interface PaymentMethodRepository extends JpaRepository<PaymentMethod, Lo
   /** 내 결제수단 중 그 상태인 한 건. 남의 것이거나 상태가 다르면 비어 있다. */
   Optional<PaymentMethod> findByIdAndUserIdAndStatus(
       Long id, Long userId, PaymentMethodStatus status);
+
+  /** 내 결제수단 한 건(삭제한 것 포함). 남의 것이면 비어 있다. */
+  Optional<PaymentMethod> findByIdAndUserId(Long id, Long userId);
 }

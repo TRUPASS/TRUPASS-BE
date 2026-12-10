@@ -13,6 +13,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * 등록한 카드. 카드 번호 전체는 갖지 않고, PG가 발급한 결제 토큰(billing key)과 화면에 보여 줄 정보만 둔다. billing key는 DB에 암호화해서 넣고
@@ -62,6 +63,14 @@ public class PaymentMethod {
   @Column(name = "deleted_at")
   private Instant deletedAt;
 
+  /** 이 카드가 묶인 결제 권한. 없으면 null. */
+  @Column(name = "mandate_id")
+  private Long mandateId;
+
+  /** 묶인 결제 권한의 유효기간 마지막 날(한국 날짜). 이 날이 지나면 연결이 풀린 것으로 본다. */
+  @Column(name = "mandate_valid_until")
+  private LocalDate mandateValidUntil;
+
   protected PaymentMethod() {}
 
   public PaymentMethod(
@@ -93,6 +102,32 @@ public class PaymentMethod {
     this.status = PaymentMethodStatus.DELETED;
     this.deletedAt = now;
     this.updatedAt = now;
+  }
+
+  /** 결제 권한에 묶는다. 이미 다른 권한에 묶여 있으면 새 권한으로 바꾼다. */
+  public void linkMandate(Long mandateId, LocalDate validUntil, Instant now) {
+    this.mandateId = mandateId;
+    this.mandateValidUntil = validUntil;
+    this.updatedAt = now;
+  }
+
+  /** 그 결제 권한과의 연결을 푼다. 다른 권한에 묶여 있으면 그대로 둔다. */
+  public void unlinkMandate(Long mandateId, Instant now) {
+    if (this.mandateId == null || !this.mandateId.equals(mandateId)) {
+      return;
+    }
+    this.mandateId = null;
+    this.mandateValidUntil = null;
+    this.updatedAt = now;
+  }
+
+  /**
+   * 그 날짜에 유효한 결제 권한에 묶여 있는지. 유효기간 마지막 날까지는 묶여 있다.
+   *
+   * @param today 한국 날짜
+   */
+  public boolean isLinkedToMandate(LocalDate today) {
+    return mandateId != null && !today.isAfter(mandateValidUntil);
   }
 
   /** PG에 넘길 결제 토큰(복호화한 값). PG 호출에만 쓰고 응답·로그에 넣지 않는다. */
@@ -142,5 +177,13 @@ public class PaymentMethod {
 
   public Instant getDeletedAt() {
     return deletedAt;
+  }
+
+  public Long getMandateId() {
+    return mandateId;
+  }
+
+  public LocalDate getMandateValidUntil() {
+    return mandateValidUntil;
   }
 }

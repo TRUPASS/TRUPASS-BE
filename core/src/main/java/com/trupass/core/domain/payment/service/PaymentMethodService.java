@@ -14,6 +14,8 @@ import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
 import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class PaymentMethodService {
   private static final Logger log = LoggerFactory.getLogger(PaymentMethodService.class);
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   private final PaymentClient paymentClient;
   private final PaymentCustomerRepository customerRepository;
@@ -66,12 +69,14 @@ public class PaymentMethodService {
   /** 내 카드 목록과 고객 키. 삭제한 카드는 빼고 최근 등록 순으로 준다. 고객 키가 아직 없으면 이때 만든다(여러 번 불러도 같은 값이다). */
   public PaymentMethodResDTO.PaymentMethods list(Long userId) {
     String customerKey = customerKey(userId);
-    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다.
+    LocalDate today = today();
     var paymentMethods =
         paymentMethodRepository
             .findAllByUserIdAndStatusOrderByIdDesc(userId, PaymentMethodStatus.ACTIVE)
             .stream()
-            .map(paymentMethod -> PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false))
+            .map(paymentMethod ->
+                PaymentMethodResDTO.PaymentMethodInfo.of(
+                    paymentMethod, paymentMethod.isLinkedToMandate(today)))
             .toList();
     return new PaymentMethodResDTO.PaymentMethods(customerKey, paymentMethods);
   }
@@ -86,8 +91,8 @@ public class PaymentMethodService {
         paymentMethodRepository
             .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
-    // 결제 권한 기능이 생기면 유효한 권한에 묶였는지 채운다.
-    return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
+    return PaymentMethodResDTO.PaymentMethodInfo.of(
+        paymentMethod, paymentMethod.isLinkedToMandate(today()));
   }
 
   /**
@@ -125,7 +130,7 @@ public class PaymentMethodService {
       throw e;
     }
 
-    // 결제 권한(mandate) 기능이 생기면 유효한 권한에 묶였는지 채운다. 새로 등록한 카드는 묶여 있지 않다.
+    // 새로 등록한 카드는 결제 권한에 묶여 있지 않다.
     return PaymentMethodResDTO.PaymentMethodInfo.of(paymentMethod, false);
   }
 
@@ -133,13 +138,16 @@ public class PaymentMethodService {
    * 내 카드를 삭제한다. PG 결제 토큰을 먼저 폐기하고 DELETED로 바꾼다. PG 폐기가 실패하면 카드는 그대로 남고, 다시 시도하면 된다(PG 폐기는 여러 번 불러도
    * 결과가 같다). 반대 순서면 PG가 실패했을 때 아무도 정리하지 못하는 토큰이 남는다.
    *
-   * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다.
+   * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다. 유효한 결제 권한에 묶인 카드는 PAYMENT409_1이고 PG를 부르지 않는다.
    */
   public void delete(Long userId, Long paymentMethodId) {
     PaymentMethod paymentMethod =
         paymentMethodRepository
             .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    if (paymentMethod.isLinkedToMandate(today())) {
+      throw new GeneralException(PaymentErrorCode.PAYMENT_METHOD_LINKED_TO_MANDATE);
+    }
     // 결제수단이 있으면 등록할 때 쓴 고객 키도 있다.
     String customerKey =
         customerRepository
@@ -152,6 +160,35 @@ public class PaymentMethodService {
 
     paymentMethod.delete(clock.instant());
     paymentMethodRepository.save(paymentMethod);
+  }
+
+  /**
+   * 결제 권한 등록에서 부른다. 내 ACTIVE 카드를 그 결제 권한에 묶는다. 부르는 쪽의 트랜잭션 안에서 저장된다.
+   *
+   * @param validUntil 결제 권한의 유효기간 마지막 날(한국 날짜)
+   * @throws GeneralException 내 ACTIVE 결제수단이 아니면 {@code PAYMENT404_2}
+   */
+  public void linkMandate(Long userId, Long paymentMethodId, Long mandateId, LocalDate validUntil) {
+    PaymentMethod paymentMethod =
+        paymentMethodRepository
+            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    paymentMethod.linkMandate(mandateId, validUntil, clock.instant());
+    paymentMethodRepository.save(paymentMethod);
+  }
+
+  /** 결제 권한을 폐기하거나 새 권한으로 바꿀 때 부른다. 카드가 그 권한에 묶여 있을 때만 연결을 푼다. 카드가 없으면 아무것도 하지 않는다. */
+  public void unlinkMandate(Long userId, Long paymentMethodId, Long mandateId) {
+    paymentMethodRepository
+        .findByIdAndUserId(paymentMethodId, userId)
+        .ifPresent(paymentMethod -> {
+          paymentMethod.unlinkMandate(mandateId, clock.instant());
+          paymentMethodRepository.save(paymentMethod);
+        });
+  }
+
+  private LocalDate today() {
+    return LocalDate.ofInstant(clock.instant(), SEOUL);
   }
 
   private void revokeQuietly(String billingKey, String customerKey) {
