@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -239,6 +240,36 @@ class MandateRevokeFlowTest {
   }
 
   @Test
+  void 폐기가_먼저_커밋되면_새_등록은_기다렸다가_폐기_시각을_덮어쓰지_않는다() throws Exception {
+    Session session = stepUp.verifiedLogin("mandate-revoke-register-race");
+    PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+    stepUp.registerPasskey(session, device, null);
+    long first =
+        idOf(registerMandate(session, device, registerCard(session.userId(), "bln_revoke_rr1")));
+    String options = signingOptions(session, registerCard(session.userId(), "bln_revoke_rr2"));
+
+    // 폐기가 권한을 잡고 있는 동안 등록이 들어온다. 등록은 1분 뒤 시각으로 돈다.
+    Future<Throwable> register =
+        whileHolding(
+            () -> {
+              mandateRevokeService.revoke(session.userId(), first);
+              clock.set(ClockOverride.T0.plusSeconds(60));
+            },
+            () -> {
+              try {
+                submit(session, options, device).andExpect(status().isCreated());
+              } catch (Exception e) {
+                throw new IllegalStateException(e);
+              }
+            });
+
+    assertThat(register.get(10, TimeUnit.SECONDS)).isNull();
+    assertThat(jdbc.queryForMap("SELECT status, revoked_at FROM mandates WHERE id = ?", first))
+        .containsEntry("status", "REVOKED")
+        .containsEntry("revoked_at", Timestamp.from(ClockOverride.T0));
+  }
+
+  @Test
   void 탈퇴하면_유효한_권한이_폐기되고_카드_연결이_풀린다() throws Exception {
     Session session = stepUp.verifiedLogin("mandate-revoke-withdraw");
     PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
@@ -339,37 +370,45 @@ class MandateRevokeFlowTest {
   /** 서명 준비 → 가짜 인증기로 서명 → 등록. 등록 응답 본문을 돌려준다. */
   private String registerMandate(Session session, PasskeyTestAuthenticator device, long cardId)
       throws Exception {
-    String options =
-        mockMvc
-            .perform(
-                post("/mandates/signing-options")
-                    .header("Authorization", session.bearer())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        "{\"paymentMethodId\":"
-                            + cardId
-                            + ",\"perPaymentLimit\":300000,\"monthlyLimit\":1000000"
-                            + ",\"allowFlight\":true,\"allowStay\":true,\"allowExperience\":false"
-                            + ",\"termType\":\"ONE_YEAR\",\"approvalMode\":\"PASSKEY_EVERY_PAYMENT\"}"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    return mockMvc
-        .perform(
-            post("/mandates")
-                .header("Authorization", session.bearer())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"signingRequestId\":\""
-                        + JsonPath.read(options, "$.result.signingRequestId")
-                        + "\",\"credential\":"
-                        + device.assertWith(options)
-                        + "}"))
+    return submit(session, signingOptions(session, cardId), device)
         .andExpect(status().isCreated())
         .andReturn()
         .getResponse()
         .getContentAsString();
+  }
+
+  /** 서명 준비 응답 본문. */
+  private String signingOptions(Session session, long cardId) throws Exception {
+    return mockMvc
+        .perform(
+            post("/mandates/signing-options")
+                .header("Authorization", session.bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"paymentMethodId\":"
+                        + cardId
+                        + ",\"perPaymentLimit\":300000,\"monthlyLimit\":1000000"
+                        + ",\"allowFlight\":true,\"allowStay\":true,\"allowExperience\":false"
+                        + ",\"termType\":\"ONE_YEAR\",\"approvalMode\":\"PASSKEY_EVERY_PAYMENT\"}"))
+        .andExpect(status().isOk())
+        .andReturn()
+        .getResponse()
+        .getContentAsString();
+  }
+
+  /** 서명 준비 응답에 가짜 인증기로 서명해 등록을 보낸다. */
+  private ResultActions submit(Session session, String options, PasskeyTestAuthenticator device)
+      throws Exception {
+    return mockMvc.perform(
+        post("/mandates")
+            .header("Authorization", session.bearer())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"signingRequestId\":\""
+                    + JsonPath.read(options, "$.result.signingRequestId")
+                    + "\",\"credential\":"
+                    + device.assertWith(options)
+                    + "}"));
   }
 
   /** 카드 등록 API의 재확인은 이 테스트의 관심사가 아니라 서비스로 바로 등록한다(Mock PG). */

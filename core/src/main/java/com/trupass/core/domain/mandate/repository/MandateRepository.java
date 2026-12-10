@@ -25,7 +25,10 @@ public interface MandateRepository extends JpaRepository<Mandate, Long> {
   @Query("select m from Mandate m where m.id = :id and m.userId = :userId")
   Optional<Mandate> findForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
-  /** 내 ACTIVE 결제 권한을 {@code SELECT ... FOR UPDATE}로 잠근다. 탈퇴할 때 폐기에 쓴다. 트랜잭션 안에서만 쓸 수 있다. */
+  /**
+   * 내 ACTIVE 결제 권한을 {@code SELECT ... FOR UPDATE}로 잠근다. 새 권한 등록이 기존 권한을 닫을 때와 탈퇴할 때 폐기에 쓴다. 트랜잭션
+   * 안에서만 쓸 수 있다.
+   */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
       "select m from Mandate m where m.userId = :userId"
