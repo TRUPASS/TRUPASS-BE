@@ -6,7 +6,6 @@ import com.trupass.core.domain.mandate.dto.MandateReqDTO;
 import com.trupass.core.domain.mandate.dto.MandateResDTO;
 import com.trupass.core.domain.mandate.entity.Mandate;
 import com.trupass.core.domain.mandate.entity.enums.AllowedItem;
-import com.trupass.core.domain.mandate.entity.enums.MandateStatus;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.repository.MandateRepository;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
@@ -126,8 +125,9 @@ public class MandateRegisterService {
       AuditClientResDTO.Stored stored,
       Instant now,
       LocalDate today) {
+    // 기존 권한은 잠그고 읽는다. 폐기가 먼저 커밋했으면 기다렸다가 빈 값을 받아, 이미 폐기한 행의 폐기 시각을 덮어쓰지 않는다.
     mandateRepository
-        .findByUserIdAndStatus(userId, MandateStatus.ACTIVE)
+        .findActiveForUpdate(userId)
         .ifPresent(previous -> {
           previous.close(today, now);
           // 새 ACTIVE 권한을 넣기 전에 반영한다(사용자당 ACTIVE 하나인 unique 인덱스).

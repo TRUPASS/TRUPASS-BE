@@ -169,6 +169,22 @@ public final class MandateResDTO {
   }
 
   /**
+   * {@code DELETE /mandates/{mandateId}}.
+   *
+   * @param status 항상 REVOKED
+   * @param revokedAt 폐기한 시각
+   */
+  public record Revoked(
+      Long mandateId,
+      @Schema(description = "폐기한 뒤의 상태. 항상 REVOKED", example = "REVOKED") MandateStatus status,
+      @Schema(description = "폐기 시각", example = "2026-12-01T02:10:00Z") Instant revokedAt) {
+
+    public static Revoked of(com.trupass.core.domain.mandate.entity.Mandate mandate) {
+      return new Revoked(mandate.getId(), mandate.getStatus(), mandate.getRevokedAt());
+    }
+  }
+
+  /**
    * {@code GET /mandates/me}.
    *
    * @param registered 지금 유효한 결제 권한이 있는지

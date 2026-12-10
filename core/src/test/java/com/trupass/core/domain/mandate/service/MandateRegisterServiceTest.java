@@ -89,7 +89,7 @@ class MandateRegisterServiceTest {
         .willReturn(new PasskeyAssertionService.Verified(11L, ASSERTION, "cHVibGljLWtleQ"));
     given(mandateService.storeMandate(any()))
         .willReturn(new AuditClientResDTO.Stored("/audit/mandates.jsonl#0", "a".repeat(64)));
-    given(repository.findByUserIdAndStatus(7L, MandateStatus.ACTIVE)).willReturn(Optional.empty());
+    given(repository.findActiveForUpdate(7L)).willReturn(Optional.empty());
     given(repository.saveAndFlush(any()))
         .willAnswer(invocation -> {
           Mandate mandate = invocation.getArgument(0);
@@ -158,8 +158,7 @@ class MandateRegisterServiceTest {
   void 이전_ACTIVE_권한은_먼저_REVOKED로_반영하고_카드_연결을_푼_뒤_새_권한을_넣는다() {
     Mandate previous = MandateTestData.active(7L, 5L, "msr_old");
     ReflectionTestUtils.setField(previous, "id", 9L);
-    given(repository.findByUserIdAndStatus(7L, MandateStatus.ACTIVE))
-        .willReturn(Optional.of(previous));
+    given(repository.findActiveForUpdate(7L)).willReturn(Optional.of(previous));
 
     service.register(7L, request("msr_1"));
 
