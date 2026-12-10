@@ -17,7 +17,9 @@ import tools.jackson.databind.node.ObjectNode;
  * 필드가 없거나 타입이 다르면 {@code PASSKEY400_2}다.
  *
  * <p>인증 응답의 바이트 필드(id · rawId · clientDataJSON · authenticatorData · signature · userHandle)는
- * base64url인지도 여기서 본다. 형식이 틀린 요청은 challenge(서명 요청)를 꺼내기 전에 거절해야 한 번뿐인 challenge가 소모되지 않는다.
+ * base64url인지도 여기서 본다. clientDataJSON은 풀어서 JSON 객체이고 검증 라이브러리가 읽는 type · challenge · origin이 문자열로
+ * 있는지까지 본다. 형식이 틀린 요청은 challenge(서명 요청)를 꺼내기 전에 거절해야 한 번뿐인 challenge가 소모되지 않는다. 값이 맞는지(type,
+ * challenge, origin 일치)는 여기서 보지 않는다. 그것은 서명 검증 실패다.
  */
 final class CredentialJson {
   /** 다시 만든 JSON의 최대 길이. 정상 응답은 수 KB를 넘지 않는다. */
@@ -47,7 +49,9 @@ final class CredentialJson {
     requiredBase64Url(credential, "rawId");
     JsonNode response = credential.path("response");
     ObjectNode rebuiltResponse = rebuilt.putObject("response");
-    rebuiltResponse.put("clientDataJSON", requiredBase64Url(response, "clientDataJSON"));
+    String clientDataJson = requiredBase64Url(response, "clientDataJSON");
+    requireClientData(clientDataJson);
+    rebuiltResponse.put("clientDataJSON", clientDataJson);
     rebuiltResponse.put("authenticatorData", requiredBase64Url(response, "authenticatorData"));
     rebuiltResponse.put("signature", requiredBase64Url(response, "signature"));
     JsonNode userHandle = response.path("userHandle");
@@ -110,6 +114,22 @@ final class CredentialJson {
       throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
     }
     return value;
+  }
+
+  /** clientDataJSON(base64url)을 풀어 JSON 객체이고 type · challenge(base64url) · origin이 있는지 본다. */
+  private static void requireClientData(String clientDataJson) {
+    JsonNode clientData;
+    try {
+      clientData = MAPPER.readTree(BASE64URL.decode(clientDataJson));
+    } catch (JacksonException e) {
+      throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
+    }
+    if (clientData == null || !clientData.isObject()) {
+      throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
+    }
+    requiredText(clientData, "type");
+    requiredBase64Url(clientData, "challenge");
+    requiredText(clientData, "origin");
   }
 
   private static String write(ObjectNode rebuilt) {

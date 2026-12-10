@@ -10,6 +10,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.PasskeyRelyingParty;
 import com.trupass.core.support.PasskeyTestAuthenticator;
 import com.trupass.core.support.PasskeyTestProperties;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
@@ -220,6 +221,26 @@ class CredentialJsonTest {
   }
 
   @Test
+  void 인증_응답의_clientDataJSON이_JSON_객체가_아니거나_필수_필드가_없으면_검증_실패다() {
+    for (String json :
+        new String[] {
+          "{", // base64url 로는 맞지만("ew") JSON 이 아니다
+          "[]",
+          "\"text\"",
+          "{\"challenge\":\"AQID\",\"origin\":\"http://localhost:5173\"}",
+          "{\"type\":\"webauthn.get\",\"origin\":\"http://localhost:5173\"}",
+          "{\"type\":\"webauthn.get\",\"challenge\":\"AQID\"}",
+          "{\"type\":1,\"challenge\":\"AQID\",\"origin\":\"http://localhost:5173\"}",
+          "{\"type\":\"webauthn.get\",\"challenge\":\"a+b/\",\"origin\":\"http://localhost:5173\"}"
+        }) {
+      assertRejected(() ->
+          CredentialJson.assertion(
+              mutate(assertion(), c -> response(c).put("clientDataJSON", clientData(json)))));
+    }
+    assertThat(clientData("{")).isEqualTo("ew");
+  }
+
+  @Test
   void type이_public_key가_아니면_검증_실패다() {
     assertRejected(
         () -> CredentialJson.registration(mutate(registration(), c -> c.put("type", "password"))));
@@ -247,6 +268,17 @@ class CredentialJsonTest {
     response(credential).put("attestationObject", "A" + "A".repeat(length));
   }
 
+  /** 형식이 맞는 clientDataJSON(값은 검증하지 않는다). */
+  private static final String CLIENT_DATA =
+      clientData(
+          "{\"type\":\"webauthn.get\",\"challenge\":\"AQID\",\"origin\":\"http://localhost:5173\"}");
+
+  private static String clientData(String json) {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString(json.getBytes(StandardCharsets.UTF_8));
+  }
+
   private static ObjectNode registration() {
     ObjectNode credential = JSON.createObjectNode();
     credential.put("id", "Y3JlZA");
@@ -266,7 +298,7 @@ class CredentialJsonTest {
     credential.put("rawId", "Y3JlZA");
     credential.put("type", "public-key");
     ObjectNode response = credential.putObject("response");
-    response.put("clientDataJSON", "e30");
+    response.put("clientDataJSON", CLIENT_DATA);
     response.put("authenticatorData", "AAAA");
     response.put("signature", "AAAA");
     response.put("userHandle", "aGFuZGxl");

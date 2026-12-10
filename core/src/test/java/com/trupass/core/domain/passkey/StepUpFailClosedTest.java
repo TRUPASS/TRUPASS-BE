@@ -102,7 +102,7 @@ class StepUpFailClosedTest {
         stepUp.stepUpVerify(
             session,
             "{\"id\":\"Y3JlZA\",\"rawId\":\"Y3JlZA\",\"type\":\"public-key\",\"response\":"
-                + "{\"clientDataJSON\":\"e30\",\"authenticatorData\":\"AAAA\",\"signature\":\"AAAA\"}}"));
+                + "{\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQVFJRCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTE3MyJ9\",\"authenticatorData\":\"AAAA\",\"signature\":\"AAAA\"}}"));
 
     // 헤더가 없을 때의 안내는 Redis 없이도 그대로다
     mockMvc
