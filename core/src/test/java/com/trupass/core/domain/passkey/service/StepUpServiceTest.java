@@ -292,7 +292,8 @@ class StepUpServiceTest {
     return new StepUpService(
         userService,
         repository,
-        mock(WebAuthnVerifier.class),
+        new PasskeyAssertionService(
+            repository, mock(WebAuthnVerifier.class), new MutableClock(NOW)),
         challengeStore,
         tokenStore,
         recentLoginGate,
