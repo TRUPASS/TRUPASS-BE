@@ -80,8 +80,7 @@ class PaymentMethodServiceTest {
   void 삭제는_복호화한_billing_key와_고객_키로_PG에서_폐기한_뒤_DELETED로_저장한다() {
     PaymentCustomer customer = PaymentCustomer.create(1L, NOW);
     PaymentMethod card = card();
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.of(card));
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.of(card));
     given(customerRepository.findById(1L)).willReturn(Optional.of(customer));
 
     service.delete(1L, 3L);
@@ -97,8 +96,7 @@ class PaymentMethodServiceTest {
   @Test
   void PG_폐기가_실패하면_카드는_ACTIVE로_남고_저장하지_않는다() {
     PaymentMethod card = card();
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.of(card));
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.of(card));
     given(customerRepository.findById(1L)).willReturn(Optional.of(PaymentCustomer.create(1L, NOW)));
     willThrow(new GeneralException(PaymentErrorCode.PG_UNAVAILABLE))
         .given(paymentClient)
@@ -114,8 +112,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void 내_ACTIVE_결제수단이_아니면_PG를_부르지_않고_404() {
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.empty());
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.empty());
 
     assertThatThrownBy(() -> service.delete(1L, 3L))
         .isInstanceOf(GeneralException.class)
@@ -152,8 +149,7 @@ class PaymentMethodServiceTest {
     PaymentMethod card = card();
     // 한국 날짜로 오늘(2026-11-29)이 유효기간 마지막 날이다
     card.linkMandate(10L, LocalDate.parse("2026-11-29"), NOW);
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.of(card));
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.of(card));
 
     assertThatThrownBy(() -> service.delete(1L, 3L))
         .isInstanceOfSatisfying(
@@ -171,8 +167,7 @@ class PaymentMethodServiceTest {
   void 묶인_결제_권한의_유효기간이_지났으면_삭제할_수_있다() {
     PaymentMethod card = card();
     card.linkMandate(10L, LocalDate.parse("2026-11-28"), NOW);
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.of(card));
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.of(card));
     given(customerRepository.findById(1L)).willReturn(Optional.of(PaymentCustomer.create(1L, NOW)));
 
     service.delete(1L, 3L);
@@ -203,8 +198,7 @@ class PaymentMethodServiceTest {
   @Test
   void 결제_권한에_묶으면_권한_ID와_유효기간을_남긴다() {
     PaymentMethod card = card();
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.of(card));
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.of(card));
 
     service.linkMandate(1L, 3L, 10L, LocalDate.parse("2027-11-28"));
 
@@ -215,8 +209,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void 내_ACTIVE_결제수단이_아니면_결제_권한에_연결할_수_없다() {
-    given(paymentMethodRepository.findByIdAndUserIdAndStatus(3L, 1L, PaymentMethodStatus.ACTIVE))
-        .willReturn(Optional.empty());
+    given(paymentMethodRepository.findActiveForUpdate(3L, 1L)).willReturn(Optional.empty());
 
     assertThatThrownBy(() -> service.linkMandate(1L, 3L, 10L, LocalDate.parse("2027-11-28")))
         .isInstanceOfSatisfying(

@@ -19,11 +19,13 @@ import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 결제수단(카드) 등록. PG 호출은 {@link PaymentClient}로만 한다.
  *
- * <p>PG 호출 동안 DB 트랜잭션을 잡고 있지 않도록 메서드 전체를 트랜잭션으로 묶지 않는다. 조회와 저장은 repository가 각각 트랜잭션을 연다.
+ * <p>PG 호출 동안 DB 트랜잭션을 잡고 있지 않도록 메서드 전체를 트랜잭션으로 묶지 않는다. 조회와 저장은 repository가 각각 트랜잭션을 연다. 예외는
+ * 삭제({@link #delete})다. 결제 권한 연결과 겹치지 않게 카드 행을 잠근 채 PG를 부른다.
  */
 @Service
 public class PaymentMethodService {
@@ -139,11 +141,17 @@ public class PaymentMethodService {
    * 결과가 같다). 반대 순서면 PG가 실패했을 때 아무도 정리하지 못하는 토큰이 남는다.
    *
    * <p>없는 결제수단, 남의 것, 이미 삭제한 것은 모두 PAYMENT404_2다. 유효한 결제 권한에 묶인 카드는 PAYMENT409_1이고 PG를 부르지 않는다.
+   *
+   * <p>카드 행을 잠근 트랜잭션 안에서 확인 · PG 폐기 · 저장을 한다. 결제 권한 등록의 연결({@link #linkMandate})도 같은 행을 잠그므로, 연결
+   * 여부를 확인한 뒤 PG를 부르는 사이에 등록이 이 카드를 묶을 수 없다(등록은 기다렸다가 삭제된 카드로 보고 PAYMENT404_2, 반대로 등록이 먼저면 삭제가
+   * PAYMENT409_1). PG 응답을 기다리는 동안 DB 연결과 이 행의 잠금을 잡지만, 한 카드에만 걸리고 PG 호출 시간 제한 안에서 끝난다. PG가 실패하거나
+   * 서버가 멈추면 트랜잭션이 되돌아가 카드는 ACTIVE로 남고, 다시 삭제하면 된다.
    */
+  @Transactional
   public void delete(Long userId, Long paymentMethodId) {
     PaymentMethod paymentMethod =
         paymentMethodRepository
-            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .findActiveForUpdate(paymentMethodId, userId)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
     if (paymentMethod.isLinkedToMandate(today())) {
       throw new GeneralException(PaymentErrorCode.PAYMENT_METHOD_LINKED_TO_MANDATE);
@@ -163,7 +171,7 @@ public class PaymentMethodService {
   }
 
   /**
-   * 결제 권한 등록에서 부른다. 내 ACTIVE 카드를 그 결제 권한에 묶는다. 부르는 쪽의 트랜잭션 안에서 저장된다.
+   * 결제 권한 등록에서 부른다. 내 ACTIVE 카드를 그 결제 권한에 묶는다. 부르는 쪽의 트랜잭션 안에서 카드 행을 잠그고 저장한다(삭제와 한 줄로 선다).
    *
    * @param validUntil 결제 권한의 유효기간 마지막 날(한국 날짜)
    * @throws GeneralException 내 ACTIVE 결제수단이 아니면 {@code PAYMENT404_2}
@@ -171,7 +179,7 @@ public class PaymentMethodService {
   public void linkMandate(Long userId, Long paymentMethodId, Long mandateId, LocalDate validUntil) {
     PaymentMethod paymentMethod =
         paymentMethodRepository
-            .findByIdAndUserIdAndStatus(paymentMethodId, userId, PaymentMethodStatus.ACTIVE)
+            .findActiveForUpdate(paymentMethodId, userId)
             .orElseThrow(() -> new GeneralException(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
     paymentMethod.linkMandate(mandateId, validUntil, clock.instant());
     paymentMethodRepository.save(paymentMethod);

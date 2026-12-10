@@ -13,7 +13,9 @@ import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.PasskeyTestAuthenticator;
@@ -26,10 +28,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +53,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -89,6 +99,7 @@ class MandateRegisterFlowTest {
   @Autowired StepUpTestSupport stepUp;
   @Autowired PaymentMethodService paymentMethodService;
   @Autowired WebAuthnVerifier webAuthnVerifier;
+  @Autowired PlatformTransactionManager transactionManager;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -337,6 +348,97 @@ class MandateRegisterFlowTest {
                 .content("{\"signingRequestId\":\"msr_1\",\"credential\":{}}"))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("COMMON401"));
+  }
+
+  @Test
+  void 삭제가_카드를_잡고_있는_동안_권한_연결은_기다렸다가_삭제된_카드로_보고_PAYMENT404_2() throws Exception {
+    Session session = stepUp.verifiedLogin("mandate-register-race-delete-first");
+    long cardId = registerCard(session.userId(), "bln_register_race_1");
+
+    // 삭제가 연결 여부를 확인하고 PG를 부른 뒤 커밋하기 전에 멈춘다
+    Future<Throwable> link =
+        whileHolding(
+            () -> paymentMethodService.delete(session.userId(), cardId),
+            () ->
+                paymentMethodService.linkMandate(
+                    session.userId(), cardId, 999L, LocalDate.parse("2027-11-30")));
+
+    assertThat(link.get(10, TimeUnit.SECONDS))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND));
+    assertThat(
+            jdbc.queryForMap("SELECT status, mandate_id FROM payment_methods WHERE id = ?", cardId))
+        .containsEntry("status", "DELETED")
+        .containsEntry("mandate_id", null);
+  }
+
+  @Test
+  void 권한_연결이_카드를_잡고_있는_동안_삭제는_기다렸다가_묶인_카드로_보고_PAYMENT409_1() throws Exception {
+    Session session = stepUp.verifiedLogin("mandate-register-race-link-first");
+    long cardId = registerCard(session.userId(), "bln_register_race_2");
+
+    Future<Throwable> delete =
+        whileHolding(
+            () ->
+                paymentMethodService.linkMandate(
+                    session.userId(), cardId, 999L, LocalDate.parse("2027-11-30")),
+            () -> paymentMethodService.delete(session.userId(), cardId));
+
+    assertThat(delete.get(10, TimeUnit.SECONDS))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e ->
+                assertThat(e.getErrorCode())
+                    .isEqualTo(PaymentErrorCode.PAYMENT_METHOD_LINKED_TO_MANDATE));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM payment_methods WHERE id = ?", String.class, cardId))
+        .isEqualTo("ACTIVE");
+  }
+
+  /**
+   * {@code first}를 트랜잭션 안에서 실행하고 커밋하기 전에 멈춘 채, 다른 스레드의 트랜잭션에서 {@code second}를 시작한다. {@code second}가
+   * 기다리는 것을 확인한 뒤 {@code first}를 커밋하고, {@code second}가 던진 예외(없으면 null)를 돌려준다.
+   */
+  private Future<Throwable> whileHolding(Runnable first, Runnable second) throws Exception {
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    CountDownLatch held = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> holder =
+          pool.submit(() ->
+              transaction.executeWithoutResult(status -> {
+                first.run();
+                held.countDown();
+                try {
+                  release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              }));
+      assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<Throwable> waiter =
+          pool.submit(() -> {
+            try {
+              transaction.executeWithoutResult(status -> second.run());
+              return null;
+            } catch (Throwable e) {
+              return e;
+            }
+          });
+      // 먼저 잡은 쪽이 커밋하기 전에는 끝나지 않는다
+      Thread.sleep(500);
+      assertThat(waiter.isDone()).isFalse();
+      release.countDown();
+      holder.get(10, TimeUnit.SECONDS);
+      waiter.get(10, TimeUnit.SECONDS);
+      return waiter;
+    } finally {
+      release.countDown();
+      pool.shutdown();
+    }
   }
 
   private long registerMandate(Session session, PasskeyTestAuthenticator device, long cardId)
