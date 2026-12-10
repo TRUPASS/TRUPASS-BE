@@ -18,6 +18,7 @@ import com.trupass.core.domain.mandate.entity.enums.TermType;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.repository.MandateRepository;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
@@ -101,6 +102,42 @@ class MandateRevokeServiceTest {
         .isInstanceOfSatisfying(
             GeneralException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(MandateErrorCode.MANDATE_NOT_FOUND));
+    verifyNoInteractions(paymentMethodService);
+  }
+
+  @Test
+  void 탈퇴하면_유효한_권한을_폐기하고_카드_연결을_푼다() {
+    Mandate mandate = mandate();
+    given(mandateRepository.findActiveForUpdate(USER_ID)).willReturn(Optional.of(mandate));
+
+    service(NOW).onUserWithdrawn(new UserWithdrawnEvent(USER_ID));
+
+    assertThat(mandate.getStatus()).isEqualTo(MandateStatus.REVOKED);
+    assertThat(mandate.getRevokedAt()).isEqualTo(NOW);
+    InOrder order = inOrder(mandateRepository, paymentMethodService);
+    order.verify(mandateRepository).save(mandate);
+    order.verify(paymentMethodService).unlinkMandate(USER_ID, CARD_ID, MANDATE_ID);
+  }
+
+  @Test
+  void 탈퇴할_때_유효기간이_지난_ACTIVE_권한은_EXPIRED로_끝낸다() {
+    Mandate mandate = mandate();
+    given(mandateRepository.findActiveForUpdate(USER_ID)).willReturn(Optional.of(mandate));
+
+    // KST 2027-11-10 00:00
+    service(Instant.parse("2027-11-09T15:00:00Z")).onUserWithdrawn(new UserWithdrawnEvent(USER_ID));
+
+    assertThat(mandate.getStatus()).isEqualTo(MandateStatus.EXPIRED);
+    assertThat(mandate.getRevokedAt()).isNull();
+  }
+
+  @Test
+  void 탈퇴할_때_유효한_권한이_없으면_아무것도_하지_않는다() {
+    given(mandateRepository.findActiveForUpdate(USER_ID)).willReturn(Optional.empty());
+
+    service(NOW).onUserWithdrawn(new UserWithdrawnEvent(USER_ID));
+
+    verify(mandateRepository, never()).save(any());
     verifyNoInteractions(paymentMethodService);
   }
 

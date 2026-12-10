@@ -6,6 +6,7 @@ import com.trupass.core.domain.mandate.entity.enums.MandateStatus;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.repository.MandateRepository;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
@@ -13,10 +14,11 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 결제 권한 폐기. 폐기하면 카드와의 연결도 풀어 카드를 삭제할 수 있게 한다. */
+/** 결제 권한 폐기. 폐기하면 카드와의 연결도 풀어 카드를 삭제할 수 있게 한다. 회원이 탈퇴하면 유효한 권한도 폐기한다. */
 @Service
 public class MandateRevokeService {
 
@@ -52,10 +54,29 @@ public class MandateRevokeService {
     if (mandate.statusOn(today) != MandateStatus.ACTIVE) {
       throw new GeneralException(MandateErrorCode.MANDATE_ALREADY_CLOSED);
     }
-    mandate.close(today, now);
-    mandateRepository.save(mandate);
-    paymentMethodService.unlinkMandate(userId, mandate.getPaymentMethodId(), mandate.getId());
+    close(mandate, today, now);
     log.info("결제 권한 폐기 userId={}, mandateId={}", userId, mandate.getId());
     return MandateResDTO.Revoked.of(mandate);
+  }
+
+  /** 탈퇴하면 유효한 결제 권한을 폐기하고 카드 연결을 푼다. 탈퇴 트랜잭션 안에서 돈다. 유효기간이 이미 지난 ACTIVE 행은 EXPIRED로 끝낸다. */
+  @EventListener
+  @Transactional
+  public void onUserWithdrawn(UserWithdrawnEvent event) {
+    Long userId = event.userId();
+    mandateRepository
+        .findActiveForUpdate(userId)
+        .ifPresent(mandate -> {
+          Instant now = clock.instant();
+          close(mandate, LocalDate.ofInstant(now, SEOUL), now);
+          log.info("탈퇴로 결제 권한 종료 userId={}, mandateId={}", userId, mandate.getId());
+        });
+  }
+
+  private void close(Mandate mandate, LocalDate today, Instant now) {
+    mandate.close(today, now);
+    mandateRepository.save(mandate);
+    paymentMethodService.unlinkMandate(
+        mandate.getUserId(), mandate.getPaymentMethodId(), mandate.getId());
   }
 }
