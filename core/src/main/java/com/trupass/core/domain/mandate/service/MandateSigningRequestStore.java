@@ -1,5 +1,6 @@
 package com.trupass.core.domain.mandate.service;
 
+import com.trupass.core.domain.mandate.entity.enums.TermType;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
@@ -43,6 +44,7 @@ public class MandateSigningRequestStore {
    * @param sessionId 서명 준비를 한 로그인 세션({@code sid}). 등록은 같은 세션에서만 받는다
    * @param signedPayload 서명 원문. challenge는 이 원문의 SHA-256이다
    * @param document 등록할 때 저장할 권한 내용
+   * @param termType 사용자가 고른 유효기간 종류. 서명 원문에는 없고(유효기간 날짜만 서명한다) 등록한 권한을 보여줄 때 쓴다
    */
   public record SigningRequest(
       String signingRequestId,
@@ -50,7 +52,8 @@ public class MandateSigningRequestStore {
       Long paymentMethodId,
       Instant issuedAt,
       String signedPayload,
-      MandateDocument document) {}
+      MandateDocument document,
+      TermType termType) {}
 
   public void save(Long userId, SigningRequest request) {
     try {

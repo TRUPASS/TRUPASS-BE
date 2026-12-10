@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.mandate.entity.enums.AllowedItem;
 import com.trupass.core.domain.mandate.entity.enums.ApprovalMode;
+import com.trupass.core.domain.mandate.entity.enums.TermType;
 import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.mandate.service.MandateSigningRequestStore.SigningRequest;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -44,7 +45,8 @@ class MandateSigningRequestStoreTest {
               List.of(AllowedItem.FLIGHT, AllowedItem.STAY),
               LocalDate.parse("2026-11-10"),
               LocalDate.parse("2027-11-09"),
-              ApprovalMode.AUTO_WITHIN_LIMIT));
+              ApprovalMode.AUTO_WITHIN_LIMIT),
+          TermType.ONE_YEAR);
 
   private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 

@@ -82,7 +82,8 @@ public class MandateSigningService {
             card.paymentMethodId(),
             now,
             payload.json(),
-            document));
+            document,
+            request.termType()));
 
     return new MandateResDTO.SigningOptions(
         payload.signingRequestId(),
