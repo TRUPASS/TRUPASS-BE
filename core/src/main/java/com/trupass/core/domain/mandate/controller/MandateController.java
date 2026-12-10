@@ -2,6 +2,7 @@ package com.trupass.core.domain.mandate.controller;
 
 import com.trupass.core.domain.mandate.dto.MandateReqDTO;
 import com.trupass.core.domain.mandate.dto.MandateResDTO;
+import com.trupass.core.domain.mandate.service.MandateQueryService;
 import com.trupass.core.domain.mandate.service.MandateRegisterService;
 import com.trupass.core.domain.mandate.service.MandateSigningService;
 import com.trupass.core.global.apiPayload.ApiResponse;
@@ -11,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,11 +25,28 @@ import org.springframework.web.bind.annotation.RestController;
 public class MandateController {
   private final MandateSigningService mandateSigningService;
   private final MandateRegisterService mandateRegisterService;
+  private final MandateQueryService mandateQueryService;
 
   public MandateController(
-      MandateSigningService mandateSigningService, MandateRegisterService mandateRegisterService) {
+      MandateSigningService mandateSigningService,
+      MandateRegisterService mandateRegisterService,
+      MandateQueryService mandateQueryService) {
     this.mandateSigningService = mandateSigningService;
     this.mandateRegisterService = mandateRegisterService;
+    this.mandateQueryService = mandateQueryService;
+  }
+
+  @GetMapping("/me")
+  @Operation(
+      summary = "내 결제 권한 조회",
+      description =
+          "지금 유효한 결제 권한을 조회한다. 새 검색 화면의 [결제 권한] 상태(미등록 · 등록됨)와, [이 조합으로 결제] 뒤 권한 등록 "
+              + "화면으로 보낼지 정할 때 쓴다. 유효한 권한이 있으면 registered 가 true 이고 mandate 는 결제 권한 등록 응답과 같은 "
+              + "모양이다. 없으면(미등록 · 유효기간 지남 · 폐기) registered 가 false 이고 mandate 는 null 이다. 유효기간 "
+              + "마지막 날(KST)까지 유효하다. monthlyUsedAmount 는 이번 달(KST) 이 권한으로 결제한 누적 금액인데, 주문 · 결제 "
+              + "기능 전까지는 0 이다. 로그인하지 않았으면 401.")
+  public ApiResponse<MandateResDTO.Me> me(@LoginUserId Long userId) {
+    return ApiResponse.onSuccess(mandateQueryService.me(userId));
   }
 
   @PostMapping

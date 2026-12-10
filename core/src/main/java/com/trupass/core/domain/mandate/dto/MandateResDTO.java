@@ -79,13 +79,18 @@ public final class MandateResDTO {
       @Schema(description = "ACTIVE | EXPIRED | REVOKED. 유효기간이 지난 권한은 EXPIRED")
           MandateStatus status,
       Instant signedAt,
-      @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt) {
+      @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt,
+      @Schema(description = "이번 달(한국 날짜) 이 권한으로 결제한 누적 금액(원). 결제 기능 전까지는 0", example = "0")
+          long monthlyUsedAmount) {
 
     /**
      * @param today 한국 날짜. 유효기간이 지났는지 볼 때 쓴다
+     * @param monthlyUsedAmount 이번 달 이 권한으로 결제한 누적 금액(원)
      */
     public static Mandate of(
-        com.trupass.core.domain.mandate.entity.Mandate mandate, LocalDate today) {
+        com.trupass.core.domain.mandate.entity.Mandate mandate,
+        LocalDate today,
+        long monthlyUsedAmount) {
       return new Mandate(
           mandate.getId(),
           mandate.mandateNo(),
@@ -103,7 +108,27 @@ public final class MandateResDTO {
           mandate.getApprovalMode(),
           mandate.statusOn(today),
           mandate.getSignedAt(),
-          mandate.getRevokedAt());
+          mandate.getRevokedAt(),
+          monthlyUsedAmount);
+    }
+  }
+
+  /**
+   * {@code GET /mandates/me}.
+   *
+   * @param registered 지금 유효한 결제 권한이 있는지
+   * @param mandate 유효한 결제 권한. 없으면(미등록 · 만료 · 폐기) null
+   */
+  public record Me(
+      @Schema(description = "지금 유효한 결제 권한이 있는지", example = "true") boolean registered,
+      @Schema(description = "유효한 결제 권한. 없으면(미등록 · 만료 · 폐기) null") @Nullable Mandate mandate) {
+
+    public static Me of(Mandate mandate) {
+      return new Me(true, mandate);
+    }
+
+    public static Me none() {
+      return new Me(false, null);
     }
   }
 
