@@ -26,8 +26,11 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class MandateSigningRequestStoreTest {
+  private static final JsonMapper MAPPER = JsonMapper.builder().build();
   private static final SigningRequest REQUEST =
       new SigningRequest(
           "msr_test",
@@ -74,6 +77,18 @@ class MandateSigningRequestStoreTest {
   @Test
   void 해석할_수_없는_기록은_없는_것으로_본다() {
     given(values.getAndDelete("mandate:signing:7")).willReturn("{깨진 값");
+
+    assertThat(store.take(7L)).isEmpty();
+  }
+
+  @Test
+  void 유효기간_종류가_없는_이전_형식_기록은_없는_것으로_본다() {
+    store.save(7L, REQUEST);
+    ArgumentCaptor<String> value = ArgumentCaptor.forClass(String.class);
+    verify(values).set(eq("mandate:signing:7"), value.capture(), any(Duration.class));
+    ObjectNode legacy = (ObjectNode) MAPPER.readTree(value.getValue());
+    legacy.remove("termType");
+    given(values.getAndDelete("mandate:signing:7")).willReturn(MAPPER.writeValueAsString(legacy));
 
     assertThat(store.take(7L)).isEmpty();
   }

@@ -64,7 +64,12 @@ public class MandateSigningRequestStore {
     }
   }
 
-  /** 서명 요청을 꺼내고 지운다. 없으면(만료 · 이미 씀 · 새 요청으로 덮임) 비어 있다. */
+  /**
+   * 서명 요청을 꺼내고 지운다. 없으면(만료 · 이미 씀 · 새 요청으로 덮임) 비어 있다.
+   *
+   * <p>{@code termType}이 없는 기록(이 필드를 넣기 전 배포에서 저장한 요청)도 없는 것으로 본다. 그대로 등록하면 감사 기록만 남기고 DB 저장({@code
+   * mandates.term_type NOT NULL})에서 실패한다. 이런 기록은 배포 직후 수명(기본 5분) 안에만 있다.
+   */
   public Optional<SigningRequest> take(Long userId) {
     String value;
     try {
@@ -76,12 +81,18 @@ public class MandateSigningRequestStore {
     if (value == null) {
       return Optional.empty();
     }
+    SigningRequest request;
     try {
-      return Optional.ofNullable(MAPPER.readValue(value, SigningRequest.class));
+      request = MAPPER.readValue(value, SigningRequest.class);
     } catch (JacksonException e) {
       log.warn("결제 권한 서명 요청 기록을 해석하지 못했다. 없는 것으로 본다. userId={}", userId);
       return Optional.empty();
     }
+    if (request != null && request.termType() == null) {
+      log.warn("유효기간 종류가 없는 이전 형식의 결제 권한 서명 요청이다. 없는 것으로 본다. userId={}", userId);
+      return Optional.empty();
+    }
+    return Optional.ofNullable(request);
   }
 
   public Duration ttl() {
