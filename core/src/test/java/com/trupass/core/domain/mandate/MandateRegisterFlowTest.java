@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
+import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
+import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
@@ -26,6 +28,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,6 +88,7 @@ class MandateRegisterFlowTest {
   @Autowired StringRedisTemplate redisTemplate;
   @Autowired StepUpTestSupport stepUp;
   @Autowired PaymentMethodService paymentMethodService;
+  @Autowired WebAuthnVerifier webAuthnVerifier;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -154,6 +158,16 @@ class MandateRegisterFlowTest {
     assertThat(record.get("signedPayload").asString()).isEqualTo(signedPayload);
     assertThat(record.get("assertion").get("id").asString())
         .isEqualTo(PasskeyTestAuthenticator.credentialIdOf(credential));
+
+    // 패스키를 지워도 감사 기록만으로 서명을 다시 검증할 수 있다
+    jdbc.update("DELETE FROM passkey_credentials WHERE id = ?", passkeyId);
+    assertThat(record.get("rpId").asString()).isEqualTo(PasskeyTestAuthenticator.RP_ID);
+    webAuthnVerifier.verifyAssertion(
+        MAPPER.writeValueAsString(record.get("assertion")),
+        MessageDigest.getInstance("SHA-256")
+            .digest(record.get("signedPayload").asString().getBytes(StandardCharsets.UTF_8)),
+        new WebAuthnClientDTO.StoredCredential(
+            record.get("attestedCredentialData").asString(), 0, true, false, false, List.of()));
 
     // 서명 요청은 한 번만 쓴다
     assertThat(redisTemplate.hasKey("mandate:signing:" + session.userId())).isFalse();

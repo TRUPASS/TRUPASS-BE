@@ -13,6 +13,7 @@ import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.service.PasskeyAssertionService;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.config.PasskeyRelyingParty;
 import com.trupass.core.global.security.LoginSessions;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -50,6 +51,7 @@ public class MandateRegisterService {
   private final MandateService mandateService;
   private final MandateRepository mandateRepository;
   private final TransactionTemplate transaction;
+  private final PasskeyRelyingParty relyingParty;
   private final Clock clock;
 
   public MandateRegisterService(
@@ -59,6 +61,7 @@ public class MandateRegisterService {
       MandateService mandateService,
       MandateRepository mandateRepository,
       PlatformTransactionManager transactionManager,
+      PasskeyRelyingParty relyingParty,
       Clock clock) {
     this.signingRequestStore = signingRequestStore;
     this.passkeyAssertionService = passkeyAssertionService;
@@ -66,6 +69,7 @@ public class MandateRegisterService {
     this.mandateService = mandateService;
     this.mandateRepository = mandateRepository;
     this.transaction = new TransactionTemplate(transactionManager);
+    this.relyingParty = relyingParty;
     this.clock = clock;
   }
 
@@ -164,7 +168,13 @@ public class MandateRegisterService {
     return mandate;
   }
 
-  /** 서명 원문과 서명 값을 함께 남긴다. 나중에 이 기록만으로 서명을 다시 검증할 수 있다. */
+  /**
+   * 서명 원문 · 서명 값과, 그 서명을 확인한 공개키(attestedCredentialData) · RP ID를 함께 남긴다. 공개키는 패스키 행에만 있어서, 패스키를
+   * 지우거나 탈퇴한 뒤에도 이 기록만으로 서명을 다시 검증하려면 여기에 같이 있어야 한다. 공개키는 비밀값이 아니다.
+   *
+   * <p>다시 검증할 때: challenge = signedPayload(UTF-8)의 SHA-256, RP ID = rpId, origin = assertion 의
+   * clientDataJSON 안의 값. 서명 횟수(sign count)는 보지 않는다.
+   */
   private AuditClientResDTO.Stored storeAudit(
       Long userId,
       MandateSigningRequestStore.SigningRequest signingRequest,
@@ -174,6 +184,8 @@ public class MandateRegisterService {
     record.put("userId", userId);
     record.put("signingRequestId", signingRequest.signingRequestId());
     record.put("passkeyId", verified.passkeyId());
+    record.put("attestedCredentialData", verified.attestedCredentialData());
+    record.put("rpId", relyingParty.rpId());
     record.put("signedPayload", signingRequest.signedPayload());
     record.put("assertion", MAPPER.readTree(verified.assertionJson()));
     record.put("signedAt", now.toString());

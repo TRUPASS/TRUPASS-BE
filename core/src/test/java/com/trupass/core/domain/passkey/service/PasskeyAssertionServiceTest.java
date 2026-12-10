@@ -45,6 +45,7 @@ class PasskeyAssertionServiceTest {
 
     assertThat(verified.passkeyId()).isEqualTo(11L);
     assertThat(verified.assertionJson()).isEqualTo(JSON);
+    assertThat(verified.attestedCredentialData()).isEqualTo("AAAA");
     verify(repository).recordUse(11L, 5, false, NOW);
   }
 

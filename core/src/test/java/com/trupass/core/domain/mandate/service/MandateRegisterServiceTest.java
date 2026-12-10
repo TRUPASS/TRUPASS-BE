@@ -28,7 +28,10 @@ import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.config.PasskeyRelyingParty;
 import com.trupass.core.support.MutableClock;
+import com.trupass.core.support.PasskeyTestAuthenticator;
+import com.trupass.core.support.PasskeyTestProperties;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -72,6 +75,8 @@ class MandateRegisterServiceTest {
           mandateService,
           repository,
           mock(PlatformTransactionManager.class),
+          PasskeyRelyingParty.resolve(
+              PasskeyTestProperties.passkey(), List.of(PasskeyTestAuthenticator.ORIGIN)),
           new MutableClock(NOW));
   private final AtomicLong ids = new AtomicLong(20);
 
@@ -81,7 +86,7 @@ class MandateRegisterServiceTest {
     given(assertionService.assertionJson(any())).willReturn(ASSERTION);
     given(store.take(7L)).willReturn(Optional.of(signingRequest("msr_1", "session-a")));
     given(assertionService.verify(eq(7L), eq(ASSERTION), any()))
-        .willReturn(new PasskeyAssertionService.Verified(11L, ASSERTION));
+        .willReturn(new PasskeyAssertionService.Verified(11L, ASSERTION, "cHVibGljLWtleQ"));
     given(mandateService.storeMandate(any()))
         .willReturn(new AuditClientResDTO.Stored("/audit/mandates.jsonl#0", "a".repeat(64)));
     given(repository.findByUserIdAndStatus(7L, MandateStatus.ACTIVE)).willReturn(Optional.empty());
@@ -117,6 +122,9 @@ class MandateRegisterServiceTest {
         MAPPER.readTree(new String(audit.getValue().payload(), StandardCharsets.UTF_8));
     assertThat(record.get("userId").asLong()).isEqualTo(7L);
     assertThat(record.get("passkeyId").asLong()).isEqualTo(11L);
+    // 패스키를 지운 뒤에도 다시 검증할 수 있게 공개키와 RP ID를 같이 남긴다
+    assertThat(record.get("attestedCredentialData").asString()).isEqualTo("cHVibGljLWtleQ");
+    assertThat(record.get("rpId").asString()).isEqualTo(PasskeyTestAuthenticator.RP_ID);
     assertThat(record.get("signedPayload").asString()).isEqualTo(PAYLOAD);
     assertThat(record.get("assertion").get("id").asString()).isEqualTo("cred-1");
 
