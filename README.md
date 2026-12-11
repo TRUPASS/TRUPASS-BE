@@ -237,7 +237,16 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
    ```
 
    - 이 유닛은 부팅할 때 Docker보다 **먼저** 돈다. Docker는 시작하면서 컨테이너를 바로 되살리므로, 그 전에 규칙이 있어야 처음부터 막힌다. 유닛이 실패하면 Docker도 뜨지 않으니 `systemctl status trupass-imds-guard`로 원인을 본다.
-   - 설치를 마치면 `sudo iptables -S DOCKER-USER`의 맨 위 두 줄이 core ACCEPT, DROP인지 본다.
+   - 설치를 마치면 규칙을 본다. `iptables -S`의 첫 줄은 체인 선언(`-N DOCKER-USER`)이라 건너뛰고, 그다음 두 줄(첫 두 규칙)이 아래와 같으면 된다.
+
+     ```bash
+     sudo iptables -S DOCKER-USER | sed -n '2,3p'
+     ```
+
+     ```text
+     -A DOCKER-USER -s 172.30.0.10/32 -d 169.254.169.254/32 -j ACCEPT
+     -A DOCKER-USER -d 169.254.169.254/32 -j DROP
+     ```
 6. EC2 → 인스턴스 → 작업 → 보안 → IAM 역할 수정 → 4번 역할
 7. EC2 → 인스턴스 → 작업 → 인스턴스 설정 → 인스턴스 메타데이터 옵션 수정 → IMDSv2 **필수**, 메타데이터 응답 홉 제한 **2**
    - core는 Docker 컨테이너 안에서 돈다. 홉 제한이 1이면 컨테이너가 IAM 역할 자격 증명을 받지 못해 모든 결제 권한 등록이 `MANDATE500_1`로 실패한다.
