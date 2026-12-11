@@ -244,8 +244,10 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
    ```
 
    ```bash
-   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T mock-merchant curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' >/dev/null || echo blocked
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T mock-merchant curl -sS -o /dev/null -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60'; rc=$?; case $rc in 28) echo blocked ;; 0) echo "NOT blocked: IMDS가 응답했다" ;; *) echo "확인 실패(rc=$rc): mock-merchant가 떠 있는지 본다" ;; esac
    ```
+
+   - `blocked`는 방화벽이 패킷을 버려 curl이 시간 초과(종료 코드 28)로 끝난 경우에만 나온다. 컨테이너가 멈춰 있어 `exec`가 실패하는 등 다른 오류는 `확인 실패`로 따로 나오므로 차단으로 착각하지 않는다. 응답이 오면(HTTP 상태와 상관없이) IMDS에 닿은 것이라 `NOT blocked`다.
 
    - 한 번 `sudo reboot` 하고 위 두 확인을 다시 해, 재부팅 뒤에도 규칙이 남는지 본다.
    - 이 규칙은 자격 증명을 쓰는 주체를 core 컨테이너로 좁힐 뿐이다. core 안에서 코드를 실행할 수 있거나 호스트에 들어온 주체는 여전히 운영 버킷에 객체 · 버전을 더할 수 있다(보존 중인 버전을 지우거나 읽거나 DB에 결제 권한을 만들 수는 없다).
