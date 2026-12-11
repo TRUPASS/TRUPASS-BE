@@ -25,6 +25,11 @@ dependencies {
         exclude group: 'tools.jackson.dataformat'
     }
     implementation libs.jackson.dataformat.cbor
+    // 감사 보관소(S3 Object Lock). 동기 클라이언트(HTTP 구현은 s3가 끌어오는 apache5-client)만 쓰므로 비동기(Netty) 구현은 뺀다.
+    implementation platform(libs.aws.sdk.bom)
+    implementation(libs.aws.sdk.s3) {
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
     runtimeOnly libs.postgresql
 
     testImplementation platform(libs.spring.boot.bom)
