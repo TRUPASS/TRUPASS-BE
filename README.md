@@ -338,10 +338,12 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - **결제 권한 등록(#68)을 머지하기 전에:** 감사 보관소 볼륨(`audit-data`)이 이미 있으면 root 소유라 core(`ubuntu`)가 쓰지 못하고 결제 권한 등록이 `MANDATE500_1`로 실패한다. 새 이미지는 마운트 지점을 `ubuntu` 소유로 만들지만, 이미 만들어진 볼륨에는 적용되지 않는다. 서버(`/opt/trupass`)와 로컬에서 한 번 소유권을 바꾼다.
   - 운영: `docker compose -f docker-compose.prod.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
   - 로컬: `docker compose -f infra/docker-compose.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
-- **감사 보관소를 S3로 바꿀 때:** 위 "감사 보관소 S3"의 콘솔 1~6단계를 먼저 끝낸다. S3 구현이 들어간 이미지가 main에 배포된 뒤에 바꾼다.
+- **감사 보관소를 S3로 바꿀 때:** 위 "감사 보관소 S3"의 1~8단계를 **모두** 먼저 끝낸다(콘솔 1~4, EC2 방화벽 설치 5, 역할 연결 6, 홉 제한 7, 확인 8). S3 구현이 들어간 이미지가 main에 배포된 뒤에 바꾼다.
+  - `deploy` job은 방화벽 파일을 `/opt/trupass/imds-guard/`로 복사만 하고 설치 · 실행하지 않는다. 5단계는 EC2에서 손으로 한다. 이것을 건너뛰고 6 · 7단계만 하면 이 호스트의 모든 컨테이너가 감사 버킷 쓰기 자격 증명을 받는다.
+  - 8단계에서 core는 `core-ok`, mock-merchant는 `blocked`가 나와야 넘어간다. `NOT blocked`나 `확인 실패`면 바꾸지 않는다.
   1. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_AUDIT=s3`, `TRUPASS_AUDIT_S3_BUCKET=<운영 버킷>`, `TRUPASS_AUDIT_S3_REGION=<리전>`을 넣는다. 버킷이 비어 있으면 core가 뜨지 않는다.
   2. `cd /opt/trupass && docker compose -f docker-compose.prod.yml up -d --force-recreate --wait core`
-  3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 5 · 6단계, AccessDenied면 4단계 정책).
+  3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
   - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
   - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
 - **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
