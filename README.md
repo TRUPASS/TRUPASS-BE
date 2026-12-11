@@ -356,7 +356,17 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - `deploy` job은 방화벽 파일을 `/opt/trupass/imds-guard/`로 복사만 하고 설치 · 실행하지 않는다. 5단계는 EC2에서 손으로 한다. 이것을 건너뛰고 6 · 7단계만 하면 이 호스트의 모든 컨테이너가 감사 버킷 쓰기 자격 증명을 받는다.
   - 8단계에서 core는 `core-ok`, mock-merchant는 `blocked`가 나와야 넘어간다. `NOT blocked`나 `확인 실패`면 바꾸지 않는다.
   1. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_AUDIT=s3`, `TRUPASS_AUDIT_S3_BUCKET=<운영 버킷>`, `TRUPASS_AUDIT_S3_REGION=<리전>`을 넣는다. 버킷이 비어 있으면 core가 뜨지 않는다.
-  2. `cd /opt/trupass && docker compose -f docker-compose.prod.yml up -d --force-recreate --wait core`
+  2. 지금 떠 있는 core와 **같은 이미지 태그**로 core만 다시 만든다. 태그를 주지 않으면 Compose가 `latest`를 써서, 그사이 main에 올라간 다른 이미지가 뜰 수 있다.
+
+     ```bash
+     cd /opt/trupass && TAG=$(docker inspect -f '{{.Config.Image}}' "$(docker compose -f docker-compose.prod.yml ps -q core)" | sed 's/.*://') && echo "IMAGE_TAG=$TAG"
+     ```
+
+     `IMAGE_TAG=sha-…`가 나오면 이어서 실행한다(`latest`나 빈 값이면 멈추고 마지막 배포 job 로그의 `IMAGE_TAG`를 쓴다).
+
+     ```bash
+     IMAGE_TAG=$TAG docker compose -f docker-compose.prod.yml up -d --force-recreate --wait core
+     ```
   3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
   - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
   - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
