@@ -245,6 +245,7 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
    cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T mock-merchant curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' >/dev/null || echo blocked
    ```
 
+   - 이 유닛은 부팅할 때 Docker보다 **먼저** 돈다. Docker는 시작하면서 컨테이너를 바로 되살리므로, 그 전에 규칙이 있어야 처음부터 막힌다. 유닛이 실패하면 Docker도 뜨지 않으니 `systemctl status trupass-imds-guard`로 원인을 본다. 설치한 뒤 한 번 `sudo reboot` 하고 위 두 확인을 다시 해, 재부팅 뒤에도 규칙이 남는지 본다(`sudo iptables -S DOCKER-USER`의 맨 위 두 줄이 core ACCEPT, DROP).
    - 이 규칙은 자격 증명을 쓰는 주체를 core 컨테이너로 좁힐 뿐이다. core 안에서 코드를 실행할 수 있거나 호스트에 들어온 주체는 여전히 운영 버킷에 객체 · 버전을 더할 수 있다(보존 중인 버전을 지우거나 읽거나 DB에 결제 권한을 만들 수는 없다).
    - `localfile`로 되돌려도 IAM 권한은 남는다. 되돌릴 때는 4번 인라인 정책을 지우거나 5번 역할을 EC2에서 뗀다.
 

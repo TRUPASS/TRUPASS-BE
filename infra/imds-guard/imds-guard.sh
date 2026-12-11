@@ -15,6 +15,9 @@ IMDS=169.254.169.254/32
 ACCEPT_RULE="-s $CORE_IP -d $IMDS -j ACCEPT"
 DROP_RULE="-d $IMDS -j DROP"
 
+# 부팅 때는 Docker보다 먼저 돌아서 DOCKER-USER 체인이 아직 없다. 만들어 두면 Docker가 뜰 때 그대로 쓴다.
+iptables -n -L DOCKER-USER >/dev/null 2>&1 || iptables -N DOCKER-USER
+
 # core ACCEPT를 먼저 넣고 그 바로 아래에 DROP을 넣는다. 반대 순서면 둘 사이에 core도 잠깐 막힌다.
 # shellcheck disable=SC2086 # 규칙은 낱말로 나눠 넘긴다
 iptables -I DOCKER-USER 1 $ACCEPT_RULE
