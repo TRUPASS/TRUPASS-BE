@@ -114,7 +114,7 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 ```dotenv
 TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
 TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
-TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3
+TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3 (s3는 TRUPASS_AUDIT_S3_BUCKET도 필요. 아래 "감사 보관소 S3")
 TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
 TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
 ```
@@ -193,6 +193,49 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 
 `tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
 
+## 감사 보관소 S3 (운영)
+
+결제 권한 서명 원본(감사 기록)은 로컬 개발에서는 `./data/audit/*.jsonl`(`localfile`), 운영에서는 S3 Object Lock 버킷(`s3`)에 둔다.
+기록 한 건이 객체 하나다(`mandates/{서명한 한국 날짜 yyyy/MM/dd}/{서명 요청 ID}.json`). 같은 키가 있으면 올리지 않고(`If-None-Match`), 버킷 기본 보존으로 보존 기간 동안 지우거나 바꿀 수 없다.
+DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sha256`에는 원문의 SHA-256(hex)이 남는다. 앱은 액세스 키 없이 EC2 IAM 역할로 인증하고 `s3:PutObject` 권한만 가진다.
+
+**AWS 콘솔에서 한 번 해 둘 것** (EC2와 같은 리전, 예: 서울 `ap-northeast-2`)
+
+1. 운영 버킷: S3 → 버킷 만들기
+   - 범용, 이름은 전 세계에서 유일하게(예: `trupass-audit-prod-<계정 ID 끝 4자리>`)
+   - 객체 소유권 ACL 비활성화, 모든 퍼블릭 액세스 차단, 기본 암호화 SSE-S3
+   - 고급 설정 → 객체 잠금 활성화(버킷을 만들 때만 켤 수 있다. 버전 관리도 함께 켜진다)
+2. 기본 보존: 버킷 → 속성 → 객체 잠금 → 편집 → 기본 보존 활성화, 모드 **거버넌스**, **5년**
+   - 거버넌스는 `s3:BypassGovernanceRetention` 권한이 있는 관리자만 풀 수 있다. 앱 역할에는 이 권한이 없다.
+3. 개발 · 실연동 테스트 버킷: 1번과 같이 만들고 기본 보존은 거버넌스 **1일**(예: `trupass-audit-dev-<계정 ID 끝 4자리>`). 운영 버킷에는 테스트하지 않는다.
+4. IAM 역할: IAM → 역할 → 역할 생성 → AWS 서비스 · EC2 → 관리형 정책 없이 만든다(예: `trupass-core-ec2`). 만든 역할 → 권한 추가 → 인라인 정책 생성 → JSON. EC2에 이미 역할이 있으면 그 역할에 이 인라인 정책만 더한다.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "AppendAuditRecords",
+         "Effect": "Allow",
+         "Action": "s3:PutObject",
+         "Resource": "arn:aws:s3:::trupass-audit-prod-XXXX/*"
+       }
+     ]
+   }
+   ```
+
+5. EC2 → 인스턴스 → 작업 → 보안 → IAM 역할 수정 → 4번 역할
+6. EC2 → 인스턴스 → 작업 → 인스턴스 설정 → 인스턴스 메타데이터 옵션 수정 → IMDSv2 **필수**, 메타데이터 응답 홉 제한 **2**
+   - core는 Docker 컨테이너 안에서 돈다. 홉 제한이 1이면 컨테이너가 IAM 역할 자격 증명을 받지 못해 모든 결제 권한 등록이 `MANDATE500_1`로 실패한다.
+
+**실연동 테스트** (개발 버킷, 로컬에서). 자격 증명에 개발 버킷의 `s3:PutObject` · `s3:GetObject` · `s3:GetObjectVersion` · `s3:GetObjectRetention` 권한이 있어야 한다.
+
+```bash
+AWS_PROFILE=<프로필> TRUPASS_AUDIT_S3_LIVE_BUCKET=trupass-audit-dev-XXXX ./gradlew :core:test --tests '*S3AuditClientLiveTest*' -i | grep s3-live
+```
+
+올린 바이트 · SHA-256 체크섬, 보존 모드(GOVERNANCE)와 기한, 같은 키 다시 올리기 거절을 확인한다. 리전이 서울이 아니면 `TRUPASS_AUDIT_S3_LIVE_REGION`도 넣는다.
+
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
 토스페이먼츠 같은 PG는 공인 URL로만 웹훅을 보낸다. 로컬 core(8080)를 잠깐 외부에 연다.
@@ -266,6 +309,12 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - **결제 권한 등록(#68)을 머지하기 전에:** 감사 보관소 볼륨(`audit-data`)이 이미 있으면 root 소유라 core(`ubuntu`)가 쓰지 못하고 결제 권한 등록이 `MANDATE500_1`로 실패한다. 새 이미지는 마운트 지점을 `ubuntu` 소유로 만들지만, 이미 만들어진 볼륨에는 적용되지 않는다. 서버(`/opt/trupass`)와 로컬에서 한 번 소유권을 바꾼다.
   - 운영: `docker compose -f docker-compose.prod.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
   - 로컬: `docker compose -f infra/docker-compose.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
+- **감사 보관소를 S3로 바꿀 때:** 위 "감사 보관소 S3"의 콘솔 1~6단계를 먼저 끝낸다. S3 구현이 들어간 이미지가 main에 배포된 뒤에 바꾼다.
+  1. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_AUDIT=s3`, `TRUPASS_AUDIT_S3_BUCKET=<운영 버킷>`, `TRUPASS_AUDIT_S3_REGION=<리전>`을 넣는다. 버킷이 비어 있으면 core가 뜨지 않는다.
+  2. `cd /opt/trupass && docker compose -f docker-compose.prod.yml up -d --force-recreate --wait core`
+  3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 5 · 6단계, AccessDenied면 4단계 정책).
+  - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
+  - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
 - **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
   1. 본인인지 확인한다. 방법은 아직 정하지 않았다(예: 가입한 Google 계정 메일로 온 요청만 받고 며칠 유예를 둔다). 느슨하면 이 절차가 계정 탈취 경로가 된다.
   2. `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`
