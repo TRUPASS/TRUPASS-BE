@@ -231,10 +231,14 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 **실연동 테스트** (개발 버킷, 로컬에서). 자격 증명에 개발 버킷의 `s3:PutObject` · `s3:GetObject` · `s3:GetObjectVersion` · `s3:GetObjectRetention` 권한이 있어야 한다.
 
 ```bash
-AWS_PROFILE=<프로필> TRUPASS_AUDIT_S3_LIVE_BUCKET=trupass-audit-dev-XXXX ./gradlew :core:test --tests '*S3AuditClientLiveTest*' -i | grep s3-live
+(set -o pipefail; AWS_PROFILE=<프로필> TRUPASS_AUDIT_S3_LIVE_BUCKET=trupass-audit-dev-XXXX ./gradlew :core:test --tests '*S3AuditClientLiveTest*' -i | grep -E '\[s3-live\]|FAILED'); echo "exit=$?"
 ```
 
 올린 바이트 · SHA-256 체크섬, 보존 모드(GOVERNANCE)와 기한, 같은 키 다시 올리기 거절을 확인한다. 리전이 서울이 아니면 `TRUPASS_AUDIT_S3_LIVE_REGION`도 넣는다.
+
+- 성공은 `exit=0`이고 `[s3-live]` 줄 세 개(`stored` → `retention` → `overwrite rejected OK`)가 모두 찍힌 경우뿐이다. `pipefail`이 없으면 `grep`이 앞 줄을 찾는 순간 0으로 끝나서, 뒤의 확인이 실패해도 성공처럼 보인다.
+- 어느 확인에서 멈췄는지는 마지막으로 찍힌 `[s3-live]` 줄과 `FAILED` 줄로 본다. 실패 원인은 `core/build/reports/tests/test/index.html`에 있다.
+- 버킷 환경 변수를 빼면 테스트는 건너뛰고 `[s3-live]` 줄이 없어 `exit=1`이다.
 
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
