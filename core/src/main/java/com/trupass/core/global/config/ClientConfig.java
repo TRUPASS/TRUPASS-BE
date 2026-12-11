@@ -69,6 +69,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
 
 /**
  * 외부 연동 구현체를 설정 한 줄로 고른다. service는 인터페이스({@code XxxClient})만 알고, 구현체는 여기서만 연결한다(ArchUnit이 검사).
@@ -76,7 +78,7 @@ import org.springframework.web.client.RestClient;
  * <ul>
  *   <li>{@code trupass.clients.merchant} = mock | duffel
  *   <li>{@code trupass.clients.payment} = mock | toss (토스 자동결제 승인은 최대 60초라 read-timeout을 따로 둔다)
- *   <li>{@code trupass.clients.audit} = localfile | s3
+ *   <li>{@code trupass.clients.audit} = localfile | s3 (s3면 trupass.audit.s3.bucket이 있어야 뜬다)
  *   <li>{@code trupass.clients.flight-search} = duffel (기본 공급사)
  *   <li>{@code trupass.clients.stay-search} = liteapi (기본 공급사)
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
@@ -144,8 +146,25 @@ public class ClientConfig {
   AuditClient auditClient(TrupassProperties properties) {
     return switch (properties.clients().audit()) {
       case LOCALFILE -> new LocalFileAuditClient(properties.audit().localDir());
-      case S3 -> new S3AuditClient();
+      case S3 -> s3AuditClient(properties.audit().s3());
     };
+  }
+
+  /** 버킷이 비어 있으면 기동을 멈춘다. 감사 보관에 실패하면 결제 권한을 하나도 등록할 수 없어서, 배포할 때 바로 드러나게 한다. */
+  static S3AuditClient s3AuditClient(TrupassProperties.Audit.S3 s3) {
+    if (s3.bucket() == null || s3.bucket().isBlank()) {
+      throw new IllegalStateException(
+          "trupass.clients.audit=s3 인데 trupass.audit.s3.bucket(TRUPASS_AUDIT_S3_BUCKET)이 비어 있다");
+    }
+    S3Client client =
+        S3Client.builder()
+            .region(Region.of(s3.region()))
+            // 결제 권한 등록 요청 안에서 부른다. 한 번에 3초, 재시도까지 10초를 넘기지 않는다.
+            .overrideConfiguration(o ->
+                o.apiCallAttemptTimeout(Duration.ofSeconds(3))
+                    .apiCallTimeout(Duration.ofSeconds(10)))
+            .build();
+    return new S3AuditClient(client, s3.bucket().strip());
   }
 
   @Bean

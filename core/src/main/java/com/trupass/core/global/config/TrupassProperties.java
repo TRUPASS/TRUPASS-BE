@@ -120,7 +120,23 @@ public record TrupassProperties(
     }
   }
 
-  public record Audit(@DefaultValue("./data/audit") Path localDir) {}
+  /**
+   * 감사 보관소.
+   *
+   * @param localDir {@code trupass.clients.audit=localfile}일 때 JSON Lines 파일을 두는 폴더
+   * @param s3 {@code trupass.clients.audit=s3}일 때 쓰는 버킷
+   */
+  public record Audit(@DefaultValue("./data/audit") Path localDir, @DefaultValue S3 s3) {
+
+    /**
+     * S3 Object Lock 버킷. 버킷은 Object Lock과 기본 보존(Governance)을 켜고 만든다. 자격 증명은 AWS SDK 기본 순서(환경 변수 →
+     * 프로필 → EC2 IAM 역할)로 찾는다.
+     *
+     * @param bucket 버킷 이름. {@code s3}를 골랐는데 비어 있으면 애플리케이션이 뜨지 않는다
+     * @param region 버킷 리전
+     */
+    public record S3(String bucket, @DefaultValue("ap-northeast-2") String region) {}
+  }
 
   /**
    * 항공·숙소 검색. 키가 비어 있어도 애플리케이션은 뜨고, 검색을 부를 때 실패한다. Duffel·LiteAPI는 테스트·샌드박스 키만 받는다(Duffel {@code

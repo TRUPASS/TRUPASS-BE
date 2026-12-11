@@ -135,12 +135,25 @@ class ClientConfigTest {
   }
 
   @Test
+  void 감사_보관소를_s3로_골랐는데_버킷이_비어_있으면_뜨지_않는다() {
+    runner
+        .withPropertyValues("trupass.clients.audit=s3")
+        .run(context ->
+            assertThat(context)
+                .getFailure()
+                .rootCause()
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TRUPASS_AUDIT_S3_BUCKET"));
+  }
+
+  @Test
   void 설정_한_줄로_실제_구현체로_바뀐다() {
     runner
         .withPropertyValues(
             "trupass.clients.merchant=duffel",
             "trupass.clients.payment=toss",
-            "trupass.clients.audit=s3")
+            "trupass.clients.audit=s3",
+            "trupass.audit.s3.bucket=trupass-audit-test")
         .run(context -> {
           assertThat(context.getBean(MerchantClient.class))
               .isInstanceOf(DuffelMerchantClient.class);

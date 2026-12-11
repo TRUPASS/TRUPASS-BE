@@ -25,8 +25,8 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 로컬 append-only 파일(JSON Lines) 보관소. 경로는 {@code trupass.audit.local-dir}. 지금 동작하는 감사 보관소는 이것뿐이라 운영도
- * 이 구현을 쓴다. S3 Object Lock 구현({@code s3})은 아직 없고, 고르면 감사 보관이 실패해 결제 권한을 등록할 수 없다.
+ * 로컬 append-only 파일(JSON Lines) 보관소. 경로는 {@code trupass.audit.local-dir}. 로컬 개발과 테스트에서 쓴다. 파일은 서버
+ * 디스크에 있어 지울 수 있으므로, 운영은 S3 Object Lock 보관소({@code s3})를 쓴다.
  *
  * <p>한 건을 한 줄로 끝에 붙이고 디스크에 바로 쓴다(fsync). 원문은 base64로 넣는다. 돌려주는 위치는 {@code 파일 경로#그 줄이 시작하는 바이트
  * 위치}이고, 해시는 원문의 SHA-256(hex)이다. 쓰지 못하면 {@code MANDATE500_1}이다.
