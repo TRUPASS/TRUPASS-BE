@@ -114,7 +114,7 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 ```dotenv
 TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
 TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
-TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3
+TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3 (s3는 TRUPASS_AUDIT_S3_BUCKET도 필요. 아래 "감사 보관소 S3")
 TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
 TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
 ```
@@ -193,6 +193,95 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 
 `tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
 
+## 감사 보관소 S3 (운영)
+
+결제 권한 서명 원본(감사 기록)은 로컬 개발에서는 `./data/audit/*.jsonl`(`localfile`), 운영에서는 S3 Object Lock 버킷(`s3`)에 둔다.
+기록 한 건이 객체 하나다(`mandates/{서명한 한국 날짜 yyyy/MM/dd}/{서명 요청 ID}.json`). 같은 키가 있으면 올리지 않고(`If-None-Match`), 버킷 기본 보존으로 보존 기간 동안 지우거나 바꿀 수 없다.
+DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sha256`에는 원문의 SHA-256(hex)이 남는다. 앱은 액세스 키 없이 EC2 IAM 역할로 인증하고 `s3:PutObject` 권한만 가진다.
+
+**AWS 콘솔에서 한 번 해 둘 것** (EC2와 같은 리전, 예: 서울 `ap-northeast-2`)
+
+1. 운영 버킷: S3 → 버킷 만들기
+   - 범용, 이름은 전 세계에서 유일하게(예: `trupass-audit-prod-<계정 ID 끝 4자리>`)
+   - 객체 소유권 ACL 비활성화, 모든 퍼블릭 액세스 차단, 기본 암호화 SSE-S3
+   - 고급 설정 → 객체 잠금 활성화(버킷을 만들 때만 켤 수 있다. 버전 관리도 함께 켜진다)
+2. 기본 보존: 버킷 → 속성 → 객체 잠금 → 편집 → 기본 보존 활성화, 모드 **거버넌스**, **5년**
+   - 거버넌스는 `s3:BypassGovernanceRetention` 권한이 있는 관리자만 풀 수 있다. 앱 역할에는 이 권한이 없다.
+3. 개발 · 실연동 테스트 버킷: 1번과 같이 만들고 기본 보존은 거버넌스 **1일**(예: `trupass-audit-dev-<계정 ID 끝 4자리>`). 운영 버킷에는 테스트하지 않는다.
+4. IAM 역할: IAM → 역할 → 역할 생성 → AWS 서비스 · EC2 → 관리형 정책 없이 만든다(예: `trupass-core-ec2`). 만든 역할 → 권한 추가 → 인라인 정책 생성 → JSON.
+   - EC2에 역할이 없으면 이렇게 새 역할을 만든다. 새 역할에는 이전에 발급된 자격 증명이 없어서, 5번 방화벽을 설치한 뒤 6번에서 연결하면 다른 컨테이너가 이 권한을 미리 받아 둘 틈이 없다.
+   - EC2에 **이미 역할이 있으면** 먼저 그 역할을 이 EC2만 쓰는지 확인한다. IAM 정책은 그 역할을 맡는 모든 주체에 적용되고, 5번 방화벽은 이 호스트만 막는다.
+     - 확인: EC2 → 인스턴스 목록에서 IAM 역할 열로 같은 역할을 쓰는 다른 인스턴스가 없는지 보고, IAM → 역할 → 그 역할 → 신뢰 관계에 `ec2.amazonaws.com` 말고 다른 주체(Lambda, 다른 계정, 사용자 등)가 없는지 본다.
+     - **다른 인스턴스나 주체와 공유하는 역할이면** 거기에 이 정책을 붙이지 않는다. 위처럼 감사 쓰기 전용 새 역할을 만들어 6번에서 이 EC2에만 연결한다. EC2에는 역할을 하나만 붙일 수 있으므로, 이 EC2가 기존 역할로 쓰던 다른 권한이 있으면 그 권한도 새 역할에 옮긴다.
+   - 이 EC2만 쓰는 기존 역할이면 이 인라인 정책을 지금 더하지 않는다. 그 역할의 자격 증명은 이미 발급되어 있을 수 있고(홉 제한이 2였다면 다른 컨테이너도 받았을 수 있다), 정책은 이미 발급된 자격 증명에도 바로 적용되며, 5번 방화벽은 그것을 무르지 못한다. 대신 5번 방화벽을 설치한 **뒤에** 다음 순서로 한다.
+     1. IAM → 역할 → 그 역할 → **세션 취소**(Revoke active sessions). 지금 시각 이전에 발급된 이 역할의 자격 증명을 모두 거절하는 정책(`AWSRevokeOlderSessions`)이 붙는다.
+     2. 그다음에 이 인라인 정책을 더한다.
+     - 세션을 취소하면 이 역할을 쓰던 호스트 프로세스 · 컨테이너도 EC2가 새 자격 증명을 내줄 때까지 잠시 AccessDenied를 받을 수 있다. 감사 보관소는 아직 `localfile`이므로 결제 권한 등록에는 영향이 없다.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "AppendAuditRecords",
+         "Effect": "Allow",
+         "Action": "s3:PutObject",
+         "Resource": "arn:aws:s3:::trupass-audit-prod-XXXX/*"
+       }
+     ]
+   }
+   ```
+
+5. IMDS를 core에만 여는 방화벽을 **먼저** 설치한다(EC2에서 한 번). 6 · 7번으로 자격 증명이 열리기 전에 막아 두어야, 그 사이에 다른 컨테이너가 자격 증명을 받는 틈이 없다. 방화벽은 이미 발급된 자격 증명을 무르지 못한다(기존 역할을 쓰면 4번의 세션 취소로 무른다). core는 고정 주소 `172.30.0.10`(`docker-compose.prod.yml`의 `networks`)이고, 호스트 방화벽이 이 주소 말고는 메타데이터 주소(`169.254.169.254`)로 가는 컨테이너 트래픽을 버린다. 스크립트는 배포 때 `/opt/trupass/imds-guard/`로 복사된다. Amazon Linux 2023이면 먼저 `sudo dnf install -y iptables-nft`. 설치는 홉 제한 값과 상관없다.
+
+   ```bash
+   sudo install -m 644 /opt/trupass/imds-guard/trupass-imds-guard.service /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now trupass-imds-guard
+   ```
+
+   - 이 유닛은 부팅할 때 Docker보다 **먼저** 돈다. Docker는 시작하면서 컨테이너를 바로 되살리므로, 그 전에 규칙이 있어야 처음부터 막힌다. 유닛이 실패하면 Docker도 뜨지 않으니 `systemctl status trupass-imds-guard`로 원인을 본다.
+   - 설치를 마치면 규칙을 본다. `iptables -S`의 첫 줄은 체인 선언(`-N DOCKER-USER`)이라 건너뛰고, 그다음 두 줄(첫 두 규칙)이 아래와 같으면 된다.
+
+     ```bash
+     sudo iptables -S DOCKER-USER | sed -n '2,3p'
+     ```
+
+     ```text
+     -A DOCKER-USER -s 172.30.0.10/32 -d 169.254.169.254/32 -j ACCEPT
+     -A DOCKER-USER -d 169.254.169.254/32 -j DROP
+     ```
+6. EC2 → 인스턴스 → 작업 → 보안 → IAM 역할 수정 → 4번 역할
+7. EC2 → 인스턴스 → 작업 → 인스턴스 설정 → 인스턴스 메타데이터 옵션 수정 → IMDSv2 **필수**, 메타데이터 응답 홉 제한 **2**
+   - core는 Docker 컨테이너 안에서 돈다. 홉 제한이 1이면 컨테이너가 IAM 역할 자격 증명을 받지 못해 모든 결제 권한 등록이 `MANDATE500_1`로 실패한다.
+   - 홉 제한 2는 core만이 아니라 이 호스트의 **모든 컨테이너**(agent, mock-merchant, caddy …)에 자격 증명을 연다. 5번 방화벽이 core만 남긴다. AMI에 따라 홉 제한이 처음부터 2일 수 있어서(Amazon Linux 2023 기본값), 5번은 6번(역할 연결)보다도 앞에 둔다.
+8. 확인(7번 뒤에): core는 토큰을 받고(`core-ok`), 다른 컨테이너는 막힌다(`blocked`). 홉 제한이 1이면 core도 토큰을 받지 못해 `core-ok`가 나오지 않는다.
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T core curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' >/dev/null && echo core-ok
+   ```
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T mock-merchant curl -sS -o /dev/null -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60'; rc=$?; case $rc in 28) echo blocked ;; 0) echo "NOT blocked: IMDS가 응답했다" ;; *) echo "확인 실패(rc=$rc): mock-merchant가 떠 있는지 본다" ;; esac
+   ```
+
+   - `blocked`는 방화벽이 패킷을 버려 curl이 시간 초과(종료 코드 28)로 끝난 경우에만 나온다. 컨테이너가 멈춰 있어 `exec`가 실패하는 등 다른 오류는 `확인 실패`로 따로 나오므로 차단으로 착각하지 않는다. 응답이 오면(HTTP 상태와 상관없이) IMDS에 닿은 것이라 `NOT blocked`다.
+
+   - 한 번 `sudo reboot` 하고 위 두 확인을 다시 해, 재부팅 뒤에도 규칙이 남는지 본다.
+   - 이 규칙은 자격 증명을 쓰는 주체를 core 컨테이너로 좁힐 뿐이다. core 안에서 코드를 실행할 수 있거나 호스트에 들어온 주체는 여전히 운영 버킷에 객체 · 버전을 더할 수 있다(보존 중인 버전을 지우거나 읽거나 DB에 결제 권한을 만들 수는 없다).
+   - `localfile`로 되돌려도 IAM 권한은 남는다. 되돌릴 때는 4번 인라인 정책을 지우거나 6번 역할을 EC2에서 뗀다.
+
+**실연동 테스트** (개발 버킷, 로컬에서). 자격 증명에 개발 버킷의 `s3:PutObject` · `s3:GetObject` · `s3:GetObjectVersion` · `s3:GetObjectRetention` 권한이 있어야 한다.
+
+```bash
+(set -o pipefail; AWS_PROFILE=<프로필> TRUPASS_AUDIT_S3_LIVE_BUCKET=trupass-audit-dev-XXXX ./gradlew :core:test --tests '*S3AuditClientLiveTest*' -i | grep -E '\[s3-live\]|FAILED'); rc=$?; echo "exit=$rc"; (exit "$rc")
+```
+
+올린 바이트 · SHA-256 체크섬, 보존 모드(GOVERNANCE)와 기한, 같은 키 다시 올리기 거절을 확인한다. 리전이 서울이 아니면 `TRUPASS_AUDIT_S3_LIVE_REGION`도 넣는다.
+
+- 성공은 `exit=0`이고 `[s3-live]` 줄 세 개(`stored` → `retention` → `overwrite rejected OK`)가 모두 찍힌 경우뿐이다. `pipefail`이 없으면 `grep`이 앞 줄을 찾는 순간 0으로 끝나서, 뒤의 확인이 실패해도 성공처럼 보인다. 명령 전체도 같은 종료 코드로 끝난다(`echo`는 출력만 하고, 마지막 `(exit "$rc")`가 그 코드를 돌려준다).
+- 어느 확인에서 멈췄는지는 마지막으로 찍힌 `[s3-live]` 줄과 `FAILED` 줄로 본다. 실패 원인은 `core/build/reports/tests/test/index.html`에 있다.
+- 버킷 환경 변수를 빼면 테스트는 건너뛰고 `[s3-live]` 줄이 없어 `exit=1`이다.
+
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
 토스페이먼츠 같은 PG는 공인 URL로만 웹훅을 보낸다. 로컬 core(8080)를 잠깐 외부에 연다.
@@ -263,6 +352,27 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   2. `TRUPASS_PASSKEY_ALLOWED_ORIGINS`의 각 origin이 `TRUPASS_CORS_ALLOWED_ORIGINS`에도 그대로 있는지, 호스트가 RP ID와 같거나 그 하위인지 확인한다.
   3. `infra/caddy/Caddyfile`(액세스 로그에서 `X-Step-Up-Token` 헤더를 지운다)은 `deploy` job이 서버에 복사하고 `caddy reload`까지 한다. 손으로 배포할 때는 이 파일도 함께 반영한다.
   4. 배포 뒤 core 로그에 `패스키 설정 확인` INFO 한 줄이 있고 패스키 설정 ERROR가 없는지 본다.
+- **결제 권한 등록(#68)을 머지하기 전에:** 감사 보관소 볼륨(`audit-data`)이 이미 있으면 root 소유라 core(`ubuntu`)가 쓰지 못하고 결제 권한 등록이 `MANDATE500_1`로 실패한다. 새 이미지는 마운트 지점을 `ubuntu` 소유로 만들지만, 이미 만들어진 볼륨에는 적용되지 않는다. 서버(`/opt/trupass`)와 로컬에서 한 번 소유권을 바꾼다.
+  - 운영: `docker compose -f docker-compose.prod.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
+  - 로컬: `docker compose -f infra/docker-compose.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
+- **감사 보관소를 S3로 바꿀 때:** 위 "감사 보관소 S3"의 1~8단계를 **모두** 먼저 끝낸다(콘솔 1~4, EC2 방화벽 설치 5, 역할 연결 6, 홉 제한 7, 확인 8). S3 구현이 들어간 이미지가 main에 배포된 뒤에 바꾼다.
+  - `deploy` job은 방화벽 파일을 `/opt/trupass/imds-guard/`로 복사만 하고 설치 · 실행하지 않는다. 5단계는 EC2에서 손으로 한다. 이것을 건너뛰고 6 · 7단계만 하면 이 호스트의 모든 컨테이너가 감사 버킷 쓰기 자격 증명을 받는다.
+  - 8단계에서 core는 `core-ok`, mock-merchant는 `blocked`가 나와야 넘어간다. `NOT blocked`나 `확인 실패`면 바꾸지 않는다.
+  1. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_AUDIT=s3`, `TRUPASS_AUDIT_S3_BUCKET=<운영 버킷>`, `TRUPASS_AUDIT_S3_REGION=<리전>`을 넣는다. 버킷이 비어 있으면 core가 뜨지 않는다.
+  2. 지금 떠 있는 core와 **같은 이미지 태그**로 core만 다시 만든다. 태그를 주지 않으면 Compose가 `latest`를 써서, 그사이 main에 올라간 다른 이미지가 뜰 수 있다.
+
+     ```bash
+     cd /opt/trupass && TAG=$(docker inspect -f '{{.Config.Image}}' "$(docker compose -f docker-compose.prod.yml ps -q core)" | sed 's/.*://') && echo "IMAGE_TAG=$TAG"
+     ```
+
+     `IMAGE_TAG=sha-…`가 나오면 이어서 실행한다(`latest`나 빈 값이면 멈추고 마지막 배포 job 로그의 `IMAGE_TAG`를 쓴다).
+
+     ```bash
+     IMAGE_TAG=$TAG docker compose -f docker-compose.prod.yml up -d --force-recreate --wait core
+     ```
+  3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
+  - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
+  - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
 - **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
   1. 본인인지 확인한다. 방법은 아직 정하지 않았다(예: 가입한 Google 계정 메일로 온 요청만 받고 며칠 유예를 둔다). 느슨하면 이 절차가 계정 탈취 경로가 된다.
   2. `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`

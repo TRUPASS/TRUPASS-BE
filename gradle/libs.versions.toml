@@ -9,6 +9,8 @@ spotless = "8.11.0"
 google-java-format = "2.0.0"
 jsoup = "1.24.1"
 webauthn4j = "0.31.10.RELEASE"
+# 2026-12-11 기준 최신 GA
+aws-sdk = "2.60.3"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -33,6 +35,10 @@ httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5" }
 webauthn4j-core = { module = "com.webauthn4j:webauthn4j-core", version.ref = "webauthn4j" }
 # webauthn4j가 쓰는 CBOR 모듈. 버전은 Spring Boot BOM이 관리한다(다른 Jackson 모듈과 같은 버전으로 맞춘다).
 jackson-dataformat-cbor = { module = "tools.jackson.dataformat:jackson-dataformat-cbor" }
+# 감사 보관소(S3 Object Lock). 개별 모듈 버전은 AWS SDK BOM이 관리한다.
+aws-sdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws-sdk" }
+# 동기 HTTP 구현은 s3가 함께 끌어오는 apache5-client(Apache HttpClient 5)를 쓴다. 비동기(Netty) 구현은 core/build.gradle에서 뺀다.
+aws-sdk-s3 = { module = "software.amazon.awssdk:s3" }
 
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }

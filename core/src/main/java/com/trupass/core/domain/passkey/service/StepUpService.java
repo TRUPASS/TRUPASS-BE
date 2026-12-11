@@ -1,7 +1,5 @@
 package com.trupass.core.domain.passkey.service;
 
-import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
-import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
 import com.trupass.core.domain.passkey.dto.StepUpResDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyCredential;
@@ -50,7 +48,7 @@ public class StepUpService {
 
   private final UserService userService;
   private final PasskeyCredentialRepository passkeyCredentialRepository;
-  private final WebAuthnVerifier webAuthnVerifier;
+  private final PasskeyAssertionService passkeyAssertionService;
   private final PasskeyChallengeStore challengeStore;
   private final StepUpTokenStore tokenStore;
   private final RecentLoginGate recentLoginGate;
@@ -61,7 +59,7 @@ public class StepUpService {
   public StepUpService(
       UserService userService,
       PasskeyCredentialRepository passkeyCredentialRepository,
-      WebAuthnVerifier webAuthnVerifier,
+      PasskeyAssertionService passkeyAssertionService,
       PasskeyChallengeStore challengeStore,
       StepUpTokenStore tokenStore,
       RecentLoginGate recentLoginGate,
@@ -70,7 +68,7 @@ public class StepUpService {
       Clock clock) {
     this.userService = userService;
     this.passkeyCredentialRepository = passkeyCredentialRepository;
-    this.webAuthnVerifier = webAuthnVerifier;
+    this.passkeyAssertionService = passkeyAssertionService;
     this.challengeStore = challengeStore;
     this.tokenStore = tokenStore;
     this.recentLoginGate = recentLoginGate;
@@ -138,7 +136,7 @@ public class StepUpService {
   public StepUpResDTO.Token verify(Long userId, JsonNode credential) {
     requireConfigured();
     // 형식이 틀린 요청은 challenge를 소모하지 않는다.
-    String json = CredentialJson.assertion(credential);
+    String json = passkeyAssertionService.assertionJson(credential);
     String sessionId = LoginSessions.id();
     PasskeyChallengeStore.StepUp challenge =
         challengeStore
@@ -146,46 +144,17 @@ public class StepUpService {
             .filter(stored -> stored.sessionId().equals(sessionId))
             .orElseThrow(() -> new GeneralException(PasskeyErrorCode.CHALLENGE_NOT_FOUND));
 
-    // 없는 credential과 남의 credential을 구분해 알리지 않는다.
-    String credentialId = webAuthnVerifier.credentialIdOf(json);
-    PasskeyCredential passkey =
-        passkeyCredentialRepository
-            .findByCredentialId(credentialId)
-            .filter(found -> found.getUserId().equals(userId))
-            .orElseThrow(() -> {
-              log.warn("패스키 재확인 실패: 이 사용자의 패스키가 아닌 credential 이다. userId={}", userId);
-              return new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
-            });
+    PasskeyAssertionService.Verified verified =
+        passkeyAssertionService.verify(
+            userId, json, PasskeyChallengeStore.challengeBytes(challenge.challenge()));
 
-    WebAuthnClientDTO.AssertionResult result;
-    try {
-      result =
-          webAuthnVerifier.verifyAssertion(
-              json,
-              PasskeyChallengeStore.challengeBytes(challenge.challenge()),
-              new WebAuthnClientDTO.StoredCredential(
-                  passkey.getAttestedCredentialData(),
-                  passkey.getSignCount(),
-                  passkey.isUvInitialized(),
-                  passkey.isBackupEligible(),
-                  passkey.isBackedUp(),
-                  passkey.getTransports()));
-    } catch (GeneralException e) {
-      log.warn("패스키 재확인 실패. userId={}, passkeyId={}", userId, passkey.getId());
-      throw e;
-    }
-    if (result.userHandle() != null && !result.userHandle().equals(passkey.getUserHandle())) {
-      log.warn(
-          "패스키 재확인 실패: user handle 이 저장된 값과 다르다. userId={}, passkeyId={}", userId, passkey.getId());
-      throw new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED);
-    }
-
-    // 서명은 유효했다. 아래에서 거절되더라도 사용 기록은 남긴다.
-    Instant now = clock.instant();
-    passkeyCredentialRepository.recordUse(
-        passkey.getId(), result.signCount(), result.backedUp(), now);
-
+    // 서명은 유효했다(사용 기록도 남겼다). 아래에서 거절될 수 있다.
     if (challenge.action() == StepUpAction.PASSKEY_DELETE) {
+      Instant now = clock.instant();
+      PasskeyCredential passkey =
+          passkeyCredentialRepository
+              .findByIdAndUserId(verified.passkeyId(), userId)
+              .orElseThrow(() -> new GeneralException(PasskeyErrorCode.VERIFICATION_FAILED));
       PasskeyCredential target = findDeleteTarget(userId, challenge.targetId());
       if (!canApproveDelete(passkey, target, now, deleteApprovalMinAge)) {
         log.warn(
@@ -200,7 +169,7 @@ public class StepUpService {
     String token =
         tokenStore.issue(
             new StepUpTokenStore.Grant(
-                userId, challenge.action(), challenge.targetId(), sessionId, passkey.getId()));
+                userId, challenge.action(), challenge.targetId(), sessionId, verified.passkeyId()));
     return new StepUpResDTO.Token(token, tokenStore.ttl().toSeconds());
   }
 

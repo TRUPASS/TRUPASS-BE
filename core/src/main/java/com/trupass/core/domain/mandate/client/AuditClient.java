@@ -6,8 +6,8 @@ import com.trupass.core.domain.mandate.client.dto.AuditClientResDTO;
 /**
  * 서명 원본·영수증을 수정할 수 없게 보관한다. 추가(append)만 있고 수정·삭제는 없다.
  *
- * <p>구현체: {@code trupass.clients.audit=localfile}(append-only JSON Lines 파일) | {@code s3}(S3 Object
- * Lock). 연결은 {@code global/config/ClientConfig}에서만 한다.
+ * <p>구현체: {@code trupass.clients.audit=localfile}(append-only JSON Lines 파일, 로컬 개발) | {@code s3}(S3
+ * Object Lock, 운영). 연결은 {@code global/config/ClientConfig}에서만 한다.
  */
 public interface AuditClient {
 

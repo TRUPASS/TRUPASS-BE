@@ -42,8 +42,8 @@ public class PaymentMethodController {
       description =
           "결제 권한 등록 화면의 [결제수단]과 [변경]에 쓴다. 등록한 카드를 최근 등록 순으로 주고, 삭제한 카드는 빠진다. 카드가 없으면 빈 배열이다. "
               + "customerKey 는 PG 카드 등록창을 열 때 넘기는 고객 키이고, POST /payment-methods 에 다시 보낸다. 처음 조회할 때 만들어지고 "
-              + "이후에는 같은 값이다. 카드 번호는 끝 4자리만 주고 결제 토큰(billing key)은 주지 않는다. linkedToMandate 는 결제 권한 기능 "
-              + "전까지 false 다.")
+              + "이후에는 같은 값이다. 카드 번호는 끝 4자리만 주고 결제 토큰(billing key)은 주지 않는다. linkedToMandate 는 유효한 결제 권한에 "
+              + "묶여 있으면 true 다(유효기간이 지난 권한은 묶이지 않은 것으로 본다). 묶인 카드는 삭제할 수 없다.")
   public ApiResponse<PaymentMethodResDTO.PaymentMethods> list(@LoginUserId Long userId) {
     return ApiResponse.onSuccess(paymentMethodService.list(userId));
   }
@@ -79,7 +79,8 @@ public class PaymentMethodController {
           "등록한 카드를 삭제한다. PG 결제 토큰(billing key)을 폐기한 뒤 DELETED 로 바꾸고, 목록에서 빠진다. 성공하면 200 COMMON200 이고 "
               + "result 는 없다. 없는 결제수단이거나 내 것이 아니거나 이미 삭제한 카드면 PAYMENT404_2. PG 서버 오류는 PAYMENT502_1, "
               + "PG 응답 시간 초과는 PAYMENT504_1 이고 이때 카드는 그대로 남아 다시 시도할 수 있다. "
-              + "유효한 결제 권한에 묶인 카드의 삭제 거절(PAYMENT409_1)은 결제 권한 기능과 함께 추가한다. "
+              + "유효한 결제 권한에 묶인 카드(linkedToMandate = true)는 PAYMENT409_1 이고 PG는 부르지 않는다. 결제 권한을 먼저 "
+              + "폐기하거나 다른 카드로 새 권한을 등록하면 삭제할 수 있다. "
               + "패스키 재확인이 필요하다: POST /step-up/options · /step-up/verify (action = PAYMENT_METHOD_DELETE, "
               + "targetId = 지울 paymentMethodId)로 받은 토큰을 X-Step-Up-Token 헤더에 싣는다. 등록한 패스키가 없으면 "
               + "PASSKEY403_1, 헤더가 없으면 PASSKEY403_2, 토큰이 없거나 만료됐거나 이미 썼거나 다른 동작 · 다른 카드의 것이면 "

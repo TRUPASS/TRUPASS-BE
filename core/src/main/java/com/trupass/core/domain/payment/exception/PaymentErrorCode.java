@@ -8,6 +8,8 @@ public enum PaymentErrorCode implements BaseErrorCode {
   INVALID_CUSTOMER_KEY(HttpStatus.BAD_REQUEST, "PAYMENT400_1", "고객 키가 올바르지 않습니다."),
   PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "PAYMENT404_1", "결제를 찾을 수 없습니다."),
   PAYMENT_METHOD_NOT_FOUND(HttpStatus.NOT_FOUND, "PAYMENT404_2", "결제수단을 찾을 수 없습니다."),
+  PAYMENT_METHOD_LINKED_TO_MANDATE(
+      HttpStatus.CONFLICT, "PAYMENT409_1", "결제 권한에 연결된 결제수단은 삭제할 수 없습니다. 결제 권한을 먼저 폐기해 주세요."),
   PAYMENT_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_1", "결제가 승인되지 않았습니다."),
   CANCEL_AMOUNT_EXCEEDED(
       HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_2", "취소 금액이 남은 결제 금액보다 큽니다."),

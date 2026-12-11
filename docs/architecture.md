@@ -135,7 +135,7 @@ payment/
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
 | `checkout` | `entity/enums`(`CheckoutStatus`, `CheckoutStepType`, `CheckoutStepStatus`), `CheckoutErrorCode` | 주문·단계 엔티티, 진행 service, 재개 scheduler |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`, `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Payment 엔티티, client 구현 |
-| `mandate` | `MandateService`, `AuditClient` → `LocalFileAuditClient` / `S3AuditClient`, `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
+| `mandate` | `MandateService`, `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
@@ -334,7 +334,7 @@ trupass:
   clients:
     merchant: mock          # mock | duffel
     payment: mock           # mock | toss
-    audit: localfile        # localfile | s3
+    audit: localfile        # localfile | s3 (s3면 trupass.audit.s3.bucket 필요)
     place-web-search: mock  # mock | searxng | tavily | exa
     review-link: mock       # mock | kakao (장소 대표 사진도 같이 고른다)
     place-selection: agent  # agent | mock
