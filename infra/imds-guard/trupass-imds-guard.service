@@ -1,0 +1,14 @@
+# 부팅할 때와 Docker를 다시 시작할 때 imds-guard.sh로 IMDS 차단 규칙을 다시 넣는다(iptables 규칙은 재부팅하면 사라진다).
+# 설치: README "감사 보관소 S3 (운영)" 7번.
+[Unit]
+Description=Trupass: only the core container may reach EC2 instance metadata
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /opt/trupass/imds-guard/imds-guard.sh
+
+[Install]
+WantedBy=docker.service

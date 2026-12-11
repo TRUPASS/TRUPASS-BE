@@ -63,6 +63,10 @@ services:
   core:
     image: ghcr.io/trupass/trupass-core:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    # 고정 주소. 호스트 방화벽(imds-guard)이 이 주소에만 EC2 메타데이터(IAM 역할 자격 증명)를 열어 준다.
+    networks:
+      default:
+        ipv4_address: 172.30.0.10
     env_file: .env
     environment:
       SPRING_PROFILES_ACTIVE: prod
@@ -105,6 +109,17 @@ services:
       timeout: 3s
       start_period: 20s
       retries: 5
+
+# 모든 서비스가 쓰는 기본 네트워크. 주소 대역을 고정해 core에 고정 주소(172.30.0.10)를 주고, 다른 컨테이너는 ip_range(.128~)에서만
+# 주소를 받게 해 core 주소와 겹치지 않게 한다. imds-guard.sh의 CORE_IP와 같아야 한다.
+# 이름을 바꿔 둔 것은 예전 기본 네트워크(trupass_default)를 고치지 않고 새로 만들기 위해서다.
+networks:
+  default:
+    name: trupass_backend
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
 
 volumes:
   caddy-data:

@@ -227,6 +227,26 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 5. EC2 → 인스턴스 → 작업 → 보안 → IAM 역할 수정 → 4번 역할
 6. EC2 → 인스턴스 → 작업 → 인스턴스 설정 → 인스턴스 메타데이터 옵션 수정 → IMDSv2 **필수**, 메타데이터 응답 홉 제한 **2**
    - core는 Docker 컨테이너 안에서 돈다. 홉 제한이 1이면 컨테이너가 IAM 역할 자격 증명을 받지 못해 모든 결제 권한 등록이 `MANDATE500_1`로 실패한다.
+   - 홉 제한 2는 core만이 아니라 이 호스트의 **모든 컨테이너**(agent, mock-merchant, caddy …)에 자격 증명을 연다. 7번으로 core만 남긴다.
+7. IMDS를 core에만 연다(EC2에서 한 번). core는 고정 주소 `172.30.0.10`(`docker-compose.prod.yml`의 `networks`)이고, 호스트 방화벽이 이 주소 말고는 메타데이터 주소(`169.254.169.254`)로 가는 컨테이너 트래픽을 버린다. 스크립트는 배포 때 `/opt/trupass/imds-guard/`로 복사된다. Amazon Linux 2023이면 먼저 `sudo dnf install -y iptables-nft`.
+
+   ```bash
+   sudo install -m 644 /opt/trupass/imds-guard/trupass-imds-guard.service /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now trupass-imds-guard
+   ```
+
+   확인: core는 토큰을 받고(`core-ok`), 다른 컨테이너는 막힌다(`blocked`).
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T core curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' >/dev/null && echo core-ok
+   ```
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml exec -T mock-merchant curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' >/dev/null || echo blocked
+   ```
+
+   - 이 규칙은 자격 증명을 쓰는 주체를 core 컨테이너로 좁힐 뿐이다. core 안에서 코드를 실행할 수 있거나 호스트에 들어온 주체는 여전히 운영 버킷에 객체 · 버전을 더할 수 있다(보존 중인 버전을 지우거나 읽거나 DB에 결제 권한을 만들 수는 없다).
+   - `localfile`로 되돌려도 IAM 권한은 남는다. 되돌릴 때는 4번 인라인 정책을 지우거나 5번 역할을 EC2에서 뗀다.
 
 **실연동 테스트** (개발 버킷, 로컬에서). 자격 증명에 개발 버킷의 `s3:PutObject` · `s3:GetObject` · `s3:GetObjectVersion` · `s3:GetObjectRetention` 권한이 있어야 한다.
 
