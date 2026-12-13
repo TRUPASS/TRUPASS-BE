@@ -532,6 +532,7 @@ class PlaceRecommendationServiceTest {
             Duration.ofSeconds(20),
             30,
             Duration.ofHours(24),
+            Duration.ofHours(48),
             null,
             null,
             null,

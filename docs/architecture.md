@@ -273,8 +273,8 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 | --- | --- | --- |
 | 장소 DB | Overture Maps Places를 도시 범위로 적재한 `places`(V8). [`tools/place-ingest`](../tools/place-ingest/README.md)로 넣는다 | 저장·가공·AI 입력 모두 가능(CDLA-Permissive-2.0 · Apache-2.0 · CC0). 화면에 출처 표기 |
 | 웹 근거 | `PlaceWebSearchClient`(searxng · tavily · exa · mock). 검색 API가 준 제목·발췌·링크 | 이름 대조(언급 수)에 쓴다. LLM에는 `usage = AI_INPUT`만 넘긴다(타베로그·레딧·네이버·SNS는 `LINK_ONLY`) |
-| 표시 전용 후기 | `ReviewLinkClient`(kakao · mock). 블로그 제목·썸네일·링크 | 화면에만 그대로 보여 준다. LLM 입력·순위 계산·오래 저장하기에 쓰지 않는다(카카오 데브톡 답변) |
-| 표시 전용 대표 사진 | `PlaceImageClient`(kakao · mock, `review-link`를 따른다). 이미지 검색 첫 결과의 사진·썸네일·문서 링크(V12) | 후기와 같이 화면에만 보여 주고 후기를 다시 찾을 때 함께 바꾼다. 검색이 실패하면 지운다(오래된 사진을 남기지 않는다) |
+| 표시 전용 후기 | `ReviewLinkClient`(kakao · mock). 블로그 제목·썸네일·링크 | 화면에만 그대로 보여 준다. LLM 입력·순위 계산·오래 저장하기에 쓰지 않는다(카카오 데브톡 답변). 같은 검색어의 결과는 DB가 아니라 서버 메모리에만 두고 다시 쓴다(`review-cache-ttl`, 기본 48시간). 저장한 후기를 `review-ttl`(24시간) 뒤 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않으므로, 화면의 후기·사진은 최대 `review-ttl + review-cache-ttl` 전 결과일 수 있다 |
+| 표시 전용 대표 사진 | `PlaceImageClient`(kakao · mock, `review-link`를 따른다). 이미지 검색 첫 결과의 사진·썸네일·문서 링크(V12) | 후기와 같이 화면에만 보여 주고 후기를 다시 찾을 때 함께 바꾼다. 검색이 실패하면 지운다(오래된 사진을 남기지 않는다). 같은 검색어의 결과는 후기처럼 서버 메모리에만 둔다(`review-cache-ttl`) |
 | 사진 없는 장소의 지도 사진 | `PlaceMapPhotoClient`(google, `GOOGLE_PLACES_API_KEY`가 있을 때만). 이미지 검색도 후기 썸네일도 없는 장소만, 응답을 만들 때 `PlaceMapPhotoFinder`가 장소 ID → 첫 사진 → 사진 주소 순서로 찾는다 | 사진 주소는 DB에 저장하지 않고 서버 메모리에 10분만 둔다(장소 ID만 DB에 30일). 유료 호출은 월 900 · 일 100회 한도(`google_place_photos`)를 넘지 않고, 화면에는 "Google Maps" 출처를 보인다(`photoSource = GOOGLE_MAPS`). 실패하거나 3초를 넘기면 사진 없이 응답한다 |
 
 `PlaceSearchService`의 흐름:
