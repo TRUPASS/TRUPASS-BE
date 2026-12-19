@@ -1,0 +1,241 @@
+package com.trupass.core.domain.checkout.service;
+
+import com.trupass.core.domain.merchant.client.MerchantClient;
+import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
+import com.trupass.core.domain.merchant.client.dto.MerchantClientResDTO;
+import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.IdempotencyKey;
+import com.trupass.core.global.common.Money;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/**
+ * 테스트용 판매자. mock-merchant처럼 멱등키별로 첫 응답(성공 · 4xx 거절)을 저장해 같은 키에 그대로 돌려주고, 5xx · 시간 초과는 저장하지 않는다.
+ *
+ * <p>{@link #fail}로 다음 호출의 실패를 심는다. {@link Fault#AFTER}는 판매자가 처리한 뒤 응답만 잃은 시간 초과(결과를 모르는 실패)다.
+ */
+final class FakeMerchant implements MerchantClient {
+
+  enum Op {
+    HOLD,
+    PAY,
+    CONFIRM,
+    CANCEL,
+    RELEASE
+  }
+
+  enum Fault {
+    /** 처리하지 않고 이 코드로 실패한다. 4xx 코드면 멱등키에 저장한다. */
+    BEFORE,
+    /** 처리한 뒤 응답을 잃는다(TIMEOUT). 같은 키로 다시 부르면 처리한 결과를 돌려준다. */
+    AFTER
+  }
+
+  private record Planned(Fault fault, MerchantErrorCode code) {}
+
+  private record HoldState(
+      String holdId, String merchantId, String offerId, long amount, String status) {
+    HoldState with(String newStatus) {
+      return new HoldState(holdId, merchantId, offerId, amount, newStatus);
+    }
+  }
+
+  private final Map<String, Long> prices = new ConcurrentHashMap<>();
+  private final Map<String, Deque<Planned>> plans = new ConcurrentHashMap<>();
+  private final Map<String, Object> replies = new ConcurrentHashMap<>();
+  private final Map<String, HoldState> holds = new ConcurrentHashMap<>();
+  private final Map<String, String> bookingHolds = new ConcurrentHashMap<>();
+  private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+
+  void reset() {
+    prices.clear();
+    plans.clear();
+    replies.clear();
+    holds.clear();
+    bookingHolds.clear();
+    calls.clear();
+  }
+
+  void offer(String offerId, long amount) {
+    prices.put(offerId, amount);
+  }
+
+  /** 판매자 {@code merchantId}의 다음 {@code op} 호출을 {@code times}번 실패시킨다. */
+  void fail(Op op, String merchantId, Fault fault, MerchantErrorCode code, int times) {
+    Deque<Planned> queue =
+        plans.computeIfAbsent(op + " " + merchantId, ignored -> new ArrayDeque<>());
+    for (int i = 0; i < times; i++) {
+      queue.add(new Planned(fault, code));
+    }
+  }
+
+  /** 호출 기록("HOLD A"처럼). 같은 키로 다시 부른 호출도 남는다. */
+  List<String> calls() {
+    synchronized (calls) {
+      return List.copyOf(calls);
+    }
+  }
+
+  /** 판매자 쪽에 실제로 만들어진 hold 수. */
+  long holdCount(String merchantId) {
+    return holds.values().stream().filter(h -> h.merchantId().equals(merchantId)).count();
+  }
+
+  String holdStatus(String merchantId) {
+    return holds.values().stream()
+        .filter(h -> h.merchantId().equals(merchantId))
+        .map(HoldState::status)
+        .findFirst()
+        .orElse(null);
+  }
+
+  @Override
+  public List<MerchantClientResDTO.Offer> searchOffers(MerchantClientReqDTO.SearchOffers request) {
+    return List.of();
+  }
+
+  @Override
+  public MerchantClientResDTO.Hold hold(MerchantClientReqDTO.Hold request) {
+    return handle(
+        Op.HOLD,
+        request.merchantId(),
+        request.idempotencyKey(),
+        () -> {
+          Long price = prices.get(request.offerId());
+          if (price == null) {
+            throw new GeneralException(MerchantErrorCode.OFFER_NOT_FOUND);
+          }
+          String holdId = "h_" + request.merchantId() + "_" + holds.size();
+          holds.put(
+              holdId,
+              new HoldState(holdId, request.merchantId(), request.offerId(), price, "HELD"));
+          return new MerchantClientResDTO.Hold(
+              holdId,
+              request.merchantId(),
+              request.offerId(),
+              Money.krw(price),
+              Instant.parse("2026-12-01T00:10:00Z"));
+        });
+  }
+
+  @Override
+  public void release(String merchantId, String holdId, IdempotencyKey idempotencyKey) {
+    handle(
+        Op.RELEASE,
+        merchantId,
+        idempotencyKey,
+        () -> {
+          HoldState hold = requireHold(holdId);
+          if (!hold.status().equals("HELD") && !hold.status().equals("RELEASED")) {
+            throw new GeneralException(MerchantErrorCode.REJECTED);
+          }
+          holds.put(holdId, hold.with("RELEASED"));
+          return holdId;
+        });
+  }
+
+  @Override
+  public MerchantClientResDTO.Payment pay(MerchantClientReqDTO.Pay request) {
+    return handle(
+        Op.PAY,
+        request.merchantId(),
+        request.idempotencyKey(),
+        () -> {
+          HoldState hold = requireHold(request.holdId());
+          if (!hold.status().equals("HELD")) {
+            throw new GeneralException(MerchantErrorCode.REJECTED);
+          }
+          holds.put(hold.holdId(), hold.with("PAID"));
+          return new MerchantClientResDTO.Payment(hold.holdId(), request.amount(), Instant.now());
+        });
+  }
+
+  @Override
+  public MerchantClientResDTO.Booking confirm(
+      String merchantId, String holdId, IdempotencyKey idempotencyKey) {
+    return handle(
+        Op.CONFIRM,
+        merchantId,
+        idempotencyKey,
+        () -> {
+          HoldState hold = requireHold(holdId);
+          if (!hold.status().equals("PAID")) {
+            throw new GeneralException(MerchantErrorCode.REJECTED);
+          }
+          holds.put(holdId, hold.with("CONFIRMED"));
+          String bookingId = "b_" + holdId;
+          bookingHolds.put(bookingId, holdId);
+          return new MerchantClientResDTO.Booking(bookingId, holdId, merchantId, Instant.now());
+        });
+  }
+
+  @Override
+  public MerchantClientResDTO.Cancellation cancel(
+      String merchantId, String bookingId, IdempotencyKey idempotencyKey) {
+    return handle(
+        Op.CANCEL,
+        merchantId,
+        idempotencyKey,
+        () -> {
+          String holdId = bookingHolds.get(bookingId);
+          if (holdId == null) {
+            throw new GeneralException(MerchantErrorCode.REJECTED);
+          }
+          HoldState hold = requireHold(holdId);
+          holds.put(holdId, hold.with("CANCELLED"));
+          return new MerchantClientResDTO.Cancellation(
+              bookingId, Money.krw(hold.amount()), Instant.now());
+        });
+  }
+
+  private HoldState requireHold(String holdId) {
+    HoldState hold = holdId == null ? null : holds.get(holdId);
+    if (hold == null) {
+      throw new GeneralException(MerchantErrorCode.REJECTED);
+    }
+    return hold;
+  }
+
+  @SuppressWarnings("unchecked")
+  private synchronized <T> T handle(
+      Op op, String merchantId, IdempotencyKey key, Supplier<T> action) {
+    calls.add(op + " " + merchantId);
+    Deque<Planned> queue = plans.get(op + " " + merchantId);
+    Planned planned = queue == null ? null : queue.poll();
+    Object stored = replies.get(key.value());
+    if (planned != null && planned.fault() == Fault.BEFORE) {
+      if (stored == null && isClientError(planned.code())) {
+        replies.put(key.value(), new GeneralException(planned.code()));
+      }
+      throw new GeneralException(planned.code());
+    }
+    if (stored == null) {
+      try {
+        stored = action.get();
+      } catch (GeneralException e) {
+        stored = e;
+      }
+      replies.put(key.value(), stored);
+    }
+    if (planned != null) {
+      // 처리(또는 저장된 응답 재생)는 했지만 응답을 잃었다.
+      throw new GeneralException(MerchantErrorCode.TIMEOUT);
+    }
+    if (stored instanceof GeneralException e) {
+      throw new GeneralException((MerchantErrorCode) e.getErrorCode());
+    }
+    return (T) stored;
+  }
+
+  private static boolean isClientError(MerchantErrorCode code) {
+    return code != MerchantErrorCode.TIMEOUT && code != MerchantErrorCode.UNAVAILABLE;
+  }
+}
