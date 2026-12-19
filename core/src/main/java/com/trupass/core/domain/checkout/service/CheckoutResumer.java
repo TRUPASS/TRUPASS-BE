@@ -1,0 +1,53 @@
+package com.trupass.core.domain.checkout.service;
+
+import java.time.Clock;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/**
+ * 진행 중인데 아무도 맡고 있지 않은 주문을 이어 간다. 서버가 주문 도중에 꺼지면 맡은 시간({@code trupass.checkout.lease})이 지난 뒤 여기서 다시
+ * 맡는다. 서버가 뜰 때 한 번, 그 뒤 {@code trupass.checkout.resume-interval}(기본 30초)마다 본다.
+ *
+ * <p>같은 주문을 여러 실행자가 동시에 집어도 {@link CheckoutStore#claim}이 하나만 통과시킨다. {@code
+ * trupass.checkout.resume-enabled=false}면 띄우지 않는다(테스트).
+ */
+@Component
+@ConditionalOnProperty(name = "trupass.checkout.resume-enabled", matchIfMissing = true)
+class CheckoutResumer {
+  private static final Logger log = LoggerFactory.getLogger(CheckoutResumer.class);
+
+  private final CheckoutStore store;
+  private final CheckoutRunner runner;
+  private final Clock clock;
+
+  CheckoutResumer(CheckoutStore store, CheckoutRunner runner, Clock clock) {
+    this.store = store;
+    this.runner = runner;
+    this.clock = clock;
+  }
+
+  @EventListener(ApplicationReadyEvent.class)
+  void onStartup() {
+    resume();
+  }
+
+  @Scheduled(
+      fixedDelayString = "${trupass.checkout.resume-interval:30s}",
+      initialDelayString = "${trupass.checkout.resume-interval:30s}")
+  void resume() {
+    List<Long> ids = store.resumable(clock.instant());
+    if (ids.isEmpty()) {
+      return;
+    }
+    log.info("resuming {} checkouts", ids.size());
+    for (Long id : ids) {
+      runner.run(id);
+    }
+  }
+}
