@@ -124,6 +124,46 @@ class MockPgClientTest {
         .isEqualTo(Money.krw(15_000));
   }
 
+  @Test
+  void 부분_취소_뒤_나머지를_전체_취소하고_같은_키는_다시_빼지_않는다() {
+    String billingKey = issue("bln_cancel").billingKey();
+    String paymentId =
+        client.approveWithBillingKey(charge(billingKey, 30_000, "idem-c1")).paymentId();
+
+    var partial = client.cancel(cancel(paymentId, Money.krw(10_000), "변심", "cancel-1"));
+    var again = client.cancel(cancel(paymentId, Money.krw(10_000), "변심", "cancel-1"));
+    var rest = client.cancel(cancel(paymentId, null, "변심", "cancel-2"));
+
+    assertThat(partial.cancelledAmount()).isEqualTo(Money.krw(10_000));
+    assertThat(partial.remainingAmount()).isEqualTo(Money.krw(20_000));
+    assertThat(again).isEqualTo(partial);
+    assertThat(rest.cancelledAmount()).isEqualTo(Money.krw(20_000));
+    assertThat(rest.remainingAmount()).isEqualTo(Money.krw(0));
+  }
+
+  @Test
+  void 남은_금액보다_많이_취소하거나_없는_결제면_거절한다() {
+    String billingKey = issue("bln_cancel_over").billingKey();
+    String paymentId =
+        client.approveWithBillingKey(charge(billingKey, 10_000, "idem-c2")).paymentId();
+
+    assertThatThrownBy(() -> client.cancel(cancel(paymentId, Money.krw(10_001), "x", "cancel-3")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.CANCEL_AMOUNT_EXCEEDED);
+    assertThatThrownBy(() -> client.cancel(cancel("mock_pay_none", null, "x", "cancel-4")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PAYMENT_NOT_FOUND);
+    assertThatThrownBy(() -> client.cancel(cancel(paymentId, null, "fail_pg", "cancel-5")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.PG_UNAVAILABLE);
+  }
+
+  private static PaymentClientReqDTO.Cancel cancel(
+      String paymentId, Money amount, String reason, String idempotencyKey) {
+    return new PaymentClientReqDTO.Cancel(
+        paymentId, amount, reason, new IdempotencyKey(idempotencyKey));
+  }
+
   private static PaymentClientReqDTO.ApproveWithBillingKey charge(
       String billingKey, long amount, String idempotencyKey) {
     return charge(billingKey, "tp_cus_1", amount, idempotencyKey);
