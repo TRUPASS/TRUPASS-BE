@@ -85,7 +85,8 @@ class TrupassApplicationTest {
   }
 
   @Test
-  void 구현_전인_client는_501로_알린다() throws Exception {
+  void 판매자_서버에_닿지_못하면_502로_알린다() throws Exception {
+    // 테스트에는 mock-merchant 서버가 떠 있지 않다. 연결 실패는 판매자 오류(MERCHANT502_1)다.
     mockMvc
         .perform(
             post("/internal/tools/search-offers")
@@ -94,9 +95,9 @@ class TrupassApplicationTest {
                     """
                     {"destination":"Osaka","startDate":"2026-12-01","endDate":"2026-12-03","travelers":2}
                     """))
-        .andExpect(status().isNotImplemented())
+        .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.isSuccess").value(false))
-        .andExpect(jsonPath("$.code").value("COMMON501"));
+        .andExpect(jsonPath("$.code").value("MERCHANT502_1"));
   }
 
   @Test
