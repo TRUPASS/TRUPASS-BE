@@ -1,6 +1,7 @@
 package com.trupass.core.domain.traveler;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -16,11 +17,26 @@ import com.jayway.jsonpath.Option;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.traveler.dto.TravelerReqDTO;
+import com.trupass.core.domain.traveler.entity.enums.TravelerGender;
+import com.trupass.core.domain.traveler.service.TravelerService;
+import com.trupass.core.domain.user.service.UserService;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.support.ClockOverride;
+import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -32,6 +48,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -42,7 +59,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@Import(StepUpTestSupport.class)
+@Import({StepUpTestSupport.class, ClockOverride.class})
 class TravelerFlowTest {
 
   @Container @ServiceConnection
@@ -61,6 +78,10 @@ class TravelerFlowTest {
   @Autowired MockMvc mockMvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired StepUpTestSupport stepUp;
+  @Autowired MutableClock clock;
+  @Autowired TransactionTemplate tx;
+  @Autowired TravelerService travelerService;
+  @Autowired UserService userService;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -186,7 +207,7 @@ class TravelerFlowTest {
   @Test
   void 생년월일이_범위_밖이거나_여권이_만료됐으면_400() throws Exception {
     Login login = login("sub-traveler-dates");
-    LocalDate today = LocalDate.now(SEOUL);
+    LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
 
     create(
             login.accessToken(),
@@ -323,6 +344,88 @@ class TravelerFlowTest {
     assertThat(remaining).isZero();
   }
 
+  @BeforeEach
+  void resetClock() {
+    // 서비스와 테스트가 같은 고정 시계로 오늘 날짜를 구한다(자정을 넘겨도 어긋나지 않게).
+    clock.set(ClockOverride.T0);
+  }
+
+  @Test
+  void 등록이_회원_행을_잡고_있으면_탈퇴는_기다렸다가_새_여행자까지_지운다() throws Exception {
+    Login login = login("sub-traveler-race-create");
+    CountDownLatch created = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> creating =
+          pool.submit(() ->
+              tx.executeWithoutResult(status -> {
+                travelerService.create(login.userId(), companionRequest());
+                created.countDown();
+                awaitQuietly(release);
+              }));
+      assertThat(created.await(10, TimeUnit.SECONDS)).isTrue();
+
+      Future<?> withdrawing = pool.submit(() -> userService.withdraw(login.userId()));
+      // 등록 트랜잭션이 회원 행을 잡고 있어 탈퇴는 커밋을 기다린다
+      assertThatThrownBy(() -> withdrawing.get(500, TimeUnit.MILLISECONDS))
+          .isInstanceOf(TimeoutException.class);
+
+      release.countDown();
+      creating.get(10, TimeUnit.SECONDS);
+      withdrawing.get(10, TimeUnit.SECONDS);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+
+    Integer remaining =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM travelers WHERE user_id = ?", Integer.class, login.userId());
+    assertThat(remaining).isZero();
+  }
+
+  @Test
+  void 탈퇴가_회원_행을_잡고_있으면_등록은_기다렸다가_USER401_1로_거절된다() throws Exception {
+    Login login = login("sub-traveler-race-withdraw");
+    CountDownLatch withdrew = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> withdrawing =
+          pool.submit(() ->
+              tx.executeWithoutResult(status -> {
+                userService.withdraw(login.userId());
+                withdrew.countDown();
+                awaitQuietly(release);
+              }));
+      assertThat(withdrew.await(10, TimeUnit.SECONDS)).isTrue();
+
+      Future<?> creating =
+          pool.submit(() -> travelerService.create(login.userId(), companionRequest()));
+      // 탈퇴 트랜잭션이 회원 행을 잡고 있어 등록은 커밋을 기다린다
+      assertThatThrownBy(() -> creating.get(500, TimeUnit.MILLISECONDS))
+          .isInstanceOf(TimeoutException.class);
+
+      release.countDown();
+      withdrawing.get(10, TimeUnit.SECONDS);
+      assertThatThrownBy(() -> creating.get(10, TimeUnit.SECONDS))
+          .isInstanceOf(ExecutionException.class)
+          .cause()
+          .isInstanceOf(GeneralException.class)
+          .extracting(e -> ((GeneralException) e).getErrorCode().getCode())
+          .isEqualTo("USER401_1");
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+
+    Integer remaining =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM travelers WHERE user_id = ?", Integer.class, login.userId());
+    assertThat(remaining).isZero();
+  }
+
   @Test
   void 로그인하지_않으면_401() throws Exception {
     mockMvc
@@ -439,6 +542,19 @@ class TravelerFlowTest {
     {"number":"%s","expiresOn":"%s","issuingCountry":"kr"}\
     """
         .formatted(number, expiresOn);
+  }
+
+  private static TravelerReqDTO.CreateTraveler companionRequest() {
+    return new TravelerReqDTO.CreateTraveler(
+        false, null, "KIM", "MINSU", LocalDate.of(1993, 7, 9), TravelerGender.MALE, "KR", null);
+  }
+
+  private static void awaitQuietly(CountDownLatch latch) {
+    try {
+      latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private Login login(String sub) throws Exception {
