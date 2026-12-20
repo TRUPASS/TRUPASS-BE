@@ -166,16 +166,35 @@ public class RefreshTokenService {
       Long userId, Instant sessionStartedAt, String sessionId, Instant consumedAt) {}
 
   /**
-   * 로그아웃. 이 refresh token을 폐기하고, 이 사용자의 access token을 모두 막는다(다른 기기도 401을 받고 자기 refresh token으로
-   * 재발급한다). 없는 토큰이어도 성공으로 본다.
+   * 로그아웃. 이 refresh token이 속한 세션의 refresh token을 모두 폐기하고, 이 사용자의 access token을 모두 막는다(다른 기기도 401을
+   * 받고 자기 refresh token으로 재발급한다). 없는 토큰이어도 성공으로 본다.
+   *
+   * <p>재발급({@link #consume})과 같은 토큰 행을 {@code SELECT ... FOR UPDATE}로 잠근다. 같은 토큰으로 재발급과 로그아웃이 동시에
+   * 오면:
+   *
+   * <ul>
+   *   <li>재발급이 먼저 잠그면 로그아웃은 재발급이 새 토큰 쌍을 커밋할 때까지 기다린다. 그 뒤 세션 단위로 폐기하므로 재발급이 받은 새 refresh token도 함께
+   *       폐기되고, 기준 시각을 잠금 뒤에 읽어 재발급이 받은 access token(발급 시각이 이보다 앞선다)도 막힌다.
+   *   <li>로그아웃이 먼저 잠그면 재발급은 폐기된 토큰을 읽고 재사용 분기로 간다({@code AUTH401_3}).
+   * </ul>
+   *
+   * <p>세션 식별자가 없는 옛 행이 이미 회전된 상태면(재발급이 새 식별자를 붙여 이어 줄 수 없다) 그 사용자의 refresh token을 모두 폐기한다.
    */
   @Transactional
   public void revoke(String rawToken) {
-    Instant now = clock.instant();
     refreshTokenRepository
-        .findByTokenHash(hash(rawToken))
+        .findByTokenHashForUpdate(hash(rawToken))
         .ifPresent(token -> {
-          token.revoke(now);
+          Instant now = clock.instant();
+          boolean alreadyRevoked = token.isRevoked();
+          if (!alreadyRevoked) {
+            token.revoke(now);
+          }
+          if (token.getSessionId() != null) {
+            refreshTokenRepository.revokeAllBySession(token.getUserId(), token.getSessionId(), now);
+          } else if (alreadyRevoked) {
+            refreshTokenRepository.revokeAllByUserId(token.getUserId(), now);
+          }
           events.publishEvent(new AccessTokenRevokedEvent(token.getUserId(), now));
         });
   }
