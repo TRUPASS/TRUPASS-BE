@@ -13,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
+import org.hibernate.annotations.DynamicUpdate;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -20,9 +21,13 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>여권번호는 DB에 암호화해서 넣고 응답에는 끝 4자리만 보인다. 여권 세 칸(번호 · 만료일 · 발급 국가)은 함께 있거나 함께 비어 있다. 주문은 예약할 때의 값을
  * 복사해 두므로 이 행을 지워도 지난 주문은 영향이 없다.
+ *
+ * <p>{@code @DynamicUpdate}로 바뀐 열만 UPDATE한다. 기본 정보 수정과 여권 변경이 동시에 오면, 읽은 때의 여권 값으로 전체 열을 다시 써서 먼저
+ * 커밋된 여권 변경을 되돌리는 일을 막는다.
  */
 @Entity
 @Table(name = "travelers")
+@DynamicUpdate
 public class Traveler {
 
   @Id
