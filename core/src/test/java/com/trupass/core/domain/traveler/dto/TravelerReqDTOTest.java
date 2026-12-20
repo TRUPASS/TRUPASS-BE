@@ -52,6 +52,16 @@ class TravelerReqDTOTest {
   }
 
   @Test
+  void 모양만_맞고_없는_국가_코드는_거절한다() {
+    assertThat(violations(create(null, "HONG", "GILDONG", "ZZ", null)))
+        .containsExactly("nationality");
+    assertThat(violations(create(null, "HONG", "GILDONG", "KR", passport("M12345678", "zz"))))
+        .containsExactly("passport.issuingCountry");
+    assertThat(violations(create(null, "HONG", "GILDONG", " jp ", passport("M12345678", "us"))))
+        .isEmpty();
+  }
+
+  @Test
   void 국가_코드는_두_글자여야_한다() {
     assertThat(violations(create(null, "HONG", "GILDONG", "KOR", null)))
         .containsExactly("nationality");

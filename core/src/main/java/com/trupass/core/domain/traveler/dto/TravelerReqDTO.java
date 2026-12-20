@@ -21,7 +21,6 @@ public final class TravelerReqDTO {
   private TravelerReqDTO() {}
 
   private static final String ENGLISH_NAME = "[A-Z]+([ -][A-Z]+)*";
-  private static final String COUNTRY = "[A-Z]{2}";
   private static final String NO_CONTROL = "[^\\x00-\\x1F\\x7F]*";
 
   private static final String FAMILY_NAME_MESSAGE = "영문 성은 여권에 적힌 대로 영문 · 공백 · 하이픈으로 입력해 주세요.";
@@ -57,7 +56,7 @@ public final class TravelerReqDTO {
       @Schema(description = "여권의 성별") @NotNull(message = "성별을 골라 주세요.") TravelerGender gender,
       @Schema(description = "국적. 두 글자 국가 코드(ISO 3166-1 alpha-2)", example = "KR")
           @NotBlank(message = "국적을 골라 주세요.")
-          @Pattern(regexp = COUNTRY, message = COUNTRY_MESSAGE)
+          @CountryCode(message = COUNTRY_MESSAGE)
           String nationality,
       @Schema(description = "여권 정보(선택)", nullable = true) @Valid
           @Nullable TravelerPassport passport) {
@@ -100,7 +99,7 @@ public final class TravelerReqDTO {
       @Schema(description = "여권의 성별") @NotNull(message = "성별을 골라 주세요.") TravelerGender gender,
       @Schema(description = "국적. 두 글자 국가 코드(ISO 3166-1 alpha-2)", example = "KR")
           @NotBlank(message = "국적을 골라 주세요.")
-          @Pattern(regexp = COUNTRY, message = COUNTRY_MESSAGE)
+          @CountryCode(message = COUNTRY_MESSAGE)
           String nationality) {
 
     public UpdateTraveler {
@@ -128,7 +127,7 @@ public final class TravelerReqDTO {
           LocalDate expiresOn,
       @Schema(description = "발급 국가. 두 글자 국가 코드", example = "KR")
           @NotBlank(message = "여권 발급 국가를 골라 주세요.")
-          @Pattern(regexp = COUNTRY, message = COUNTRY_MESSAGE)
+          @CountryCode(message = COUNTRY_MESSAGE)
           String issuingCountry) {
 
     public TravelerPassport {
