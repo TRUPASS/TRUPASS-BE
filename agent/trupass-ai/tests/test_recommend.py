@@ -121,6 +121,28 @@ def test_recommend_calls_gemini_once_and_caches():
     assert '"from":"ICN"' in generate.call_args.args[0]
 
 
+def test_traveler_profile_is_optional_and_reaches_prompt_payload():
+    with_profile = deepcopy(PAYLOAD)
+    with_profile['trip']['traveler_profile'] = {'age_group': 30, 'interests': ['휴양 · 온천', ' 미식 · 맛집 ']}
+    request = RecommendRequest.model_validate(with_profile)
+    assert request.trip.traveler_profile.interests == ['휴양 · 온천', '미식 · 맛집']
+    assert RecommendRequest.model_validate(PAYLOAD).trip.traveler_profile is None
+
+    recommender = GeminiRecommender('fake-key', 'model', TTLCache(600, 8))
+    generate = Mock(return_value=(Recommendation(summary='s', options=[option('F1', 'S1')]), 10, 5))
+    recommender._generate = generate
+    recommender.recommend(request)
+    assert '"traveler_profile":{"age_group":30,"interests":["휴양 · 온천","미식 · 맛집"]}' in generate.call_args.args[0]
+
+
+def test_traveler_profile_rejects_unknown_fields_and_out_of_range():
+    for profile in ({'age_group': 30, 'birth_year': 1994}, {'age_group': -10}, {'interests': ['']}):
+        bad = deepcopy(PAYLOAD)
+        bad['trip']['traveler_profile'] = profile
+        with pytest.raises(ValidationError):
+            RecommendRequest.model_validate(bad)
+
+
 def test_all_invalid_raises():
     recommender = GeminiRecommender('fake-key', 'model', TTLCache(600, 8))
     recommender._generate = Mock(return_value=(Recommendation(summary='s', options=[option('F7', 'S7')]), 1, 1))
@@ -136,6 +158,12 @@ def test_missing_key_raises_runtime_error():
 def test_request_needs_candidates():
     with pytest.raises(ValidationError):
         RecommendRequest.model_validate({**PAYLOAD, 'stays': []})
+
+
+def test_prompt_puts_sentence_conditions_before_profile_and_hides_age():
+    assert 'traveler_profile' in SYSTEM_INSTRUCTION
+    assert '문장 조건을 따른다' in SYSTEM_INSTRUCTION
+    assert '나이나 연령대를 쓰지 않는다' in SYSTEM_INSTRUCTION
 
 
 def test_prompt_documents_output_fields_and_forbids_amounts():

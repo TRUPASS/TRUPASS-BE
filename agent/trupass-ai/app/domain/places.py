@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.domain.recommend import TravelerProfile
+
 PlaceKey = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r'^P[0-9]{1,3}$')]
 GroupKey = Literal['fit', 'sight', 'food', 'shopping']
 
@@ -57,6 +59,7 @@ class PlaceSelectRequest(_Strict):
     groups: list[CandidateGroup] = Field(min_length=1, max_length=4)
     evidence: list[Evidence] = Field(default=[], max_length=30)
     per_group: int = Field(default=3, ge=1, le=5)
+    traveler_profile: TravelerProfile | None = None
 
     @model_validator(mode='after')
     def unique_groups_and_evidence(self):
