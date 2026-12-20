@@ -4,6 +4,7 @@ import com.trupass.core.domain.user.dto.UserReqDTO;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.AgreementHistory;
 import com.trupass.core.domain.user.entity.User;
+import com.trupass.core.domain.user.entity.enums.TermsType;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.repository.AgreementHistoryRepository;
@@ -12,6 +13,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.Year;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
@@ -99,6 +101,13 @@ public class UserService {
     events.publishEvent(new UserWithdrawnEvent(userId));
   }
 
+  /** 약관마다 지금 판. 회원 정보 입력 · 재동의 화면에 쓴다. */
+  public List<UserResDTO.TermsInfo> currentTerms() {
+    return Arrays.stream(TermsType.values())
+        .map(type -> new UserResDTO.TermsInfo(type, type.isRequired(), type.currentVersion()))
+        .toList();
+  }
+
   /**
    * 추천(trip → AI agent)에 쓰는 회원 성향. 출생 연도 대신 연령대(10살 단위, 연 나이 기준)만 넘긴다. 회원 정보 입력 전이면 연령대는 null, 관심사는
    * 빈 목록이다.
@@ -123,7 +132,7 @@ public class UserService {
       Long userId, List<User.AgreementChange> changes, Instant now) {
     agreementHistoryRepository.saveAll(
         changes.stream()
-            .map(c -> new AgreementHistory(userId, c.type(), c.agreed(), now))
+            .map(c -> new AgreementHistory(userId, c.type(), c.agreed(), c.version(), now))
             .toList());
   }
 
