@@ -88,6 +88,7 @@ core/src/main/java/com/trupass/core/
 │   ├── mandate/     사용자 서명 검증, 서명 원본·영수증 보관
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
 │   ├── user/        사용자 (Google 계정으로 가입)
+│   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
 │   └── auth/        Google 로그인, access/refresh token 발급
 └── global/
     ├── apiPayload/  공통 응답(ApiResponse), 에러 코드, 전역 예외 처리
@@ -139,6 +140,7 @@ payment/
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
+| `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | 주문에서 고른 여행자 읽기(인원 수 검증 · 판매자 제공 동의) |
 | `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `PlaceImageClient` → `KakaoPlaceImageClient` / `MockPlaceImageClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
@@ -264,6 +266,30 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - `UserService.getTravelPreference(userId)`는 연령대(10살 단위, 연 나이 기준)와 여행 관심사만 준다. 출생 연도는 넘기지 않는다. 회원 정보 입력 전이면 비어 있다.
 - 여행 요청(trip) API가 생기면 `TripService`가 이 값을 agent 요청에 싣는다. agent 요청 형식(`AgentClientReqDTO.Compose`)은 그때 함께 바꾼다.
+
+### 여행자 정보 (탑승객 · 투숙객)
+
+결제 확인 화면(FE `/pay/checkout`)의 [탑승객 · 투숙객]에 쓴다. 회원이 본인과 동반자를 미리 등록해 두고, 결제할 때 검색 인원 수만큼 고른다.
+
+| API | 하는 일 |
+| --- | --- |
+| `GET /travelers` | 목록(본인 먼저, 나머지는 등록 순)과 최대 인원 `maxCount` |
+| `POST /travelers` | 등록(201). 여권 정보는 함께 보내도 되고 나중에 넣어도 된다 |
+| `PUT /travelers/{travelerId}` | 기본 정보(본인 여부 · 한글 이름 · 영문 이름 · 생년월일 · 성별 · 국적) 전체 수정. 여권은 그대로 |
+| `PUT /travelers/{travelerId}/passport` | 여권 정보(번호 · 만료일 · 발급 국가) 넣기 · 바꾸기 |
+| `DELETE /travelers/{travelerId}/passport` | 여권 정보 지우기. 이미 없어도 성공 |
+| `DELETE /travelers/{travelerId}` | 여행자 지우기 |
+
+- 여권은 기본 정보와 따로 바꾼다. 응답은 여권번호를 끝 4자리만 보이므로(`*****5678`), 한 요청에 넣으면 FE가 수정할 때마다 번호를 다시 받아야 한다.
+- 영문 이름 · 여권번호 · 국가 코드는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. 영문 이름은 영문 · 공백 · 하이픈만, 여권번호는 영문 · 숫자 6~20자, 국가는 두 글자 코드(ISO 3166-1 alpha-2)다. 칸이 틀리면 `COMMON400_1`.
+- 날짜는 한국 날짜로 본다. 생년월일은 1900-01-01부터 오늘까지(`TRAVELER400_1`), 여권은 만료일 당일까지 유효하다(`TRAVELER400_2`). 여행 날짜 기준 남은 유효기간(예: 6개월) 검사는 주문 쪽에서 한다.
+- 여권번호는 `EncryptedStringConverter`(AES-GCM)로 암호화해 넣는다. 여권 세 칸은 함께 있거나 함께 비어 있다(`ck_travelers_passport`). 로그에 남지 않게 여권 요청 · 값 객체의 `toString()`도 번호를 가린다.
+- 본인은 한 명만 둔다(`TRAVELER409_1`). 저장 전에 확인하고, 동시에 두 요청이 통과하면 부분 유니크 인덱스 `uk_travelers_user_self`가 하나를 막아 같은 코드로 바꾼다.
+- 최대 10명(`TRAVELER409_2`). 저장 전에 세기만 해서 동시에 등록하면 한두 명 넘을 수 있다. 남용을 막는 한도라 잠그지 않았다.
+- 남의 여행자는 없는 것으로 본다(`TRAVELER404_1`). 쓰기(등록 · 수정 · 여권)는 탈퇴한 회원이면 `USER401_1`이다.
+- 탈퇴하면 `UserWithdrawnEvent`를 받아 그 회원의 여행자를 모두 지운다(사용자는 soft delete라 CASCADE가 돌지 않는다).
+- 지우면 행을 지운다(soft delete가 아니다). 주문(checkout)은 예약할 때의 이름 · 여권 값을 자기 행에 복사해 두고 `travelers`를 참조하지 않는다. 주문 쪽을 만들 때 이 규칙을 지킨다.
+- 패스키 재확인은 걸지 않았다. 번호 전체를 내려주지 않고, 결제는 어차피 패스키로 승인한다.
 
 ### 장소 추천 검색 (숙소 위치와 추천 장소 화면)
 
