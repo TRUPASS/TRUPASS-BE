@@ -53,5 +53,9 @@
       "site": "b.test"
     }
   ],
-  "per_group": 3
+  "per_group": 3,
+  "traveler_profile": {
+    "age_group": 30,
+    "interests": ["문화 · 예술", "건축 · 도시 산책"]
+  }
 }
