@@ -41,7 +41,18 @@ public final class AgentClientReqDTO {
       @JsonProperty("core_travel_goal") String coreTravelGoal,
       @JsonProperty("desired_satisfaction") String desiredSatisfaction,
       @JsonProperty("accommodation_preferences") List<String> accommodationPreferences,
-      @JsonProperty("departure_period") String departurePeriod) {}
+      @JsonProperty("departure_period") String departurePeriod,
+      @JsonProperty("traveler_profile") TravelerProfile travelerProfile) {}
+
+  /**
+   * 회원 성향. 회원 정보 입력에서 받은 값이고, 문장 조건과 부딪히면 문장 조건이 먼저다. 회원 정보 입력 전이면 Trip에서 빠진다.
+   *
+   * @param ageGroup 10살 단위 연령대(예: 30). 모르면 {@code null}.
+   * @param interests 여행 관심사의 화면 문구(예: "건축 · 도시 산책"). 없으면 빈 목록.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record TravelerProfile(
+      @JsonProperty("age_group") Integer ageGroup, List<String> interests) {}
 
   /** 항공 후보. {@code priceKrw}는 전체 인원 왕복 합계. */
   public record FlightCandidate(
