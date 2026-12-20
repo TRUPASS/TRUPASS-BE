@@ -67,8 +67,8 @@ public class TravelerService {
    */
   @Transactional
   public TravelerResDTO.TravelerInfo create(Long userId, TravelerReqDTO.CreateTraveler request) {
-    // 탈퇴한 회원이면 USER401_1. 탈퇴 뒤 남은 access token으로 개인정보를 새로 쌓지 못하게 한다.
-    userService.getMe(userId);
+    // 탈퇴한 회원이면 USER401_1. 회원 행을 잠가 탈퇴와 한 줄로 선다(탈퇴 뒤에 개인정보가 남지 않게).
+    userService.lockActiveUser(userId);
     LocalDate today = today();
     Traveler.Profile profile = request.toProfile();
     requireValidBirthDate(profile.birthDate(), today);
@@ -99,7 +99,7 @@ public class TravelerService {
   @Transactional
   public TravelerResDTO.TravelerInfo update(
       Long userId, Long travelerId, TravelerReqDTO.UpdateTraveler request) {
-    userService.getMe(userId);
+    userService.lockActiveUser(userId);
     Traveler traveler = find(userId, travelerId);
     Traveler.Profile profile = request.toProfile();
     requireValidBirthDate(profile.birthDate(), today());
@@ -119,7 +119,7 @@ public class TravelerService {
   @Transactional
   public TravelerResDTO.TravelerInfo updatePassport(
       Long userId, Long travelerId, TravelerReqDTO.TravelerPassport request) {
-    userService.getMe(userId);
+    userService.lockActiveUser(userId);
     Traveler traveler = find(userId, travelerId);
     requireUnexpired(request.expiresOn(), today());
     traveler.updatePassport(request.toPassport(), clock.instant());
