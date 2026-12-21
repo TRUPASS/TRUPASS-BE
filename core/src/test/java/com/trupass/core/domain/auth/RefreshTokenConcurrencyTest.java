@@ -106,6 +106,51 @@ class RefreshTokenConcurrencyTest {
     assertOneWinnerAndEverythingRevoked(outcomes, user.userId());
   }
 
+  @Test
+  void 재발급과_로그아웃이_겹치면_재발급이_받은_새_토큰까지_폐기된다() throws Exception {
+    LoggedIn user = loginAs("google-sub-refresh-logout");
+    // 재발급이 토큰 행을 잠근 뒤(소비 다음) 발급을 일부러 늦춘다. 그사이 로그아웃이 같은 토큰으로 온다.
+    CountDownLatch consumed = new CountDownLatch(1);
+    willAnswer(
+            invocation -> {
+              consumed.countDown();
+              Thread.sleep(300);
+              return invocation.callRealMethod();
+            })
+        .given(jwtTokenProvider)
+        .createAccessToken(anyLong(), any(), any(), any());
+
+    AuthResDTO.Tokens winner;
+    try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+      Future<AuthResDTO.Tokens> refreshing =
+          pool.submit(() -> authService.refresh(new AuthReqDTO.Refresh(user.refreshToken())));
+      assertThat(consumed.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<?> loggingOut =
+          pool.submit(() -> authService.logout(new AuthReqDTO.Logout(user.refreshToken())));
+
+      winner = refreshing.get(10, TimeUnit.SECONDS);
+      loggingOut.get(10, TimeUnit.SECONDS);
+    }
+
+    // 로그아웃은 재발급이 커밋할 때까지 기다렸다가, 재발급이 받은 새 refresh token까지 세션째 폐기한다
+    assertThat(aliveRefreshTokens(user.userId())).as("살아 있는 refresh token 수").isZero();
+    me(winner.accessToken())
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401_1"));
+  }
+
+  @Test
+  void 로그아웃은_다른_기기의_세션은_남긴다() throws Exception {
+    LoggedIn phone = loginAs("google-sub-two-devices");
+    LoggedIn laptop = loginAs("google-sub-two-devices");
+
+    authService.logout(new AuthReqDTO.Logout(phone.refreshToken()));
+
+    // 다른 기기의 refresh token은 살아 있어, access token이 막혀도 재발급으로 이어 간다
+    assertThat(aliveRefreshTokens(phone.userId())).isEqualTo(1);
+    refresh(laptop.refreshToken()).andExpect(status().isOk());
+  }
+
   private void assertOneWinnerAndEverythingRevoked(Outcomes outcomes, long userId)
       throws Exception {
     // 실패 메시지에 토큰 원문이 찍히지 않게 성공은 개수로 비교한다

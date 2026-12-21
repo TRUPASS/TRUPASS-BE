@@ -1,5 +1,6 @@
 package com.trupass.core.domain.place.service;
 
+import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceReqDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
@@ -12,6 +13,9 @@ import com.trupass.core.domain.search.service.CityCatalog;
 import com.trupass.core.domain.search.service.SelectedStayFinder;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
 import com.trupass.core.domain.search.service.StayGeocoder;
+import com.trupass.core.domain.user.dto.UserResDTO;
+import com.trupass.core.domain.user.entity.enums.TravelInterest;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.time.Clock;
@@ -57,6 +61,7 @@ public class PlaceRecommendationService {
   private final PlaceReviewFinder reviewFinder;
   private final PlaceMapPhotoFinder mapPhotoFinder;
   private final CityCatalog cityCatalog;
+  private final UserService userService;
   private final Clock clock;
   private final Duration reviewTtl;
 
@@ -70,6 +75,7 @@ public class PlaceRecommendationService {
       PlaceReviewFinder reviewFinder,
       PlaceMapPhotoFinder mapPhotoFinder,
       CityCatalog cityCatalog,
+      UserService userService,
       Clock clock,
       TrupassProperties properties) {
     this.selectedStayFinder = selectedStayFinder;
@@ -81,6 +87,7 @@ public class PlaceRecommendationService {
     this.reviewFinder = reviewFinder;
     this.mapPhotoFinder = mapPhotoFinder;
     this.cityCatalog = cityCatalog;
+    this.userService = userService;
     this.clock = clock;
     this.reviewTtl = properties.places().reviewTtl();
   }
@@ -137,7 +144,8 @@ public class PlaceRecommendationService {
                   null,
                   true,
                   true,
-                  true));
+                  true,
+                  travelerProfile(userId)));
       // 스냅샷에는 공급사가 준 좌표만 적는다(found). Google Places로 찾은 좌표는 이번 응답과 장소 검색에만 쓴다.
       saved = save(found, revision, result);
     } finally {
@@ -257,5 +265,32 @@ public class PlaceRecommendationService {
     }
     return new PlaceRecommendationStore.Loaded(
         recommendation, loaded.groups(), loaded.items(), loaded.sources(), reviews);
+  }
+
+  /** AI 장소 선정에 실을 회원 성향. 회원 정보 입력 전이면 {@code null}이다. 읽지 못하면(탈퇴 등) 성향 없이 고른다. 관심사는 화면 문구로 넘긴다. */
+  private PlaceClientReqDTO.TravelerProfile travelerProfile(Long userId) {
+    UserResDTO.TravelPreference preference;
+    try {
+      preference = userService.getTravelPreference(userId);
+    } catch (GeneralException e) {
+      log.info("place traveler profile skipped: code={}", e.getErrorCode().getCode());
+      return null;
+    }
+    return toTravelerProfile(preference);
+  }
+
+  static PlaceClientReqDTO.TravelerProfile toTravelerProfile(
+      UserResDTO.TravelPreference preference) {
+    if (preference == null) {
+      return null;
+    }
+    List<String> interests =
+        preference.interests() == null
+            ? List.of()
+            : preference.interests().stream().map(TravelInterest::getLabel).toList();
+    if (preference.ageGroup() == null && interests.isEmpty()) {
+      return null;
+    }
+    return new PlaceClientReqDTO.TravelerProfile(preference.ageGroup(), interests);
   }
 }

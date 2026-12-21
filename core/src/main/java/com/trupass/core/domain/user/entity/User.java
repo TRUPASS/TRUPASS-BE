@@ -18,6 +18,7 @@ import jakarta.persistence.MapKeyEnumerated;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -71,13 +72,12 @@ public class User {
   @Column(name = "interest", nullable = false, length = 32)
   private Set<TravelInterest> interests = new HashSet<>();
 
-  /** 동의한 약관 → 처음 동의한 시각. 동의하지 않았거나 동의를 거둔 약관은 없다. */
+  /** 동의한 약관 → 지금 판에 동의한 시각과 그 판. 동의하지 않았거나 동의를 거둔 약관은 없다. */
   @ElementCollection
   @CollectionTable(name = "user_agreements", joinColumns = @JoinColumn(name = "user_id"))
   @MapKeyEnumerated(EnumType.STRING)
   @MapKeyColumn(name = "terms_type", length = 32)
-  @Column(name = "agreed_at", nullable = false)
-  private Map<TermsType, Instant> agreements = new HashMap<>();
+  private Map<TermsType, TermsAgreement> agreements = new HashMap<>();
 
   /** 회원 정보 입력을 처음 마친 시각 */
   @Column(name = "profile_completed_at")
@@ -125,10 +125,11 @@ public class User {
   /**
    * 회원 정보를 채운다. 처음 입력과 이후 수정에 같이 쓴다. 처음이면 회원 정보 입력을 마친 시각을 남긴다.
    *
-   * <p>약관은 이미 동의한 것이면 처음 동의한 시각을 그대로 두고, 선택 약관에서 빠지면 동의를 거둔 것으로 보고 지운다. 필수 약관은 빠질 수 없다.
+   * <p>약관은 같은 판에 이미 동의한 것이면 동의한 시각을 그대로 두고, 이전 판에 동의한 것이면 지금 판으로 다시 동의한 것으로 기록한다. 선택 약관에서 빠지면 동의를
+   * 거둔 것으로 보고 지운다. 필수 약관은 빠질 수 없다.
    *
    * @param agreedTerms 이번에 동의한 약관 전부
-   * @return 이번에 바뀐 약관 동의(새로 동의했거나 거둔 것). 같은 값을 다시 보내면 비어 있다
+   * @return 이번에 바뀐 약관 동의(새로 동의했거나, 새 판에 다시 동의했거나, 거둔 것). 같은 값을 다시 보내면 비어 있다
    */
   public List<AgreementChange> updateProfile(
       String nickname,
@@ -181,18 +182,21 @@ public class User {
     return changes;
   }
 
-  /** 동의 상태를 {@code agreedTerms}로 맞추고 바뀐 것만 돌려준다. 이미 동의한 약관은 처음 동의한 시각을 그대로 둔다. */
+  /**
+   * 동의 상태를 {@code agreedTerms}로 맞추고 바뀐 것만 돌려준다. 같은 판에 이미 동의한 약관은 동의한 시각을 그대로 두고, 이전 판에 동의한 약관은 지금
+   * 판으로 바꾼다.
+   */
   private List<AgreementChange> changeAgreements(Set<TermsType> agreedTerms, Instant now) {
     List<AgreementChange> changes = new ArrayList<>();
     for (TermsType type : TermsType.values()) {
-      boolean before = agreements.containsKey(type);
+      TermsAgreement before = agreements.get(type);
       boolean after = agreedTerms.contains(type);
-      if (before && !after) {
+      if (before != null && !after) {
         agreements.remove(type);
-        changes.add(new AgreementChange(type, false));
-      } else if (!before && after) {
-        agreements.put(type, now);
-        changes.add(new AgreementChange(type, true));
+        changes.add(new AgreementChange(type, false, before.version()));
+      } else if (after && (before == null || !before.version().equals(type.currentVersion()))) {
+        agreements.put(type, new TermsAgreement(now, type.currentVersion()));
+        changes.add(new AgreementChange(type, true, type.currentVersion()));
       }
     }
     return changes;
@@ -204,8 +208,12 @@ public class User {
     }
   }
 
-  /** 약관 동의가 바뀐 것 하나. {@code agreed}가 false면 동의를 거뒀다. */
-  public record AgreementChange(TermsType type, boolean agreed) {}
+  /**
+   * 약관 동의가 바뀐 것 하나. {@code agreed}가 false면 동의를 거뒀다.
+   *
+   * @param version 동의했으면 동의한 판, 거뒀으면 거둔 동의의 판.
+   */
+  public record AgreementChange(TermsType type, boolean agreed, String version) {}
 
   public Long getId() {
     return id;
@@ -249,7 +257,23 @@ public class User {
 
   /** 지금 유지 중인 동의를 한 시각. 동의하지 않았으면 null */
   public Instant agreedAt(TermsType type) {
-    return agreements.get(type);
+    TermsAgreement agreement = agreements.get(type);
+    return agreement == null ? null : agreement.agreedAt();
+  }
+
+  /** 동의는 했지만 지금 판이 아닌 판에 동의한 약관. {@link TermsType} 순서다. */
+  public List<TermsType> outdatedAgreements() {
+    return Arrays.stream(TermsType.values())
+        .filter(type -> {
+          TermsAgreement agreement = agreements.get(type);
+          return agreement != null && !agreement.version().equals(type.currentVersion());
+        })
+        .toList();
+  }
+
+  /** 회원 정보 입력을 마쳤는데 필수 약관 중 지금 판에 동의하지 않은 것이 있는가. true면 FE가 다시 동의를 받는다. */
+  public boolean isReconsentRequired() {
+    return isProfileCompleted() && outdatedAgreements().stream().anyMatch(TermsType::isRequired);
   }
 
   /** 회원 정보 입력을 마쳤는가. false면 FE가 회원 정보 입력 화면으로 보낸다. */

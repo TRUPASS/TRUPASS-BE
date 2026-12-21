@@ -380,6 +380,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - 수동 배포·롤백(EC2에서): `cd /opt/trupass && IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`
   - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 위 수동 배포 명령으로 이전 이미지를 띄운다(`IMAGE_TAG=sha-<이전 커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`). 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다. Google 좌표 캐시를 넣기 전 이미지는 `google_places` 행을 저장도 정리도 하지 않아 30일이 지나도 남으므로, 그런 이미지로 되돌릴 때는 core를 멈춘 같은 때에 `DELETE FROM search_provider_responses WHERE provider='google_places';`도 실행한다.
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
+  - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
 
 ## CI
 

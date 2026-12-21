@@ -301,6 +301,34 @@ class SearchFlowTest {
   }
 
   @Test
+  void 회원_정보를_입력한_회원이면_연령대와_관심사를_조합_추천_요청에_싣는다() throws Exception {
+    String token = accessToken("sub-search-profile");
+    mockMvc
+        .perform(
+            put("/users/me/profile")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"nickname":"도쿄여행자","birthYear":1994,"interests":["ARCHITECTURE","CULTURE"],
+                     "agreements":{"termsOfService":true,"privacyCollection":true}}
+                    """))
+        .andExpect(status().isOk());
+
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    ArgumentCaptor<AgentClientReqDTO.Recommend> sent =
+        ArgumentCaptor.forClass(AgentClientReqDTO.Recommend.class);
+    verify(agentClient, atLeastOnce()).recommend(sent.capture());
+    AgentClientReqDTO.TravelerProfile profile = sent.getValue().trip().travelerProfile();
+    assertThat(profile).isNotNull();
+    assertThat(profile.ageGroup()).isNotNull();
+    assertThat(profile.interests()).containsExactly("문화 · 예술", "건축 · 도시 산책");
+  }
+
+  @Test
   void 결과_화면은_항공_순위마다_그_일정의_숙소_순위를_주고_기본_선택은_1순위끼리다() throws Exception {
     // 요청일 항공 2개로는 3순위를 못 채워 하루 뒤 JL도 찾는다(가장 싸지만 날짜가 달라 3순위)
     List<SearchClientResDTO.FlightOffer> flights =

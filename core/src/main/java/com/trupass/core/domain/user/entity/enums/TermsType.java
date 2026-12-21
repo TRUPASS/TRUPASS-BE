@@ -4,23 +4,36 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 회원 정보 입력에서 받는 약관 동의. 필수 약관에 모두 동의해야 회원 정보 입력을 마칠 수 있다. */
+/**
+ * 회원 정보 입력에서 받는 약관 동의. 필수 약관에 모두 동의해야 회원 정보 입력을 마칠 수 있다.
+ *
+ * <p>{@link #currentVersion()}은 지금 화면에 보이는 약관의 판이다. 약관 내용을 바꾸면 FE 약관 화면과 함께 판을 올린다(예: v1 → v2). 이전
+ * 판에 동의한 회원은 {@code GET /users/me}의 {@code agreements.outdated}에 그 약관이 실리고, 필수 약관이면 {@code
+ * reconsentRequired}가 true가 되어 다시 동의를 받는다.
+ */
 public enum TermsType {
   /** (필수) Trupass 이용약관 */
-  TERMS_OF_SERVICE(true),
+  TERMS_OF_SERVICE(true, "v1"),
   /** (필수) 개인정보 수집 · 이용 */
-  PRIVACY_COLLECTION(true),
+  PRIVACY_COLLECTION(true, "v1"),
   /** (선택) 여행 혜택 · 알림 수신(마케팅 정보 수신) */
-  MARKETING(false);
+  MARKETING(false, "v1");
 
   private final boolean required;
+  private final String currentVersion;
 
-  TermsType(boolean required) {
+  TermsType(boolean required, String currentVersion) {
     this.required = required;
+    this.currentVersion = currentVersion;
   }
 
   public boolean isRequired() {
     return required;
+  }
+
+  /** 지금 약관의 판. user_agreements.version과 비교한다(20자 이하). */
+  public String currentVersion() {
+    return currentVersion;
   }
 
   public static Set<TermsType> required() {

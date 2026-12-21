@@ -19,6 +19,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
+import java.nio.charset.StandardCharsets;
 import java.time.Year;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -29,6 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -66,6 +68,7 @@ class UserProfileFlowTest {
       """;
 
   @Autowired MockMvc mockMvc;
+  @Autowired JdbcTemplate jdbc;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -151,6 +154,94 @@ class UserProfileFlowTest {
         .andExpect(jsonPath("$.result.nickname").value("가나다라마바사아자차카타"))
         .andExpect(jsonPath("$.result.interests").value(empty()))
         .andExpect(jsonPath("$.result.agreements.marketing").value(false));
+  }
+
+  @Test
+  void 회원_정보를_저장하면_지금_판으로_동의를_남기고_재동의는_필요_없다() throws Exception {
+    String accessToken = accessToken("sub-terms-current");
+    putProfile(accessToken, SIGNUP)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.agreements.outdated").value(empty()))
+        .andExpect(jsonPath("$.result.agreements.reconsentRequired").value(false));
+    Long userId = userId(accessToken);
+
+    assertThat(
+            jdbc.queryForList(
+                "SELECT DISTINCT version FROM user_agreements WHERE user_id = ?",
+                String.class,
+                userId))
+        .containsExactly("v1");
+    assertThat(
+            jdbc.queryForList(
+                "SELECT DISTINCT version FROM user_agreement_histories WHERE user_id = ?",
+                String.class,
+                userId))
+        .containsExactly("v1");
+  }
+
+  @Test
+  void 이전_판에_동의한_필수_약관은_재동의가_필요하고_다시_저장하면_지금_판으로_기록한다() throws Exception {
+    String accessToken = accessToken("sub-terms-outdated");
+    putProfile(accessToken, SIGNUP).andExpect(status().isOk());
+    Long userId = userId(accessToken);
+    // 약관 판이 올라간 것처럼 이용약관 · 마케팅 동의를 이전 판으로 돌린다
+    jdbc.update(
+        "UPDATE user_agreements SET version = 'v0' WHERE user_id = ?"
+            + " AND terms_type IN ('TERMS_OF_SERVICE', 'MARKETING')",
+        userId);
+
+    me(accessToken)
+        .andExpect(jsonPath("$.result.agreements.termsOfService").value(true))
+        .andExpect(
+            jsonPath("$.result.agreements.outdated")
+                .value(contains("TERMS_OF_SERVICE", "MARKETING")))
+        .andExpect(jsonPath("$.result.agreements.reconsentRequired").value(true));
+
+    // 다시 동의하면 지금 판으로 바뀌고 이력에 한 줄씩 더 남는다
+    putProfile(accessToken, SIGNUP)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.agreements.outdated").value(empty()))
+        .andExpect(jsonPath("$.result.agreements.reconsentRequired").value(false));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT version FROM user_agreements WHERE user_id = ? AND terms_type = 'TERMS_OF_SERVICE'",
+                String.class,
+                userId))
+        .isEqualTo("v1");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM user_agreement_histories WHERE user_id = ?"
+                    + " AND terms_type = 'TERMS_OF_SERVICE' AND agreed AND version = 'v1'",
+                Integer.class,
+                userId))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void 선택_약관만_이전_판이면_재동의를_강제하지_않는다() throws Exception {
+    String accessToken = accessToken("sub-terms-marketing");
+    putProfile(accessToken, SIGNUP).andExpect(status().isOk());
+    jdbc.update(
+        "UPDATE user_agreements SET version = 'v0' WHERE user_id = ? AND terms_type = 'MARKETING'",
+        userId(accessToken));
+
+    me(accessToken)
+        .andExpect(jsonPath("$.result.agreements.outdated").value(contains("MARKETING")))
+        .andExpect(jsonPath("$.result.agreements.reconsentRequired").value(false));
+  }
+
+  @Test
+  void 약관마다_필수_여부와_지금_판을_준다() throws Exception {
+    String accessToken = accessToken("sub-terms-list");
+
+    mockMvc
+        .perform(get("/terms").header("Authorization", "Bearer " + accessToken))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.result[*].type")
+                .value(contains("TERMS_OF_SERVICE", "PRIVACY_COLLECTION", "MARKETING")))
+        .andExpect(jsonPath("$.result[*].required").value(contains(true, true, false)))
+        .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")));
   }
 
   @Test
@@ -253,7 +344,13 @@ class UserProfileFlowTest {
     assertThat(agreementsRequired).containsExactlyInAnyOrder("termsOfService", "privacyCollection");
     Map<String, Object> statusProps = doc.read("$.components.schemas.AgreementStatus.properties");
     assertThat(statusProps)
-        .containsOnlyKeys("termsOfService", "privacyCollection", "marketing", "marketingAgreedAt");
+        .containsOnlyKeys(
+            "termsOfService",
+            "privacyCollection",
+            "marketing",
+            "marketingAgreedAt",
+            "outdated",
+            "reconsentRequired");
     Map<String, Object> meProps = doc.read("$.components.schemas.Me.properties");
     assertThat(meProps).containsKeys("nickname", "interests", "agreements", "profileCompleted");
   }
@@ -286,6 +383,12 @@ class UserProfileFlowTest {
             .header("Authorization", "Bearer " + accessToken)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+  }
+
+  private Long userId(String accessToken) throws Exception {
+    String body =
+        me(accessToken).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    return ((Number) JsonPath.read(body, "$.result.userId")).longValue();
   }
 
   private ResultActions me(String accessToken) throws Exception {

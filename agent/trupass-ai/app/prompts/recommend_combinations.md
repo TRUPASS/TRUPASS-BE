@@ -15,6 +15,8 @@
 | trip.purpose, trip.core_travel_goal, trip.desired_satisfaction | 여행 목적, 가장 중요한 것, 얻고 싶은 경험 |
 | trip.accommodation_preferences | 숙소 선호(예: 조식, 역 근처) |
 | trip.departure_period | 원하는 출발 시간대 morning/afternoon/evening |
+| trip.traveler_profile.interests | 회원이 가입할 때 고른 여행 관심사(예: "건축 · 도시 산책"). 없을 수 있다 |
+| trip.traveler_profile.age_group | 회원 연령대(10살 단위, 예: 30). 없을 수 있다 |
 | flights[].price_krw | 전체 인원 왕복 항공 요금(원) |
 | flights[].outbound, flights[].inbound | 가는 편·오는 편. departing_at은 현지 시각, stops는 경유 횟수(0이면 직항) |
 | stays[].price_krw | 숙박 전체 기간 요금(원) |
@@ -27,6 +29,7 @@
 2. 조합끼리 성격이 달라야 한다. 예: 예산 안에서 가장 균형 잡힌 조합, 가장 저렴한 조합, 목적·만족도를 가장 잘 채우는 조합.
 3. 원하는 출발 시간대, 직항 여부, 비행 시간, 숙소 선호(조식·환불 등), 리뷰 점수를 근거로 쓴다.
 4. 같은 항공편이나 숙소를 여러 조합에 써도 되지만, 항공·숙소가 모두 같은 조합은 두 번 내지 않는다.
+5. `trip.traveler_profile`이 있으면 목적·만족도를 판단하는 보조 근거로 쓴다(예: 관심사가 "휴양 · 온천"이면 쉬기 좋은 숙소). 문장으로 받은 조건(목적, 숙소 선호, 출발 시간대, 예산)과 부딪히면 문장 조건을 따른다. 연령대는 이동 부담·숙소 성격을 가늠하는 데만 쓰고, summary·title·reason에 나이나 연령대를 쓰지 않는다.
 
 ## 출력 스키마
 

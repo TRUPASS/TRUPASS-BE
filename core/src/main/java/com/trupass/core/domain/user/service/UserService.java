@@ -4,6 +4,7 @@ import com.trupass.core.domain.user.dto.UserReqDTO;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.AgreementHistory;
 import com.trupass.core.domain.user.entity.User;
+import com.trupass.core.domain.user.entity.enums.TermsType;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.repository.AgreementHistoryRepository;
@@ -12,10 +13,12 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.Year;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 사용자 조회·가입·회원 정보·탈퇴. 다른 도메인(auth, trip 등)은 이 service로만 사용자를 다룬다. */
@@ -92,11 +95,33 @@ public class UserService {
    */
   @Transactional
   public void withdraw(Long userId) {
-    User user = findActiveUser(userId);
+    // 회원 행을 먼저 잠근다. 같은 행을 잠그는 개인정보 쓰기({@link #lockActiveUser})와 겹치면 한쪽이 끝날 때까지 기다린다.
+    User user = findActiveUserForUpdate(userId);
     Instant now = clock.instant();
     List<User.AgreementChange> changes = user.withdraw(now);
     recordAgreementChanges(userId, changes, now);
     events.publishEvent(new UserWithdrawnEvent(userId));
+  }
+
+  /** 약관마다 지금 판. 회원 정보 입력 · 재동의 화면에 쓴다. */
+  public List<UserResDTO.TermsInfo> currentTerms() {
+    return Arrays.stream(TermsType.values())
+        .map(type -> new UserResDTO.TermsInfo(type, type.isRequired(), type.currentVersion()))
+        .toList();
+  }
+
+  /**
+   * 탈퇴하지 않은 회원인지 확인하면서 회원 행을 잠근다. 부르는 쪽 트랜잭션이 끝날 때까지 탈퇴({@link #withdraw})가 기다린다.
+   *
+   * <p>회원 개인정보를 새로 쌓는 쓰기(여행자 등록 · 수정)가 부른다. 잠그지 않고 확인하면, 확인을 통과한 뒤 탈퇴가 그 데이터를 지우고 커밋한 다음 쓰기가 저장돼
+   * 탈퇴한 회원의 개인정보가 남는다. 잠그면 쓰기가 먼저일 때 탈퇴가 그 데이터까지 지우고, 탈퇴가 먼저일 때 쓰기가 {@code USER401_1}로 거절된다. 부르는 쪽
+   * 트랜잭션 안에서만 쓸 수 있다.
+   *
+   * @throws GeneralException 없으면 {@code USER404_1}, 탈퇴했으면 {@code USER401_1}
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockActiveUser(Long userId) {
+    findActiveUserForUpdate(userId);
   }
 
   /**
@@ -123,8 +148,20 @@ public class UserService {
       Long userId, List<User.AgreementChange> changes, Instant now) {
     agreementHistoryRepository.saveAll(
         changes.stream()
-            .map(c -> new AgreementHistory(userId, c.type(), c.agreed(), now))
+            .map(c -> new AgreementHistory(userId, c.type(), c.agreed(), c.version(), now))
             .toList());
+  }
+
+  /** {@link #findActiveUser}와 같고, 회원 행을 잠근다. 트랜잭션 안에서만 쓸 수 있다. */
+  private User findActiveUserForUpdate(Long userId) {
+    User user =
+        userRepository
+            .findByIdForUpdate(userId)
+            .orElseThrow(() -> new GeneralException(UserErrorCode.USER_NOT_FOUND));
+    if (user.isWithdrawn()) {
+      throw new GeneralException(UserErrorCode.WITHDRAWN_USER);
+    }
+    return user;
   }
 
   /** 탈퇴하지 않은 회원. 없으면 USER404_1, 탈퇴했으면 USER401_1(FE는 401을 받으면 로그인을 다시 확인한다). */

@@ -88,6 +88,7 @@ core/src/main/java/com/trupass/core/
 │   ├── mandate/     사용자 서명 검증, 서명 원본·영수증 보관
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
 │   ├── user/        사용자 (Google 계정으로 가입)
+│   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
 │   └── auth/        Google 로그인, access/refresh token 발급
 └── global/
     ├── apiPayload/  공통 응답(ApiResponse), 에러 코드, 전역 예외 처리
@@ -139,6 +140,7 @@ payment/
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
+| `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | 주문에서 고른 여행자 읽기(인원 수 검증 · 판매자 제공 동의) |
 | `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `PlaceImageClient` → `KakaoPlaceImageClient` / `MockPlaceImageClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
@@ -170,7 +172,7 @@ FE ── PUT /users/me/profile {nickname, birthYear, gender, interests, agreeme
 FE ── Authorization: Bearer {accessToken} ──▶ 인증이 필요한 API
 FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되거나 동시에 쓰이면 그 사용자 것 전부 폐기)
                                          수명을 넘겼으면 AUTH401_4 → 다시 로그인
-FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 사용자의 access token 폐기
+FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
 - 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
@@ -225,8 +227,9 @@ JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이
 - 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
 - 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
 - 기다리는 요청은 그동안 DB 커넥션을 쥐고 있다(Hikari 기본 10개). 재발급 트랜잭션은 수 ms라 지금은 문제 되지 않는다. 락 대기 시간 제한은 두지 않았다.
-- 로그아웃(`revoke`)은 아직 락을 쓰지 않는다. 재발급과 로그아웃이 같은 refresh token으로 동시에 오면 재발급이 받은 새 refresh token이 남을 수 있다(후속 과제).
-- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우 포함).
+- 로그아웃(`revoke`)도 같은 토큰 행을 `findByTokenHashForUpdate`로 잠그고, 기준 시각을 잠금 뒤에 읽고, 그 토큰의 세션(`session_id`)에 남은 refresh token을 모두 폐기한다. 재발급이 먼저 잠그면 로그아웃은 재발급이 새 토큰 쌍을 커밋할 때까지 기다렸다가 그 새 refresh token까지 세션째 폐기하고, 그 access token도 기준 시각에 걸린다. 로그아웃이 먼저 잠그면 재발급은 폐기된 토큰을 읽고 재사용 분기(`AUTH401_3`)로 간다. 다른 기기(다른 세션)의 refresh token은 남는다.
+- 세션 식별자가 없는 옛 행이 이미 회전된 상태로 로그아웃에 오면 이어진 토큰을 찾을 수 없어 그 사용자의 refresh token을 모두 폐기한다.
+- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우, 재발급과 로그아웃이 겹치는 경우, 다른 기기 세션 유지 포함).
 
 ### 회원 정보 입력 (가입 2단계)
 
@@ -244,13 +247,21 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - 칸이 틀리면 `COMMON400_1`이고 `result`에 `{칸: 메시지}`가 담긴다(예: `{"agreements.termsOfService": "필수 약관에 동의해야 합니다."}`).
 - 같은 API로 설정에서 고친다(전체를 다시 보낸다). 같은 값을 다시 보내도 결과가 같고, `profileCompleted`는 처음 저장한 뒤로 계속 true다.
-- 약관은 `user_agreements`에 처음 동의한 시각과 함께 남긴다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
+- 약관은 `user_agreements`에 동의한 시각 · 판(`version`)과 함께 남긴다. 같은 판에 이미 동의했으면 시각을 그대로 둔다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
 - `GET /users/me`와 로그인 응답의 `user`는 같은 형식(`Me`)이고, 위 값과 `agreements`(지금 유지 중인 마케팅 수신 동의 시각 `marketingAgreedAt` 포함), `profileCompleted`를 함께 준다.
 
 ### 약관 동의 이력
 
 - `user_agreements`는 지금 상태, `user_agreement_histories`는 바뀐 기록이다. 동의하거나 거둘 때마다(회원 정보 입력·수정, 탈퇴) 한 줄씩 쌓고 지우거나 고치지 않는다. 같은 값을 다시 보내면 쌓지 않는다.
 - 마케팅(여행 혜택·알림) 수신을 언제 동의하고 언제 거뒀는지 이것으로 증명한다. V4 이전에 받은 동의는 마이그레이션이 첫 기록으로 옮겼다.
+
+### 약관 판(버전)
+
+- 약관마다 지금 판을 `TermsType.currentVersion()`(지금은 모두 `v1`)에 둔다. 약관 내용을 바꾸면 FE 약관 화면과 함께 판을 올린다(코드 변경 · 배포).
+- `user_agreements.version`은 회원이 동의한 판, `user_agreement_histories.version`은 그 줄에서 동의한 판(거둔 줄이면 거둔 동의의 판)이다(V20). V20 전에 받은 동의는 첫 판 `v1`로 채웠다.
+- `GET /users/me`(와 로그인 응답의 `user`)의 `agreements.outdated`는 지금 판이 아닌 판에 동의한 약관, `agreements.reconsentRequired`는 회원 정보 입력을 마친 회원의 필수 약관 중 하나라도 `outdated`면 true다. 선택 약관만 바뀌면 재동의를 강제하지 않는다.
+- 다시 동의하려면 `PUT /users/me/profile`로 그 약관을 true로 보낸다. 지금 판으로 바꾸고 동의 시각을 새로 남기며 이력에 한 줄을 더한다.
+- `GET /terms`(로그인 필요)는 약관마다 필수 여부와 지금 판을 준다.
 
 ### 회원 탈퇴 (`DELETE /users/me`)
 
@@ -263,7 +274,36 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 ### 추천용 회원 성향
 
 - `UserService.getTravelPreference(userId)`는 연령대(10살 단위, 연 나이 기준)와 여행 관심사만 준다. 출생 연도는 넘기지 않는다. 회원 정보 입력 전이면 비어 있다.
-- 여행 요청(trip) API가 생기면 `TripService`가 이 값을 agent 요청에 싣는다. agent 요청 형식(`AgentClientReqDTO.Compose`)은 그때 함께 바꾼다.
+- 검색 조합 추천(`SearchRunner` → agent `POST /api/v1/trips/recommend`의 `trip.traveler_profile`)과 AI 장소 선정(`PlaceRecommendationService` → agent `POST /api/v1/places/select`의 `traveler_profile`)에 싣는다. 관심사는 enum 이름이 아니라 화면 문구(`TravelInterest.getLabel()`, 예: "건축 · 도시 산책")로 넘겨 AI가 코드표 없이 읽는다.
+- 회원 정보 입력 전(연령대도 관심사도 없음)이면 필드를 빼고 보낸다. 읽지 못하면(검색 도중 탈퇴 등) 성향 없이 추천하고 검색 · 장소 추천을 실패시키지 않는다. 로컬 확인용 추천(`/internal/dev/*`)은 회원이 없어 싣지 않는다.
+- 프롬프트 규칙: 문장 조건(체험 문장 · 수정 요청 · 숙소 선호 · 예산)과 부딪히면 문장 조건이 먼저다. 연령대는 이동 부담 · 숙소 성격을 가늠하는 데만 쓰고 추천 문구에 나이 · 연령대를 쓰지 않는다. 장소 선정의 `phrases`에는 관심사를 넣지 않는다(요청에 쓰인 말만).
+- agent 모델은 모르는 칸을 422로 거절하므로(`extra='forbid'`), 필드를 바꿀 때는 core와 agent를 함께 배포한다.
+
+### 여행자 정보 (탑승객 · 투숙객)
+
+결제 확인 화면(FE `/pay/checkout`)의 [탑승객 · 투숙객]에 쓴다. 회원이 본인과 동반자를 미리 등록해 두고, 결제할 때 검색 인원 수만큼 고른다.
+
+| API | 하는 일 |
+| --- | --- |
+| `GET /travelers` | 목록(본인 먼저, 나머지는 등록 순)과 최대 인원 `maxCount` |
+| `POST /travelers` | 등록(201). 여권 정보는 함께 보내도 되고 나중에 넣어도 된다 |
+| `PUT /travelers/{travelerId}` | 기본 정보(본인 여부 · 한글 이름 · 영문 이름 · 생년월일 · 성별 · 국적) 전체 수정. 여권은 그대로 |
+| `PUT /travelers/{travelerId}/passport` | 여권 정보(번호 · 만료일 · 발급 국가) 넣기 · 바꾸기 |
+| `DELETE /travelers/{travelerId}/passport` | 여권 정보 지우기. 이미 없어도 성공 |
+| `DELETE /travelers/{travelerId}` | 여행자 지우기 |
+
+- 여권은 기본 정보와 따로 바꾼다. 응답은 여권번호를 끝 4자리만 보이므로(`*****5678`), 한 요청에 넣으면 FE가 수정할 때마다 번호를 다시 받아야 한다.
+- 영문 이름 · 여권번호 · 국가 코드는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. 영문 이름은 영문 · 공백 · 하이픈만, 여권번호는 영문 · 숫자 6~20자, 국가는 두 글자 코드(ISO 3166-1 alpha-2, JDK 국가 목록과 대조해 `ZZ`처럼 없는 코드는 거절)다. 칸이 틀리면 `COMMON400_1`.
+- 날짜는 한국 날짜로 본다. 생년월일은 1900-01-01부터 오늘까지(`TRAVELER400_1`), 여권은 만료일 당일까지 유효하다(`TRAVELER400_2`). 여행 날짜 기준 남은 유효기간(예: 6개월) 검사는 주문 쪽에서 한다.
+- 여권번호는 `EncryptedStringConverter`(AES-GCM)로 암호화해 넣는다. 여권 세 칸은 함께 있거나 함께 비어 있다(`ck_travelers_passport`). 로그에 남지 않게 여권 요청 · 값 객체의 `toString()`도 번호를 가린다.
+- 본인은 한 명만 둔다(`TRAVELER409_1`). 저장 전에 확인하고, 동시에 두 요청이 통과하면 부분 유니크 인덱스 `uk_travelers_user_self`가 하나를 막아 같은 코드로 바꾼다.
+- 최대 10명(`TRAVELER409_2`). 저장 전에 세기만 해서 동시에 등록하면 한두 명 넘을 수 있다. 남용을 막는 한도라 잠그지 않았다.
+- 남의 여행자는 없는 것으로 본다(`TRAVELER404_1`). 쓰기(등록 · 수정 · 여권)는 탈퇴한 회원이면 `USER401_1`이다.
+- 쓰기(등록 · 수정 · 여권)는 `UserService.lockActiveUser`로 회원 행을 잠근 뒤 탈퇴 여부를 본다. 탈퇴(`UserService.withdraw`)도 같은 행을 먼저 잠근다. 그래서 등록이 먼저면 탈퇴가 기다렸다가 새 여행자까지 지우고, 탈퇴가 먼저면 등록이 기다렸다가 `USER401_1`로 거절된다(탈퇴 뒤에 개인정보가 남지 않는다).
+- `@DynamicUpdate`로 바뀐 열만 UPDATE한다. 기본 정보 수정과 여권 변경이 동시에 와도 한쪽이 읽은 때의 값으로 다른 쪽 변경을 되돌리지 않는다.
+- 탈퇴하면 `UserWithdrawnEvent`를 받아 그 회원의 여행자를 모두 지운다(사용자는 soft delete라 CASCADE가 돌지 않는다).
+- 지우면 행을 지운다(soft delete가 아니다). 주문(checkout)은 예약할 때의 이름 · 여권 값을 자기 행에 복사해 두고 `travelers`를 참조하지 않는다. 주문 쪽을 만들 때 이 규칙을 지킨다.
+- 패스키 재확인은 걸지 않았다. 번호 전체를 내려주지 않고, 결제는 어차피 패스키로 승인한다.
 
 ### 장소 추천 검색 (숙소 위치와 추천 장소 화면)
 
@@ -297,7 +337,7 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 
 | 보내는 것 | 받는 것 |
 | --- | --- |
-| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수 | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
+| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수, 회원 성향(연령대 · 관심사 문구, 있을 때만) | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
 
 - 좌표 · 주소 · 점수 · `LINK_ONLY` 근거(제목 포함) · 카카오 후기는 보내지 않는다.
 - agent(`keep_valid`)와 core(`PlaceLlmSelector.validate`)가 같은 규칙으로 한 번씩 거른다: 보낸 적 없는 key · 묶음, 앞 묶음에서 이미 고른 장소, 묶음 한도 초과, 보낸 적 없는 근거 번호, `phrases`에 없는 구절을 버리고 글자 수를 자른다. 남는 장소가 없으면 실패로 보고 점수 순으로 고른다.
