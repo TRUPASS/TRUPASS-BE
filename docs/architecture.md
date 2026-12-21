@@ -432,7 +432,7 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 
 - 실패하면 성공한 단계를 **역순으로 되돌린다**. 판매자 hold는 release하고, 사용자 결제는 토스 부분 취소로 돌려준다.
 - 자동 되돌리기는 **1회 재시도**까지만 한다. 그래도 실패하면 `NEEDS_MANUAL_REVIEW` 상태로 멈춘다.
-- 주문 진행 상태는 메모리가 아니라 DB(`checkouts`, `checkout_items`, `checkout_steps`, V18)에 저장한다.
+- 주문 진행 상태는 메모리가 아니라 DB(`checkouts`, `checkout_items`, `checkout_steps`, V21)에 저장한다.
 - 멱등키는 `IdempotencyKey.of(checkoutId, merchantId, step)`으로 만든다. COLLECT처럼 판매자가 없는 단계는 `IdempotencyKey.PLATFORM`(`trupass`)을 쓴다.
 
 ### 주문 진행 엔진 (`checkout/service`)
