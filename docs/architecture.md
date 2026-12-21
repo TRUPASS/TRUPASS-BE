@@ -172,7 +172,7 @@ FE ── PUT /users/me/profile {nickname, birthYear, gender, interests, agreeme
 FE ── Authorization: Bearer {accessToken} ──▶ 인증이 필요한 API
 FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되거나 동시에 쓰이면 그 사용자 것 전부 폐기)
                                          수명을 넘겼으면 AUTH401_4 → 다시 로그인
-FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 사용자의 access token 폐기
+FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
 - 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
@@ -227,8 +227,9 @@ JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이
 - 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
 - 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
 - 기다리는 요청은 그동안 DB 커넥션을 쥐고 있다(Hikari 기본 10개). 재발급 트랜잭션은 수 ms라 지금은 문제 되지 않는다. 락 대기 시간 제한은 두지 않았다.
-- 로그아웃(`revoke`)은 아직 락을 쓰지 않는다. 재발급과 로그아웃이 같은 refresh token으로 동시에 오면 재발급이 받은 새 refresh token이 남을 수 있다(후속 과제).
-- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우 포함).
+- 로그아웃(`revoke`)도 같은 토큰 행을 `findByTokenHashForUpdate`로 잠그고, 기준 시각을 잠금 뒤에 읽고, 그 토큰의 세션(`session_id`)에 남은 refresh token을 모두 폐기한다. 재발급이 먼저 잠그면 로그아웃은 재발급이 새 토큰 쌍을 커밋할 때까지 기다렸다가 그 새 refresh token까지 세션째 폐기하고, 그 access token도 기준 시각에 걸린다. 로그아웃이 먼저 잠그면 재발급은 폐기된 토큰을 읽고 재사용 분기(`AUTH401_3`)로 간다. 다른 기기(다른 세션)의 refresh token은 남는다.
+- 세션 식별자가 없는 옛 행이 이미 회전된 상태로 로그아웃에 오면 이어진 토큰을 찾을 수 없어 그 사용자의 refresh token을 모두 폐기한다.
+- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우, 재발급과 로그아웃이 겹치는 경우, 다른 기기 세션 유지 포함).
 
 ### 회원 정보 입력 (가입 2단계)
 
