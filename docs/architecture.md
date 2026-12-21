@@ -246,13 +246,21 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - 칸이 틀리면 `COMMON400_1`이고 `result`에 `{칸: 메시지}`가 담긴다(예: `{"agreements.termsOfService": "필수 약관에 동의해야 합니다."}`).
 - 같은 API로 설정에서 고친다(전체를 다시 보낸다). 같은 값을 다시 보내도 결과가 같고, `profileCompleted`는 처음 저장한 뒤로 계속 true다.
-- 약관은 `user_agreements`에 처음 동의한 시각과 함께 남긴다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
+- 약관은 `user_agreements`에 동의한 시각 · 판(`version`)과 함께 남긴다. 같은 판에 이미 동의했으면 시각을 그대로 둔다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
 - `GET /users/me`와 로그인 응답의 `user`는 같은 형식(`Me`)이고, 위 값과 `agreements`(지금 유지 중인 마케팅 수신 동의 시각 `marketingAgreedAt` 포함), `profileCompleted`를 함께 준다.
 
 ### 약관 동의 이력
 
 - `user_agreements`는 지금 상태, `user_agreement_histories`는 바뀐 기록이다. 동의하거나 거둘 때마다(회원 정보 입력·수정, 탈퇴) 한 줄씩 쌓고 지우거나 고치지 않는다. 같은 값을 다시 보내면 쌓지 않는다.
 - 마케팅(여행 혜택·알림) 수신을 언제 동의하고 언제 거뒀는지 이것으로 증명한다. V4 이전에 받은 동의는 마이그레이션이 첫 기록으로 옮겼다.
+
+### 약관 판(버전)
+
+- 약관마다 지금 판을 `TermsType.currentVersion()`(지금은 모두 `v1`)에 둔다. 약관 내용을 바꾸면 FE 약관 화면과 함께 판을 올린다(코드 변경 · 배포).
+- `user_agreements.version`은 회원이 동의한 판, `user_agreement_histories.version`은 그 줄에서 동의한 판(거둔 줄이면 거둔 동의의 판)이다(V20). V20 전에 받은 동의는 첫 판 `v1`로 채웠다.
+- `GET /users/me`(와 로그인 응답의 `user`)의 `agreements.outdated`는 지금 판이 아닌 판에 동의한 약관, `agreements.reconsentRequired`는 회원 정보 입력을 마친 회원의 필수 약관 중 하나라도 `outdated`면 true다. 선택 약관만 바뀌면 재동의를 강제하지 않는다.
+- 다시 동의하려면 `PUT /users/me/profile`로 그 약관을 true로 보낸다. 지금 판으로 바꾸고 동의 시각을 새로 남기며 이력에 한 줄을 더한다.
+- `GET /terms`(로그인 필요)는 약관마다 필수 여부와 지금 판을 준다.
 
 ### 회원 탈퇴 (`DELETE /users/me`)
 
