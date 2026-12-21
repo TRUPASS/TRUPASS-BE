@@ -89,7 +89,8 @@ class HttpAgentClientTest {
             null,
             null,
             List.of("역 근처"),
-            null);
+            null,
+            new AgentClientReqDTO.TravelerProfile(null, List.of("미식 · 맛집")));
     var outbound =
         new AgentClientReqDTO.FlightLeg(
             "GMP", "KIX", "2026-12-20T07:45", "2026-12-20T09:35", 110L, 0, List.of("NH862"));
@@ -153,6 +154,9 @@ class HttpAgentClientTest {
         .andExpect(jsonPath("$.trip.departure_date").value("2026-12-20"))
         .andExpect(jsonPath("$.trip.budget_krw").doesNotExist())
         .andExpect(jsonPath("$.trip.accommodation_preferences[0]").value("역 근처"))
+        // 회원 성향: 모르는 연령대는 빼고 관심사 문구만 보낸다.
+        .andExpect(jsonPath("$.trip.traveler_profile.interests[0]").value("미식 · 맛집"))
+        .andExpect(jsonPath("$.trip.traveler_profile.age_group").doesNotExist())
         .andExpect(jsonPath("$.flights[0].key").value("F1"))
         .andExpect(jsonPath("$.flights[0].price_krw").value(561960))
         .andExpect(jsonPath("$.flights[0].outbound.from").value("GMP"))

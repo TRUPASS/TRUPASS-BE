@@ -18,6 +18,8 @@ import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO.Requirements;
 import com.trupass.core.domain.trip.exception.TripErrorCode;
+import com.trupass.core.domain.user.dto.UserResDTO;
+import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
@@ -202,6 +204,26 @@ class TripRecommendationServiceTest {
     assertThat(sent.stays())
         .extracting(AgentClientReqDTO.StayCandidate::key)
         .containsExactly("S1", "S2", "S3");
+    // 로컬 확인용 추천은 회원이 없어 성향을 싣지 않는다.
+    assertThat(sent.trip().travelerProfile()).isNull();
+  }
+
+  @Test
+  void 회원_성향은_연령대와_관심사_화면_문구로_바꾸고_비어_있으면_싣지_않는다() {
+    assertThat(
+            TripRecommendationService.toTravelerProfile(
+                new UserResDTO.TravelPreference(
+                    30, List.of(TravelInterest.ARCHITECTURE, TravelInterest.CULTURE))))
+        .isEqualTo(new AgentClientReqDTO.TravelerProfile(30, List.of("건축 · 도시 산책", "문화 · 예술")));
+    assertThat(
+            TripRecommendationService.toTravelerProfile(
+                new UserResDTO.TravelPreference(null, List.of(TravelInterest.FOOD))))
+        .isEqualTo(new AgentClientReqDTO.TravelerProfile(null, List.of("미식 · 맛집")));
+    assertThat(
+            TripRecommendationService.toTravelerProfile(
+                new UserResDTO.TravelPreference(null, List.of())))
+        .isNull();
+    assertThat(TripRecommendationService.toTravelerProfile(null)).isNull();
   }
 
   @Test

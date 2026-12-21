@@ -67,7 +67,8 @@ class AgentPlaceSelectionClientTest {
             new PlaceClientReqDTO.SelectionEvidence(
                 1, "上野の美術館めぐり", "国立西洋美術館はル・コルビュジエの設計", "a.test"),
             new PlaceClientReqDTO.SelectionEvidence(2, "世界遺産", null, "b.test")),
-        3);
+        3,
+        new PlaceClientReqDTO.TravelerProfile(30, List.of("문화 · 예술", "건축 · 도시 산책")));
   }
 
   @Test

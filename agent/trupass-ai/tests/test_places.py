@@ -186,11 +186,19 @@ def test_prompt_mentions_input_is_data_and_no_invented_places():
     assert '지어내지 않는다' in SYSTEM_INSTRUCTION
 
 
+def test_prompt_puts_request_before_profile_and_keeps_phrases_from_request():
+    assert 'traveler_profile' in SYSTEM_INSTRUCTION
+    assert 'request·revision을 따르고' in SYSTEM_INSTRUCTION
+    assert '나이나 연령대를 쓰지 않는다' in SYSTEM_INSTRUCTION
+
+
 def test_core_contract_fixtures_match_agent_models():
     request = json.loads((CORE_FIXTURES / 'agent_place_select_request.json').read_text(encoding='utf-8'))
     parsed = PlaceSelectRequest.model_validate(request)
     assert parsed.groups[1].candidates[1].key == 'P2'
     assert parsed.revision == '1. 조용한 곳 위주로'
+    assert parsed.traveler_profile.age_group == 30
+    assert parsed.traveler_profile.interests == ['문화 · 예술', '건축 · 도시 산책']
 
     response = (CORE_FIXTURES / 'agent_place_select_response.json').read_text(encoding='utf-8')
     assert PlaceSelectResponse.model_validate_json(response).picks[0].name_ko == '국립서양미술관'
