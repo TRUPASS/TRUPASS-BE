@@ -134,8 +134,8 @@ payment/
 | --- | --- | --- |
 | `trip` | `TripService`, `AgentClient` → `HttpAgentClient`(agent `/compose`), `TripErrorCode` | 여행 요청·패키지 후보 엔티티, API |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
-| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 엔티티(V21 · V22) | 토스 실결제 · 원장, 내 여행 목록 |
-| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`, `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Payment 엔티티, client 구현 |
+| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 엔티티(V21 · V22) | 원장 기록, 내 여행 목록 |
+| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | (비어 있음) | 원장 엔티티·service |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
@@ -449,9 +449,19 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 - 같은 실행 안에서 첫 호출이 결과를 모르는 실패(시간 초과 등)였는데 다시 부른 호출이 다른 이유로 실패해도, 결과를 모르는 실패로 적는다.
 - 앞선 실행이 부르고 결과를 적지 못한 단계(시도 수 > 0)를 다시 부를 때 실패하면, 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혔더라도 결과를 모르는 실패로 적는다. 되돌리기가 같은 키로 다시 확인하고, 확인할 수 없으면 `NEEDS_MANUAL_REVIEW`로 멈춘다(승인된 결제를 두고 `COMPENSATED`로 닫지 않는다).
 - HOLD 금액이 주문 항목보다 높거나 통화가 다르면, hold id와 되돌리기 전환을 한 트랜잭션에 적고 결제(COLLECT) 전에 멈춘다(`CHECKOUT409_2`).
-- 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`, 토스는 3단계 전까지 false) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
+- 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`. Mock PG와 토스는 모두 한다) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
 - 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
-- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP), 결제는 Mock PG로 돈다. 토스 실결제 · 원장은 3단계다.
+- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다. 원장은 아직 없다.
+- 주문은 결제한 결제사(`checkouts.payment_provider`)와 같은 설정일 때만 진행 · 재개한다. 다른 결제사는 그 결제를 몰라 "승인되지 않았다"고 답하고, 그러면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정이 다른 주문이 있으면 `CheckoutResumer`가 에러 로그를 남기고, 설정을 되돌리면 이어 간다.
+- 토스 취소(`TossPaymentClient.cancel`): `POST /v1/payments/{paymentKey}/cancel`에 단계와 같은 규칙의 멱등키를 보낸다(토스는 15일 동안 처음 결과를 돌려준다).
+  - 취소 거절은 `PAYMENT422_5`다. 엔진이 `PAYMENT422_1`을 "승인되지 않았다"로 읽어 되돌림 완료로 닫으므로 그 코드를 쓰지 않는다.
+  - 전액 취소인데 이미 전부 취소된 결제면 조회한 결과로 성공 처리한다. 부분 취소인데 이미 전부 취소됐으면 의도보다 많이 돌려준 것이라 거절로 보고 수동 확인으로 멈춘다.
+- 결제 웹훅(`POST /webhooks/payments`, 토스 `PAYMENT_STATUS_CHANGED`): 본문은 결제 키를 알려 주는 신호로만 쓰고 `GET /v1/payments/{paymentKey}`로 다시 조회한 상태를 쓴다. 그래서 본문을 꾸며 보내도 상태를 바꿀 수 없다. 웹훅 서명은 검증하지 않는다.
+  - `PaymentService`가 `PaymentStatusChangedEvent`를 발행하고 `CheckoutPaymentListener`가 받는다(결제 → 주문 의존을 만들지 않는다).
+  - 완료된 주문의 결제가 취소됐으면 우리가 부른 취소가 아니므로 `NEEDS_MANUAL_REVIEW`(실패 코드 `CHECKOUT409_6`)로 돌린다. 예약은 자동으로 취소하지 않는다.
+  - 되돌리는 중이거나 끝난 주문의 취소는 우리가 부른 것이라 그대로 둔다. 앞으로 가는 중인 주문이면 `CHECKOUT409_1`로 답해 토스가 나중에 다시 보내게 한다.
+  - 주문은 결제 키가 아니라 토스가 돌려준 주문번호(`orderId` = `public_id`)로 찾는다. 승인 직후 결제 키를 저장하기 전에 온 취소도 놓치지 않는다.
+  - 토스는 자동결제 승인 때는 웹훅을 보내지 않는다. 승인 결과는 엔진이 결제를 부른 응답으로 안다.
 - Mock PG와 mock-merchant는 상태를 메모리에만 둔다(개발용 한계. 토스 · 실제 판매자는 상태를 그쪽이 가진다).
   - COLLECT가 성공한 뒤 core를 다시 띄우면 그 결제를 취소할 수 없어 되돌리기가 `NEEDS_MANUAL_REVIEW`로 멈춘다.
   - 승인됐지만 결과를 적기 전에 core를 다시 띄우면, 새 Mock PG는 이전 승인과 billing key를 몰라 같은 키 재확인에 거절로 답한다. 그래서 실제로는 승인된 결제를 미승인으로 보고 `COMPENSATED`로 닫을 수 있다.

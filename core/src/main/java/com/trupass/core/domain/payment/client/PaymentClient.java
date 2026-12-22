@@ -17,6 +17,9 @@ public interface PaymentClient {
    */
   boolean supportsCancel();
 
+  /** 결제사 이름(설정값 {@code trupass.clients.payment}와 같다). 주문에 적어 두고, 같은 결제사 설정일 때만 그 주문을 이어 간다. */
+  String provider();
+
   /** 사용자 결제를 승인한다(COLLECT). 주문당 1건이다. */
   PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request);
 

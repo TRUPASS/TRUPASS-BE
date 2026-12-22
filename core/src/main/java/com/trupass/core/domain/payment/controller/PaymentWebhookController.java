@@ -15,8 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * PG 웹훅 수신. 로컬에서는 ngrok/Cloudflare Tunnel로 공인 URL을 만들어 PG 콘솔에 등록한다(README 참고). 서명 검증을 위해 원문 바이트를
- * 그대로 service에 넘긴다.
+ * PG 웹훅 수신. 로컬에서는 ngrok/Cloudflare Tunnel로 공인 URL을 만들어 PG 콘솔에 등록한다(README 참고). 원문 바이트를 그대로 service에
+ * 넘기고, 확인은 client가 한다.
  */
 @RestController
 @RequestMapping("/webhooks")
@@ -29,7 +29,11 @@ public class PaymentWebhookController {
   }
 
   @PostMapping("/payments")
-  @Operation(summary = "결제 웹훅 수신", description = "PaymentClient 구현 전까지는 501(COMMON501)을 돌려준다.")
+  @Operation(
+      summary = "결제 웹훅 수신",
+      description =
+          "토스페이먼츠가 부른다(FE는 쓰지 않는다). 본문은 신호로만 쓰고 결제 상태는 토스에 다시 조회해 정한다. 다루지 않는 이벤트는 200으로 "
+              + "받아 넘긴다. 주문이 진행 중이면 CHECKOUT409_1 로 답해 토스가 나중에 다시 보내게 한다. Mock PG 설정이면 501(COMMON501).")
   public ApiResponse<Void> receivePaymentWebhook(
       @RequestHeader HttpHeaders headers, @RequestBody byte[] body) {
     Map<String, List<String>> rawHeaders = new LinkedHashMap<>();

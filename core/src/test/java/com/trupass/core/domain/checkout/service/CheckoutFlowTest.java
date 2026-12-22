@@ -26,6 +26,7 @@ import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.event.PaymentStatusChangedEvent;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
@@ -49,6 +50,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -105,6 +107,7 @@ class CheckoutFlowTest {
   @Autowired FakeMerchant merchant;
   @Autowired MutableClock clock;
   @Autowired JdbcTemplate jdbc;
+  @Autowired ApplicationEventPublisher publisher;
 
   @MockitoSpyBean PaymentClient paymentClient;
 
@@ -470,6 +473,101 @@ class CheckoutFlowTest {
         .isEqualTo("NEEDS_MANUAL_REVIEW");
     assertThat(stepStatus(done, "COLLECT", "trupass")).isEqualTo("COMPENSATION_FAILED");
     assertThat(merchant.calls()).containsExactly("HOLD A", "RELEASE A");
+  }
+
+  // ---------------------------------------------------------------- 결제사 웹훅
+
+  @Test
+  void 완료된_주문의_결제가_밖에서_취소되면_수동_확인으로_돌린다() {
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+    CheckoutView completed = awaitEnd(id);
+    assertThat(completed.status()).isEqualTo("COMPLETED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.APPROVED);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.PARTIALLY_CANCELLED);
+    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+
+    CheckoutView flagged = checkoutService.get(userId, id);
+    assertThat(flagged.status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(flagged.failureCode())
+        .isEqualTo(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode());
+    assertThat(flagged.finishedAt()).isEqualTo(completed.finishedAt());
+    assertThat(merchant.calls()).as("예약을 자동으로 취소하지 않는다").doesNotContain("CANCEL A", "CANCEL B");
+  }
+
+  @Test
+  void 우리가_되돌린_결제의_취소_웹훅은_주문을_바꾸지_않는다() {
+    merchant.fail(Op.PAY, "A", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    CheckoutView compensated = awaitEnd(id);
+    assertThat(compensated.status()).isEqualTo("COMPENSATED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+
+    assertThat(checkoutService.get(userId, id)).isEqualTo(compensated);
+  }
+
+  @Test
+  void 결제_키를_저장하기_전에_온_취소_웹훅도_놓치지_않고_나중에_다시_받는다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    String publicId = created.checkout().getPublicId();
+
+    // PG는 승인했지만 COLLECT의 결제 키를 아직 적지 못했다.
+    assertError(
+        () -> publisher.publishEvent(cancelled(publicId, "pay_early")),
+        CheckoutErrorCode.INVALID_STATUS);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void 모르는_주문이나_그_주문의_결제가_아닌_취소_웹훅은_무시한다() {
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+
+    publisher.publishEvent(cancelled("co_unknown", "pay_unknown"));
+    publisher.publishEvent(cancelled(store.load(id).checkout().getPublicId(), "pay_other"));
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  @Test
+  void 다른_결제사로_결제한_주문은_이어_가지_않고_설정을_되돌리면_이어_간다() {
+    Long id =
+        store
+            .create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant())
+            .checkout()
+            .getId();
+    doReturn("toss").when(paymentClient).provider();
+
+    assertThat(store.resumable(clock.instant())).doesNotContain(id);
+    assertThat(store.runningOnOtherProvider()).isPositive();
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
+    assertThat(merchant.calls()).isEmpty();
+
+    doReturn("mock").when(paymentClient).provider();
+    assertThat(store.resumable(clock.instant())).contains(id);
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  private PaymentStatusChangedEvent cancelled(String publicId, String paymentId) {
+    return new PaymentStatusChangedEvent(
+        publicId, paymentId, PaymentStatusChangedEvent.Status.CANCELLED, clock.instant());
+  }
+
+  private void publishPayment(Long checkoutId, PaymentStatusChangedEvent.Status status) {
+    CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+    publisher.publishEvent(
+        new PaymentStatusChangedEvent(
+            snapshot.checkout().getPublicId(),
+            snapshot.step(CheckoutStepType.COLLECT, null).getExternalId(),
+            status,
+            clock.instant()));
   }
 
   // ---------------------------------------------------------------- 입력 · 권한

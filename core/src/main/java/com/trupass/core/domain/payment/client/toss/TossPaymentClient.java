@@ -10,10 +10,17 @@ import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -22,6 +29,9 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 토스페이먼츠 자동결제(빌링). API 개별 연동 키의 시크릿 키를 {@code Basic base64(secretKey + ":")}로 보낸다.
@@ -30,6 +40,8 @@ import org.springframework.web.client.RestClientResponseException;
  *   <li>빌링키 발급: {@code POST /v1/billing/authorizations/issue}
  *   <li>자동결제 승인: {@code POST /v1/billing/{billingKey}}
  *   <li>빌링키 삭제: {@code DELETE /v1/billing/{billingKey}}
+ *   <li>결제 취소(전체 · 부분): {@code POST /v1/payments/{paymentKey}/cancel}
+ *   <li>결제 조회: {@code GET /v1/payments/{paymentKey}} (웹훅 확인에 쓴다)
  * </ul>
  *
  * <p>테스트 키({@code test_sk_})만 받고, 다른 키면 애플리케이션이 뜨지 않는다. 라이브 자동결제는 토스 추가 심사·계약이 필요하다. 빌링키는 로그에 남기지
@@ -38,6 +50,27 @@ import org.springframework.web.client.RestClientResponseException;
 public class TossPaymentClient implements PaymentClient {
   private static final String TEST_KEY_PREFIX = "test_sk_";
   private static final String ALREADY_REMOVED_BILLING_KEY = "ALREADY_REMOVED_BILLING_KEY";
+  private static final String ALREADY_CANCELED_PAYMENT = "ALREADY_CANCELED_PAYMENT";
+  private static final String NOT_FOUND_PAYMENT = "NOT_FOUND_PAYMENT";
+
+  /** 취소할 수 있는 금액을 넘었거나 취소 가능 금액과 맞지 않다는 토스 에러. */
+  private static final Set<String> CANCEL_AMOUNT_ERRORS =
+      Set.of("NOT_CANCELABLE_AMOUNT", "EXCEED_CANCEL_LIMIT", "NOT_MATCHES_REFUNDABLE_AMOUNT");
+
+  /** 잠시 뒤 같은 키로 다시 부르면 되는 토스 에러(앞 요청 처리 중 · 연속 요청 제한). */
+  private static final Set<String> CANCEL_RETRYABLE_ERRORS =
+      Set.of("IDEMPOTENT_REQUEST_PROCESSING", "FORBIDDEN_CONSECUTIVE_REQUEST");
+
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final String STATUS_CANCELED = "CANCELED";
+  private static final String STATUS_PARTIAL_CANCELED = "PARTIAL_CANCELED";
+
+  /** 카드 · 계좌이체 등 결제 상태가 바뀔 때 토스가 보내는 웹훅 이벤트. */
+  private static final String PAYMENT_STATUS_CHANGED = "PAYMENT_STATUS_CHANGED";
+
+  private static final Pattern PAYMENT_KEY = Pattern.compile("[A-Za-z0-9_=-]{1,200}");
+
+  private static final JsonMapper WEBHOOK_JSON = JsonMapper.builder().build();
   private static final Logger log = LoggerFactory.getLogger(TossPaymentClient.class);
 
   /** 토스 카드사 코드 → 이름. https://docs.tosspayments.com/codes/org-codes */
@@ -99,10 +132,14 @@ public class TossPaymentClient implements PaymentClient {
         + Base64.getEncoder().encodeToString((secretKey + ":").getBytes(StandardCharsets.UTF_8));
   }
 
-  /** 결제 취소는 아직 구현 전이다(AI 결제 3단계). 구현하면 true로 바꾼다. */
   @Override
   public boolean supportsCancel() {
-    return false;
+    return true;
+  }
+
+  @Override
+  public String provider() {
+    return "toss";
   }
 
   @Override
@@ -204,14 +241,181 @@ public class TossPaymentClient implements PaymentClient {
     throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 결제창 결제 승인");
   }
 
+  /**
+   * 전체 또는 부분 취소. 토스는 같은 멱등 키(15일 유효)면 처음 결과를 돌려준다.
+   *
+   * <p>전액 취소 요청인데 이미 전부 취소된 결제면(다른 키 · 토스 콘솔로 취소) 돈은 이미 돌아갔으므로 조회한 결과를 돌려준다. 부분 취소 요청이면 의도한 금액보다 많이
+   * 돌려준 것이라 {@code PAYMENT422_5}로 알린다(되돌리기는 수동 확인으로 멈춘다).
+   *
+   * @throws GeneralException 결제가 없으면 {@code PAYMENT404_1}, 취소 가능 금액을 넘으면 {@code PAYMENT422_2}, 원화가
+   *     아니면 {@code PAYMENT422_4}, 그 밖의 거절은 {@code PAYMENT422_5}, 토스 오류는 {@code PAYMENT502_1}, 시간
+   *     초과는 {@code PAYMENT504_1}
+   */
   @Override
   public PaymentClientResDTO.Cancellation cancel(PaymentClientReqDTO.Cancel request) {
-    throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 전체/부분 취소");
+    requireConfigured();
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("cancelReason", request.reason());
+    if (request.isPartial()) {
+      if (!Money.KRW.equals(request.cancelAmount().currency())) {
+        throw new GeneralException(PaymentErrorCode.CANCEL_CURRENCY_MISMATCH);
+      }
+      body.put("cancelAmount", request.cancelAmount().amount());
+    }
+    Payment payment;
+    try {
+      payment =
+          restClient
+              .post()
+              .uri("/v1/payments/{paymentKey}/cancel", request.paymentId())
+              .contentType(MediaType.APPLICATION_JSON)
+              .header(IdempotencyKey.HEADER, request.idempotencyKey().value())
+              .body(body)
+              .retrieve()
+              .body(Payment.class);
+    } catch (RestClientResponseException e) {
+      String code = errorCode(e);
+      int status = e.getStatusCode().value();
+      log.warn("toss cancel failed: status={} code={}", status, code);
+      if (ALREADY_CANCELED_PAYMENT.equals(code) && !request.isPartial()) {
+        Payment current = lookup(request.paymentId());
+        if (STATUS_CANCELED.equals(current.status())) {
+          return new PaymentClientResDTO.Cancellation(
+              current.paymentKey(),
+              Money.krw(current.totalAmount()),
+              Money.krw(0),
+              lastCancelAt(current));
+        }
+      }
+      throw new GeneralException(cancelError(code, e));
+    } catch (ResourceAccessException e) {
+      throw pgFailure("cancel", PaymentErrorCode.PG_TIMEOUT, e);
+    } catch (RestClientException e) {
+      throw pgFailure("cancel", PaymentErrorCode.PG_UNAVAILABLE, e);
+    }
+    boolean cancelled =
+        payment != null
+            && (STATUS_CANCELED.equals(payment.status())
+                || STATUS_PARTIAL_CANCELED.equals(payment.status()))
+            && payment.balanceAmount() != null
+            && payment.cancels() != null
+            && !payment.cancels().isEmpty();
+    if (!cancelled) {
+      log.warn("toss cancel not applied: status={}", payment == null ? null : payment.status());
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
+    Cancel last = payment.cancels().getLast();
+    return new PaymentClientResDTO.Cancellation(
+        payment.paymentKey(),
+        Money.krw(last.cancelAmount()),
+        Money.krw(payment.balanceAmount()),
+        lastCancelAt(payment));
   }
 
+  private static PaymentErrorCode cancelError(String code, RestClientResponseException e) {
+    int status = e.getStatusCode().value();
+    if (NOT_FOUND_PAYMENT.equals(code) || status == HttpStatus.NOT_FOUND.value()) {
+      return PaymentErrorCode.PAYMENT_NOT_FOUND;
+    }
+    // 본문이 없거나 토스 형식이 아니면 code가 null이다(Set.of의 contains는 null에 NPE를 던진다).
+    if (code != null && CANCEL_AMOUNT_ERRORS.contains(code)) {
+      return PaymentErrorCode.CANCEL_AMOUNT_EXCEEDED;
+    }
+    if ((code != null && CANCEL_RETRYABLE_ERRORS.contains(code))
+        || status == HttpStatus.UNAUTHORIZED.value()
+        || status == HttpStatus.CONFLICT.value()
+        || status == HttpStatus.TOO_MANY_REQUESTS.value()
+        || e.getStatusCode().is5xxServerError()) {
+      return PaymentErrorCode.PG_UNAVAILABLE;
+    }
+    // PAYMENT_REJECTED를 쓰지 않는다. 주문 엔진은 그 코드를 "결제가 승인되지 않았다"로 읽어 되돌림 완료로 닫는다.
+    return PaymentErrorCode.CANCEL_REJECTED;
+  }
+
+  /**
+   * 결제 상태 변경 웹훅. 본문은 결제 키를 알려 주는 신호로만 쓰고, 상태는 토스에 다시 조회해 정한다. 그래서 본문을 꾸며 보내도 상태를 바꿀 수 없다. 웹훅
+   * 서명({@code tosspayments-webhook-signature})은 검증하지 않는다.
+   *
+   * @return 결제 상태 변경이 아니거나, 결제 키가 없거나, 토스에 없는 결제면 {@code UNKNOWN}(무시한다)
+   */
   @Override
   public PaymentClientResDTO.WebhookEvent parseWebhook(PaymentClientReqDTO.Webhook webhook) {
-    throw new UnsupportedOperationException("토스페이먼츠 연동 예정: 웹훅 해석");
+    requireConfigured();
+    JsonNode root;
+    try {
+      root = WEBHOOK_JSON.readTree(webhook.body());
+    } catch (JacksonException e) {
+      log.warn("toss webhook body is not JSON");
+      return unknown(null);
+    }
+    String eventType = root.path("eventType").asString("");
+    String paymentKey = root.path("data").path("paymentKey").asString("");
+    // 결제 키는 인증 없이 받은 값이고 조회 경로에 들어간다. 키 모양이 아니면 조회하지 않는다.
+    if (!PAYMENT_STATUS_CHANGED.equals(eventType) || !PAYMENT_KEY.matcher(paymentKey).matches()) {
+      log.info("toss webhook ignored");
+      return unknown(null);
+    }
+    Payment payment;
+    try {
+      payment = lookup(paymentKey);
+    } catch (GeneralException e) {
+      if (e.getErrorCode() == PaymentErrorCode.PAYMENT_NOT_FOUND) {
+        log.warn("toss webhook for unknown payment ignored");
+        return unknown(paymentKey);
+      }
+      throw e;
+    }
+    PaymentClientResDTO.WebhookEventType type =
+        switch (payment.status()) {
+          case "DONE" -> PaymentClientResDTO.WebhookEventType.APPROVED;
+          case STATUS_CANCELED -> PaymentClientResDTO.WebhookEventType.CANCELLED;
+          case STATUS_PARTIAL_CANCELED -> PaymentClientResDTO.WebhookEventType.PARTIALLY_CANCELLED;
+          case "ABORTED", "EXPIRED" -> PaymentClientResDTO.WebhookEventType.FAILED;
+          default -> PaymentClientResDTO.WebhookEventType.UNKNOWN;
+        };
+    return new PaymentClientResDTO.WebhookEvent(
+        payment.orderId(),
+        payment.paymentKey(),
+        type,
+        occurredAt(root.path("createdAt").asString("")));
+  }
+
+  private static PaymentClientResDTO.WebhookEvent unknown(String paymentKey) {
+    return new PaymentClientResDTO.WebhookEvent(
+        null, paymentKey, PaymentClientResDTO.WebhookEventType.UNKNOWN, Instant.now());
+  }
+
+  /** 웹훅 {@code createdAt}(예: {@code 2026-11-30T10:20:00.000000}, 시간대 표기 없는 한국 시간). 읽지 못하면 지금. */
+  private static Instant occurredAt(String createdAt) {
+    try {
+      return LocalDateTime.parse(createdAt).atZone(SEOUL).toInstant();
+    } catch (DateTimeParseException e) {
+      return Instant.now();
+    }
+  }
+
+  /** 결제 조회. 없으면 {@code PAYMENT404_1}. */
+  private Payment lookup(String paymentKey) {
+    Payment payment =
+        call(
+            "getPayment",
+            PaymentErrorCode.PAYMENT_NOT_FOUND,
+            () ->
+                restClient
+                    .get()
+                    .uri("/v1/payments/{paymentKey}", paymentKey)
+                    .retrieve()
+                    .body(Payment.class));
+    if (payment == null || payment.paymentKey() == null || payment.status() == null) {
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
+    return payment;
+  }
+
+  private static Instant lastCancelAt(Payment payment) {
+    return payment.cancels() == null || payment.cancels().isEmpty()
+        ? Instant.now()
+        : parseInstant(payment.cancels().getLast().canceledAt());
   }
 
   private void requireConfigured() {
@@ -223,6 +427,7 @@ public class TossPaymentClient implements PaymentClient {
   /**
    * 토스 응답 에러를 우리 에러 코드로 바꾼다. 4xx는 카드·요청 거절({@code rejected}), 단 401·403은 키 설정 문제라 PG 오류로 본다. 5xx는
    * PG 오류, 연결·읽기 시간 초과는 PG_TIMEOUT이다. 409는 같은 멱등 키의 첫 요청이 아직 처리 중이라는 뜻이라 다시 시도할 수 있는 PG 오류로 본다.
+   * 429(요청이 많다)도 처리하지 않았다는 뜻일 뿐 거절이 아니라 PG 오류다.
    *
    * <p>원래 예외는 원인(cause)으로 붙이지 않는다. 자동결제·삭제는 빌링키가 요청 URL에 들어가고, RestClient 예외 메시지에는 그 URL이 그대로 남는다.
    * 5xx 에러는 전역 예외 처리에서 원인까지 로그에 찍히므로, 상태·토스 에러 코드·예외 종류만 따로 남긴다.
@@ -233,7 +438,11 @@ public class TossPaymentClient implements PaymentClient {
     } catch (RestClientResponseException e) {
       int status = e.getStatusCode().value();
       log.warn("toss {} failed: status={} code={}", operation, status, errorCode(e));
-      if (status == 401 || status == 403 || status == 409 || e.getStatusCode().is5xxServerError()) {
+      if (status == 401
+          || status == 403
+          || status == 409
+          || status == 429
+          || e.getStatusCode().is5xxServerError()) {
         throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
       }
       throw new GeneralException(rejected);
@@ -299,9 +508,24 @@ public class TossPaymentClient implements PaymentClient {
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Card(String issuerCode, String number, String cardType, String ownerType) {}
 
+  /**
+   * 토스 결제 객체에서 쓰는 칸만.
+   *
+   * @param balanceAmount 취소할 수 있는 남은 금액. 취소 응답에서만 쓰므로 없어도 승인 · 조회는 읽는다
+   * @param cancels 취소 기록(취소하지 않았으면 null). 마지막이 가장 최근 취소다
+   */
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Payment(
-      String paymentKey, String orderId, String status, long totalAmount, String approvedAt) {}
+      String paymentKey,
+      String orderId,
+      String status,
+      long totalAmount,
+      Long balanceAmount,
+      String approvedAt,
+      List<Cancel> cancels) {}
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record Cancel(long cancelAmount, String canceledAt) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record TossError(String code, String message) {}

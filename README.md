@@ -299,6 +299,8 @@ cloudflared tunnel --url http://localhost:8080
 
 터널 URL은 실행할 때마다 바뀌므로 PG 콘솔도 다시 등록해야 한다. 테스트 키로만 쓴다.
 
+토스 콘솔에서는 `PAYMENT_STATUS_CHANGED` 이벤트를 고른다. core는 `TRUPASS_CLIENTS_PAYMENT=toss`로 띄운다(Mock PG면 501). 받은 웹훅은 토스에 다시 조회해 확인하므로 서명 키 설정은 없다.
+
 ## 유료 검색 공급사 · 환율 · 여행 정보 (운영)
 
 **키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.

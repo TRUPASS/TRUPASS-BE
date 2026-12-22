@@ -48,6 +48,11 @@ class CheckoutResumer {
       fixedDelayString = "${trupass.checkout.resume-interval:30s}",
       initialDelayString = "${trupass.checkout.resume-interval:30s}")
   void resume() {
+    long stranded = store.runningOnOtherProvider();
+    if (stranded > 0) {
+      // 결제 결과는 결제한 결제사만 안다. 다른 결제사로 이어 가면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정을 되돌리면 이어 간다.
+      log.error("checkouts not resumed: paid with another payment client, pending={}", stranded);
+    }
     List<Long> ids = store.resumable(clock.instant());
     if (ids.isEmpty()) {
       return;

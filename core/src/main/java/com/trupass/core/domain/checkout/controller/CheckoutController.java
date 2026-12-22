@@ -80,7 +80,8 @@ public class CheckoutController {
       description =
           "결제 진행 화면이 승인 뒤 다시 읽는다(1~2초 간격 권장). status 가 IN_PROGRESS · COMPENSATING 이면 진행 중, COMPLETED 면 "
               + "예약 완료, COMPENSATED 면 실패해 모두 되돌렸고(failureCode 에 원인), NEEDS_MANUAL_REVIEW 면 자동으로 되돌리지 못해 "
-              + "운영자가 확인한다. steps 는 판매자별 단계(HOLD · COLLECT · PAY · CONFIRM)다. 내 주문이 아니면 CHECKOUT404_1.")
+              + "운영자가 확인한다. steps 는 판매자별 단계(HOLD · COLLECT · PAY · CONFIRM)다. COMPLETED 뒤에도 결제가 결제사에서 "
+              + "취소되면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT409_6)로 바뀔 수 있으니, 예약 화면을 열 때 다시 읽는다. 내 주문이 아니면 CHECKOUT404_1.")
   public ApiResponse<CheckoutResDTO.CheckoutProgress> progress(
       @LoginUserId Long userId, @PathVariable Long checkoutId) {
     return ApiResponse.onSuccess(checkoutService.progress(userId, checkoutId));

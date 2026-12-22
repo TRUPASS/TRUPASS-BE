@@ -23,7 +23,13 @@ public final class PaymentClientResDTO {
     UNKNOWN
   }
 
-  public record WebhookEvent(String paymentId, WebhookEventType type, Instant occurredAt) {}
+  /**
+   * PG 웹훅에서 읽은 결제 상태 변경.
+   *
+   * @param checkoutId 승인할 때 보낸 주문번호. PG가 돌려준 값이라, 결제 키를 아직 저장하지 못한 주문도 찾을 수 있다. 모르면 null
+   */
+  public record WebhookEvent(
+      String checkoutId, String paymentId, WebhookEventType type, Instant occurredAt) {}
 
   public enum CardType {
     CREDIT,
