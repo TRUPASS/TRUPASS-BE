@@ -18,6 +18,8 @@ public enum CheckoutErrorCode implements BaseErrorCode {
   ALREADY_RUNNING(HttpStatus.CONFLICT, "CHECKOUT409_3", "진행 중인 주문이 있습니다. 끝난 뒤 다시 시도해 주세요."),
   /** 판매자 견적의 유효시간이 지나 승인할 수 없다. 주문을 다시 만들어(다시 견적을 받아) 승인한다. */
   QUOTE_EXPIRED(HttpStatus.CONFLICT, "CHECKOUT409_4", "견적 유효시간이 지났습니다. 주문을 다시 만들어 주세요."),
+  /** 완료된 주문의 결제가 우리 밖(결제사 화면 등)에서 취소됐다. 응답이 아니라 주문의 실패 코드로 남는다. */
+  PAYMENT_CANCELLED_OUTSIDE(HttpStatus.CONFLICT, "CHECKOUT409_6", "결제가 결제사에서 취소돼 운영자가 확인하고 있습니다."),
   /** 초안을 만든 뒤 결제 권한이 바뀌었다(폐기하고 새로 등록). 새 권한으로 주문을 다시 만든다. */
   MANDATE_CHANGED(HttpStatus.CONFLICT, "CHECKOUT409_5", "결제 권한이 바뀌었습니다. 주문을 다시 만들어 주세요."),
   PAYMENT_CANCEL_UNSUPPORTED(

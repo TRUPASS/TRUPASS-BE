@@ -26,6 +26,7 @@ import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.event.PaymentStatusChangedEvent;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
@@ -49,6 +50,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -105,6 +107,7 @@ class CheckoutFlowTest {
   @Autowired FakeMerchant merchant;
   @Autowired MutableClock clock;
   @Autowired JdbcTemplate jdbc;
+  @Autowired ApplicationEventPublisher publisher;
 
   @MockitoSpyBean PaymentClient paymentClient;
 
@@ -470,6 +473,67 @@ class CheckoutFlowTest {
         .isEqualTo("NEEDS_MANUAL_REVIEW");
     assertThat(stepStatus(done, "COLLECT", "trupass")).isEqualTo("COMPENSATION_FAILED");
     assertThat(merchant.calls()).containsExactly("HOLD A", "RELEASE A");
+  }
+
+  // ---------------------------------------------------------------- 결제사 웹훅
+
+  @Test
+  void 완료된_주문의_결제가_밖에서_취소되면_수동_확인으로_돌린다() {
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+    CheckoutView completed = awaitEnd(id);
+    assertThat(completed.status()).isEqualTo("COMPLETED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.APPROVED);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.PARTIALLY_CANCELLED);
+    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+
+    CheckoutView flagged = checkoutService.get(userId, id);
+    assertThat(flagged.status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(flagged.failureCode())
+        .isEqualTo(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode());
+    assertThat(flagged.finishedAt()).isEqualTo(completed.finishedAt());
+    assertThat(merchant.calls()).as("예약을 자동으로 취소하지 않는다").doesNotContain("CANCEL A", "CANCEL B");
+  }
+
+  @Test
+  void 우리가_되돌린_결제의_취소_웹훅은_주문을_바꾸지_않는다() {
+    merchant.fail(Op.PAY, "A", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    CheckoutView compensated = awaitEnd(id);
+    assertThat(compensated.status()).isEqualTo("COMPENSATED");
+
+    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+
+    assertThat(checkoutService.get(userId, id)).isEqualTo(compensated);
+  }
+
+  @Test
+  void 진행_중인_주문의_취소_웹훅은_나중에_다시_받고_모르는_결제는_무시한다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    CheckoutStore.Lease lease =
+        store.claim(id, clock.instant(), clock.instant().plusSeconds(60)).orElseThrow();
+    String paymentId = "pay_" + UUID.randomUUID();
+    store.succeeded(
+        lease, created.step(CheckoutStepType.COLLECT, null).getId(), paymentId, clock.instant());
+
+    assertError(
+        () -> publisher.publishEvent(cancelled(paymentId)), CheckoutErrorCode.INVALID_STATUS);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
+    publisher.publishEvent(cancelled("pay_unknown"));
+  }
+
+  private PaymentStatusChangedEvent cancelled(String paymentId) {
+    return new PaymentStatusChangedEvent(
+        paymentId, PaymentStatusChangedEvent.Status.CANCELLED, clock.instant());
+  }
+
+  private void publishPayment(Long checkoutId, PaymentStatusChangedEvent.Status status) {
+    String paymentId = store.load(checkoutId).step(CheckoutStepType.COLLECT, null).getExternalId();
+    publisher.publishEvent(new PaymentStatusChangedEvent(paymentId, status, clock.instant()));
   }
 
   // ---------------------------------------------------------------- 입력 · 권한

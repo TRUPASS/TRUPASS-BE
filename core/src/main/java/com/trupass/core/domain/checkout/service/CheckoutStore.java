@@ -302,6 +302,35 @@ class CheckoutStore {
     return snapshot(checkout);
   }
 
+  /**
+   * 결제사에서 결제가 취소됐다. 완료된 주문이면 우리가 부른 취소가 아니므로(되돌리기는 완료된 주문에 하지 않는다) 수동 확인으로 돌린다. 되돌리는 중이거나 끝난 주문의
+   * 취소는 우리가 부른 것이라 그대로 둔다. 여러 번 불러도 결과가 같다.
+   *
+   * @return 수동 확인으로 돌린 주문. 바꾼 것이 없으면 비어 있다
+   * @throws GeneralException 아직 앞으로 가는 중이면 {@code CHECKOUT409_1}. 실행자가 맡고 있어 여기서 바꾸지 않는다(끝난 뒤 다시
+   *     본다)
+   */
+  @Transactional
+  Optional<Long> paymentCancelledOutside(String paymentId, Instant now) {
+    Long checkoutId =
+        stepRepository
+            .findFirstByTypeAndExternalId(CheckoutStepType.COLLECT, paymentId)
+            .map(CheckoutStep::getCheckoutId)
+            .orElse(null);
+    if (checkoutId == null) {
+      return Optional.empty();
+    }
+    Checkout checkout = checkoutRepository.findByIdForUpdate(checkoutId).orElseThrow();
+    if (checkout.getStatus() == CheckoutStatus.IN_PROGRESS) {
+      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
+    }
+    if (checkout.getStatus() != CheckoutStatus.COMPLETED) {
+      return Optional.empty();
+    }
+    checkout.paymentCancelledOutside(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode(), now);
+    return Optional.of(checkoutId);
+  }
+
   /** 이번 달(한국 시간) 승인한 주문 금액의 합. 결제 권한 월 한도에 쓴다. */
   @Transactional(readOnly = true)
   long usedThisMonth(Long userId, Instant now) {

@@ -36,12 +36,12 @@ public class PaymentChargeService {
     this.paymentClient = paymentClient;
   }
 
-  /** 승인된 결제. */
   /** 설정된 결제사가 결제 취소를 지원하는가({@link PaymentClient#supportsCancel}). */
   public boolean supportsCancel() {
     return paymentClient.supportsCancel();
   }
 
+  /** 승인된 결제. */
   public record Charged(String paymentId, Money amount, Instant approvedAt) {}
 
   /** 취소 결과. {@code remaining}은 아직 취소하지 않은 금액이다. */

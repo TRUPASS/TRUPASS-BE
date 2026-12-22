@@ -162,6 +162,16 @@ public class Checkout {
     this.finishedAt = now;
   }
 
+  /** 완료된 뒤 결제가 우리 밖에서 취소됐다. 예약은 남아 있으니 사람이 확인한다. 끝난 시각은 그대로 둔다. */
+  public void paymentCancelledOutside(String failureCode, Instant now) {
+    if (status != CheckoutStatus.COMPLETED) {
+      throw new IllegalStateException("checkout " + id + " is " + status);
+    }
+    this.status = CheckoutStatus.NEEDS_MANUAL_REVIEW;
+    this.failureCode = failureCode;
+    this.updatedAt = now;
+  }
+
   public void touch(Instant now) {
     this.updatedAt = now;
   }
