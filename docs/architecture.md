@@ -445,12 +445,17 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
   3. 잡아 둔 자리: 해제한다. 잡았는지 모르면 HOLD의 키로 다시 물어 hold id를 얻는다. 해제 실패는 돈이 걸리지 않고 판매자가 만료 시각에 풀어 주므로 수동 확인으로 보내지 않는다.
   - 각각 1회 재시도. 돈이 돌아오지 않은 곳이 남으면 `NEEDS_MANUAL_REVIEW`, 아니면 `COMPENSATED`.
 - 실행자 하나만 진행한다: `checkouts.lease_until`을 조건부 UPDATE로 잡고(`claim`), 단계마다 늘린다(`trupass.checkout.lease`, 2분). 서버가 꺼져 lease가 끝난 주문은 `CheckoutResumer`가 시작할 때와 30초마다(`trupass.checkout.resume-interval`) 이어서 진행한다. 같은 키로 다시 부르므로 판매자 · PG에 두 번 처리되지 않는다.
-- 펜싱: `claim`은 실행자 토큰(`checkouts.lease_owner`)도 새로 남긴다. 단계 시도 · 성공 · 실패, 되돌리기 전환 · 결과, 주문 종료는 모두 주문 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 토큰이 같을 때만 적고, lease 연장 · 해제도 토큰이 같을 때만 바꾼다. 호출이 lease보다 오래 걸려 다른 실행자가 넘겨받으면, 돌아온 이전 실행자는 `LeaseLostException`으로 기록 · 보상 · 다음 호출 없이 멈춘다. 외부 호출은 늘 시도 기록 뒤에 하므로 토큰을 잃은 실행자는 판매자 · PG를 새로 부르지 못한다.
+- 펜싱: `claim`은 실행자 토큰(`checkouts.lease_owner`)도 새로 남긴다. 단계 시도 · 성공 · 실패, 되돌리기 전환 · 결과, 주문 종료는 모두 주문 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 토큰이 같을 때만 적고, lease 연장 · 해제도 토큰이 같을 때만 바꾼다. 호출이 lease보다 오래 걸려 다른 실행자가 넘겨받으면, 돌아온 이전 실행자는 `LeaseLostException`으로 기록 · 보상 없이 멈춘다. 보장하는 것은 DB 기록이다. 외부 호출은 시도 기록(토큰 확인) 뒤에 하고, 기록 없이 이어서 부르는 호출(같은 키 재시도, 확정 뒤 취소, 해제)도 직전에 토큰을 확인한다(`requireOwner`). 그래도 이미 나간 호출이나 확인 직후 넘겨받힌 경우의 호출은 상대에게 닿을 수 있으므로, 그 중복은 멱등키로 상대가 한 번만 처리하는 데 맡긴다.
+- 같은 실행 안에서 첫 호출이 결과를 모르는 실패(시간 초과 등)였는데 다시 부른 호출이 다른 이유로 실패해도, 결과를 모르는 실패로 적는다.
 - 앞선 실행이 부르고 결과를 적지 못한 단계(시도 수 > 0)를 다시 부를 때 실패하면, 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혔더라도 결과를 모르는 실패로 적는다. 되돌리기가 같은 키로 다시 확인하고, 확인할 수 없으면 `NEEDS_MANUAL_REVIEW`로 멈춘다(승인된 결제를 두고 `COMPENSATED`로 닫지 않는다).
 - HOLD 금액이 주문 항목보다 높거나 통화가 다르면, hold id와 되돌리기 전환을 한 트랜잭션에 적고 결제(COLLECT) 전에 멈춘다(`CHECKOUT409_2`).
 - 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`, 토스는 3단계 전까지 false) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
 - 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
 - 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP), 결제는 Mock PG로 돈다. 토스 실결제 · 원장은 3단계다.
+- Mock PG와 mock-merchant는 상태를 메모리에만 둔다(개발용 한계. 토스 · 실제 판매자는 상태를 그쪽이 가진다).
+  - COLLECT가 성공한 뒤 core를 다시 띄우면 그 결제를 취소할 수 없어 되돌리기가 `NEEDS_MANUAL_REVIEW`로 멈춘다.
+  - 승인됐지만 결과를 적기 전에 core를 다시 띄우면, 새 Mock PG는 이전 승인과 billing key를 몰라 같은 키 재확인에 거절로 답한다. 그래서 실제로는 승인된 결제를 미승인으로 보고 `COMPENSATED`로 닫을 수 있다.
+  - mock-merchant를 다시 띄우면 예약을 잃는다. core는 DB에 성공으로 적힌 단계를 판매자에게 다시 확인하지 않는다.
 
 ### 주문 공개 API (`checkout/controller`)
 
@@ -469,7 +474,6 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태).
 
 회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
-- Mock PG는 승인 · 잔액을 메모리에만 둔다. COLLECT가 성공한 뒤 서버를 다시 띄우면 그 결제를 취소할 수 없어 되돌리기가 `NEEDS_MANUAL_REVIEW`로 멈춘다(개발용 한계. 토스는 결제 상태를 결제사가 가진다).
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

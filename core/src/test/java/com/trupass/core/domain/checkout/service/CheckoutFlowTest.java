@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -350,6 +351,53 @@ class CheckoutFlowTest {
         .as("넘겨받은 실행자만 끝까지 가고, 첫 실행자는 해제 · 취소를 부르지 않는다")
         .containsExactly("HOLD A", "HOLD A", "HOLD B", "PAY A", "PAY B", "CONFIRM A", "CONFIRM B");
     verify(paymentClient, never()).cancel(any());
+  }
+
+  @Test
+  void lease를_넘겨받힌_실행자는_시간_초과가_나도_같은_호출을_다시_부르지_않는다() {
+    Long id =
+        store
+            .create(command(FLIGHT, STAY), "co_" + UUID.randomUUID(), clock.instant())
+            .checkout()
+            .getId();
+    // 첫 실행자의 HOLD A가 lease보다 오래 걸리다 시간 초과로 돌아온다. 그사이 재개 작업이 넘겨받아 주문을 끝냈다.
+    merchant.beforeNext(
+        Op.HOLD,
+        "A",
+        () -> {
+          clock.advance(Duration.ofMinutes(3));
+          runner.run(id);
+          throw new GeneralException(MerchantErrorCode.TIMEOUT);
+        });
+
+    runner.run(id);
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+    assertThat(merchant.calls())
+        .as("첫 실행자는 재시도하기 전에 넘겨받힌 것을 알고 멈춘다")
+        .containsExactly("HOLD A", "HOLD A", "HOLD B", "PAY A", "PAY B", "CONFIRM A", "CONFIRM B");
+  }
+
+  @Test
+  void 결제가_시간_초과된_뒤_카드가_지워져_재시도가_막혀도_되돌림_완료가_아니라_수동_확인에서_멈춘다() {
+    // PG는 승인했지만 응답이 시간 초과로 끊겼고, 재시도 전에 사용자가 카드를 지웠다.
+    doAnswer(
+            invocation -> {
+              invocation.callRealMethod();
+              jdbc.update(
+                  "update payment_methods set status = 'DELETED' where id = ?", paymentMethodId);
+              throw new GeneralException(PaymentErrorCode.PG_TIMEOUT);
+            })
+        .when(paymentClient)
+        .approveWithBillingKey(any());
+
+    CheckoutView done = awaitEnd(checkoutService.start(command(FLIGHT)).checkoutId());
+
+    assertThat(done.status())
+        .as("승인됐을 수 있는 결제를 확인하지 못했으니 되돌림 완료로 닫지 않는다")
+        .isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(stepStatus(done, "COLLECT", "trupass")).isEqualTo("COMPENSATION_FAILED");
+    assertThat(merchant.calls()).containsExactly("HOLD A", "RELEASE A");
   }
 
   @Test
