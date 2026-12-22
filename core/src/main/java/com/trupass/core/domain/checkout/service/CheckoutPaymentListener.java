@@ -28,7 +28,7 @@ class CheckoutPaymentListener {
     switch (event.status()) {
       case CANCELLED, PARTIALLY_CANCELLED ->
           store
-              .paymentCancelledOutside(event.paymentId(), clock.instant())
+              .paymentCancelledOutside(event.checkoutId(), event.paymentId(), clock.instant())
               .ifPresent(id ->
                   log.error(
                       "completed checkout payment was cancelled outside, needs manual review:"

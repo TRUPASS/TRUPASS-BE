@@ -66,6 +66,11 @@ public class MockPgClient implements PaymentClient {
   }
 
   @Override
+  public String provider() {
+    return "mock";
+  }
+
+  @Override
   public PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request) {
     throw new UnsupportedOperationException("담당자 구현(Mock PG): 결제 승인");
   }

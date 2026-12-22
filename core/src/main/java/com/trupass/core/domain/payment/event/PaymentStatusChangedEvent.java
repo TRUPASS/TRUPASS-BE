@@ -8,9 +8,11 @@ import java.time.Instant;
  *
  * <p>payment 도메인이 주문을 직접 부르지 않으려고 이벤트로 알린다(주문 → 결제 방향으로만 의존한다). 같은 이벤트가 여러 번 올 수 있다.
  *
+ * @param checkoutId 승인할 때 보낸 주문번호(결제사가 돌려준 값)
  * @param paymentId 결제사가 준 결제 키
  */
-public record PaymentStatusChangedEvent(String paymentId, Status status, Instant occurredAt) {
+public record PaymentStatusChangedEvent(
+    String checkoutId, String paymentId, Status status, Instant occurredAt) {
   public enum Status {
     APPROVED,
     CANCELLED,

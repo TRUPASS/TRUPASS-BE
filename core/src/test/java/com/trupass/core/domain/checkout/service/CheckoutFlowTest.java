@@ -510,30 +510,64 @@ class CheckoutFlowTest {
   }
 
   @Test
-  void 진행_중인_주문의_취소_웹훅은_나중에_다시_받고_모르는_결제는_무시한다() {
+  void 결제_키를_저장하기_전에_온_취소_웹훅도_놓치지_않고_나중에_다시_받는다() {
     CheckoutStore.Snapshot created =
         store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
     Long id = created.checkout().getId();
-    CheckoutStore.Lease lease =
-        store.claim(id, clock.instant(), clock.instant().plusSeconds(60)).orElseThrow();
-    String paymentId = "pay_" + UUID.randomUUID();
-    store.succeeded(
-        lease, created.step(CheckoutStepType.COLLECT, null).getId(), paymentId, clock.instant());
+    String publicId = created.checkout().getPublicId();
 
+    // PG는 승인했지만 COLLECT의 결제 키를 아직 적지 못했다.
     assertError(
-        () -> publisher.publishEvent(cancelled(paymentId)), CheckoutErrorCode.INVALID_STATUS);
+        () -> publisher.publishEvent(cancelled(publicId, "pay_early")),
+        CheckoutErrorCode.INVALID_STATUS);
     assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
-    publisher.publishEvent(cancelled("pay_unknown"));
   }
 
-  private PaymentStatusChangedEvent cancelled(String paymentId) {
+  @Test
+  void 모르는_주문이나_그_주문의_결제가_아닌_취소_웹훅은_무시한다() {
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+
+    publisher.publishEvent(cancelled("co_unknown", "pay_unknown"));
+    publisher.publishEvent(cancelled(store.load(id).checkout().getPublicId(), "pay_other"));
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  @Test
+  void 다른_결제사로_결제한_주문은_이어_가지_않고_설정을_되돌리면_이어_간다() {
+    Long id =
+        store
+            .create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant())
+            .checkout()
+            .getId();
+    doReturn("toss").when(paymentClient).provider();
+
+    assertThat(store.resumable(clock.instant())).doesNotContain(id);
+    assertThat(store.runningOnOtherProvider()).isPositive();
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
+    assertThat(merchant.calls()).isEmpty();
+
+    doReturn("mock").when(paymentClient).provider();
+    assertThat(store.resumable(clock.instant())).contains(id);
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  private PaymentStatusChangedEvent cancelled(String publicId, String paymentId) {
     return new PaymentStatusChangedEvent(
-        paymentId, PaymentStatusChangedEvent.Status.CANCELLED, clock.instant());
+        publicId, paymentId, PaymentStatusChangedEvent.Status.CANCELLED, clock.instant());
   }
 
   private void publishPayment(Long checkoutId, PaymentStatusChangedEvent.Status status) {
-    String paymentId = store.load(checkoutId).step(CheckoutStepType.COLLECT, null).getExternalId();
-    publisher.publishEvent(new PaymentStatusChangedEvent(paymentId, status, clock.instant()));
+    CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+    publisher.publishEvent(
+        new PaymentStatusChangedEvent(
+            snapshot.checkout().getPublicId(),
+            snapshot.step(CheckoutStepType.COLLECT, null).getExternalId(),
+            status,
+            clock.instant()));
   }
 
   // ---------------------------------------------------------------- 입력 · 권한

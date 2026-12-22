@@ -350,11 +350,44 @@ class TossPaymentClientTest {
     "409, IDEMPOTENT_REQUEST_PROCESSING, PG_UNAVAILABLE",
     "401, UNAUTHORIZED_KEY, PG_UNAVAILABLE",
     "500, FAILED_INTERNAL_SYSTEM_PROCESSING, PG_UNAVAILABLE",
+    "429, TOO_MANY_REQUESTS, PG_UNAVAILABLE",
   })
   void 취소_실패를_우리_에러_코드로_바꾼다(int status, String tossCode, PaymentErrorCode expected) {
     respondCancelError(HttpStatus.valueOf(status), tossCode);
 
     assertCancelFails(Money.krw(4000), expected);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "500, PG_UNAVAILABLE",
+    "401, PG_UNAVAILABLE",
+    "400, CANCEL_REJECTED",
+    "404, PAYMENT_NOT_FOUND"
+  })
+  void 취소_오류에_본문이나_코드가_없어도_상태로_분류한다(int status, PaymentErrorCode expected) {
+    server.expect(requestTo(CANCEL_URL)).andRespond(withStatus(HttpStatus.valueOf(status)));
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andRespond(
+            withStatus(HttpStatus.valueOf(status))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{}"));
+
+    assertCancelFails(Money.krw(4000), expected);
+    assertCancelFails(Money.krw(4000), expected);
+  }
+
+  @Test
+  void 자동결제_429는_거절이_아니라_다시_시도할_수_있는_PG_오류다() {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+    assertThatThrownBy(() -> client.approveWithBillingKey(approveRequest()))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
   }
 
   @Test
@@ -408,6 +441,7 @@ class TossPaymentClientTest {
     var event = client.parseWebhook(webhook(statusChanged("pay_test_1", "CANCELED")));
 
     assertThat(event.type()).isEqualTo(PaymentClientResDTO.WebhookEventType.APPROVED);
+    assertThat(event.checkoutId()).isEqualTo("chk-0001");
     assertThat(event.paymentId()).isEqualTo("pay_test_1");
     assertThat(event.occurredAt()).isEqualTo(Instant.parse("2026-11-30T01:20:00Z"));
     server.verify();
@@ -447,7 +481,7 @@ class TossPaymentClientTest {
         .andRespond(withStatus(HttpStatus.NOT_FOUND));
     server
         .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
-        .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+        .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
     assertThat(client.parseWebhook(webhook(statusChanged("pay_forged", "CANCELED"))).type())
         .isEqualTo(PaymentClientResDTO.WebhookEventType.UNKNOWN);

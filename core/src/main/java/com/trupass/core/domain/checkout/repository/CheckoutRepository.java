@@ -25,13 +25,15 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   @Query(
       "update Checkout c set c.leaseUntil = :leaseUntil, c.leaseOwner = :owner"
           + " where c.id = :id and c.status in :running"
+          + " and c.paymentProvider = :provider"
           + " and (c.leaseUntil is null or c.leaseUntil <= :now)")
   int claim(
       @Param("id") Long id,
       @Param("running") Collection<CheckoutStatus> running,
       @Param("now") Instant now,
       @Param("leaseUntil") Instant leaseUntil,
-      @Param("owner") String owner);
+      @Param("owner") String owner,
+      @Param("provider") String provider);
 
   /** 잡고 있는 진행을 늘린다(단계 하나가 끝날 때마다). 토큰이 다르면(넘겨받혔으면) 0. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -69,10 +71,20 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
       @Param("counted") Collection<CheckoutStatus> counted,
       @Param("since") Instant since);
 
-  /** 진행 중인데 아무도 잡고 있지 않은 주문(서버가 중간에 꺼진 경우). */
+  /** 진행 중인데 아무도 잡고 있지 않은 주문(서버가 중간에 꺼진 경우). 지금 설정한 결제사의 주문만. */
   @Query(
-      "select c.id from Checkout c where c.status in :running"
+      "select c.id from Checkout c where c.status in :running and c.paymentProvider = :provider"
           + " and (c.leaseUntil is null or c.leaseUntil <= :now) order by c.id")
   List<Long> findResumable(
-      @Param("running") Collection<CheckoutStatus> running, @Param("now") Instant now);
+      @Param("running") Collection<CheckoutStatus> running,
+      @Param("now") Instant now,
+      @Param("provider") String provider);
+
+  /** 진행 중인데 지금 설정한 결제사가 아닌 주문 수. 설정을 되돌려야 이어 갈 수 있다. */
+  long countByStatusInAndPaymentProviderNot(Collection<CheckoutStatus> statuses, String provider);
+
+  /** 주문번호로 찾아 잠근다(결제사 웹훅). */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select c from Checkout c where c.publicId = :publicId")
+  Optional<Checkout> findByPublicIdForUpdate(@Param("publicId") String publicId);
 }

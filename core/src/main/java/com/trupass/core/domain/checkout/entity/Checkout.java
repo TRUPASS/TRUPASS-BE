@@ -29,6 +29,10 @@ public class Checkout {
   @Column(name = "payment_method_id", nullable = false)
   private Long paymentMethodId;
 
+  /** 결제사(mock | toss). 결제 결과를 아는 곳이라, 같은 결제사 설정일 때만 진행한다. */
+  @Column(name = "payment_provider", nullable = false, length = 16)
+  private String paymentProvider;
+
   /** PG 결제에 보내는 주문 이름(예: "오사카 2박 항공 · 숙소"). */
   @Column(name = "order_name", nullable = false, length = 100)
   private String orderName;
@@ -93,6 +97,7 @@ public class Checkout {
       String publicId,
       Long userId,
       Long paymentMethodId,
+      String paymentProvider,
       Long mandateId,
       Long searchId,
       int searchVersionNo,
@@ -102,7 +107,15 @@ public class Checkout {
       Instant expiresAt,
       Instant now) {
     Checkout checkout =
-        new Checkout(publicId, userId, paymentMethodId, orderName, totalAmount, currency, now);
+        new Checkout(
+            publicId,
+            userId,
+            paymentMethodId,
+            paymentProvider,
+            orderName,
+            totalAmount,
+            currency,
+            now);
     checkout.status = CheckoutStatus.DRAFT;
     checkout.mandateId = mandateId;
     checkout.searchId = searchId;
@@ -116,6 +129,7 @@ public class Checkout {
       String publicId,
       Long userId,
       Long paymentMethodId,
+      String paymentProvider,
       String orderName,
       long totalAmount,
       String currency,
@@ -123,6 +137,7 @@ public class Checkout {
     this.publicId = publicId;
     this.userId = userId;
     this.paymentMethodId = paymentMethodId;
+    this.paymentProvider = paymentProvider;
     this.orderName = orderName;
     this.totalAmount = totalAmount;
     this.currency = currency;
@@ -132,11 +147,13 @@ public class Checkout {
   }
 
   /** 사용자가 승인했다. 진행을 시작한다. 초안이 아니면 부르는 쪽이 먼저 막는다. */
-  public void approve(Instant now) {
+  public void approve(String paymentProvider, Instant now) {
     if (status != CheckoutStatus.DRAFT) {
       throw new IllegalStateException("checkout " + id + " is " + status);
     }
     this.status = CheckoutStatus.IN_PROGRESS;
+    // 초안을 만든 뒤 설정이 바뀌었을 수 있다. 실제로 결제할 결제사를 적는다.
+    this.paymentProvider = paymentProvider;
     this.approvedAt = now;
     this.updatedAt = now;
   }
@@ -194,6 +211,10 @@ public class Checkout {
 
   public Long getPaymentMethodId() {
     return paymentMethodId;
+  }
+
+  public String getPaymentProvider() {
+    return paymentProvider;
   }
 
   public String getOrderName() {
