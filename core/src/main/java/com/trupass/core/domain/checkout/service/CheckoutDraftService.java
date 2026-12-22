@@ -4,6 +4,7 @@ import com.trupass.core.domain.checkout.dto.CheckoutReqDTO;
 import com.trupass.core.domain.checkout.dto.CheckoutResDTO;
 import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
+import com.trupass.core.domain.checkout.entity.CheckoutTrip;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.client.MerchantClient;
@@ -13,6 +14,7 @@ import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.service.SearchQueryService;
+import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.traveler.entity.Traveler;
 import com.trupass.core.domain.traveler.service.TravelerService;
 import com.trupass.core.domain.traveler.service.TravelerSnapshot;
@@ -97,8 +99,9 @@ public class CheckoutDraftService {
     if (!paymentChargeService.supportsCancel()) {
       throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
     }
-    SearchResDTO.Combination combination =
-        searchQueryService.combination(userId, request.searchId(), request.versionNo());
+    SelectedTrip selected =
+        searchQueryService.selectedTrip(userId, request.searchId(), request.versionNo());
+    SearchResDTO.Combination combination = selected.combination();
     List<TravelerSnapshot> travelers = travelerService.snapshots(userId, request.travelerIds());
     if (travelers.size() != combination.flight().passengerCount()) {
       throw new GeneralException(CheckoutErrorCode.TRAVELER_COUNT_MISMATCH);
@@ -175,7 +178,8 @@ public class CheckoutDraftService {
                 currency,
                 expiresAt,
                 items,
-                travelers),
+                travelers,
+                checkoutId -> trip(checkoutId, selected, grant)),
             publicId,
             now);
     log.info(
@@ -184,6 +188,47 @@ public class CheckoutDraftService {
         total,
         total != searched);
     return draft(created, store.travelers(created.checkout().getId()), grant);
+  }
+
+  /** 내 여행에 보일 복사본. 견적을 받은 바로 그 조합이다. */
+  private static CheckoutTrip trip(
+      Long checkoutId, SelectedTrip selected, MandateAuthorizationService.Grant grant) {
+    SearchResDTO.CombinationFlight flight = selected.combination().flight();
+    SearchResDTO.CombinationStay stay = selected.combination().stay();
+    return new CheckoutTrip(
+        checkoutId,
+        selected.searchVersionId(),
+        stay.stayOfferId(),
+        selected.destinationCityCode(),
+        selected.destinationName(),
+        stay.nights(),
+        flight.passengerCount(),
+        flight.airlineName(),
+        flight.cabinClass(),
+        leg(selected.outbound()),
+        selected.inbound() == null ? null : leg(selected.inbound()),
+        new CheckoutTrip.Stay(
+            stay.hotelName(),
+            stay.roomType(),
+            stay.address(),
+            stay.latitude(),
+            stay.longitude(),
+            stay.breakfastIncluded(),
+            selected.checkIn(),
+            selected.checkOut()),
+        grant.cardCompany(),
+        grant.cardLast4());
+  }
+
+  private static CheckoutTrip.Leg leg(SearchResDTO.FlightLeg leg) {
+    return new CheckoutTrip.Leg(
+        leg.flightNo(),
+        leg.origin(),
+        leg.destination(),
+        leg.departingAt(),
+        leg.arrivingAt(),
+        leg.durationMinutes(),
+        leg.stops());
   }
 
   static CheckoutResDTO.CheckoutDraft draft(

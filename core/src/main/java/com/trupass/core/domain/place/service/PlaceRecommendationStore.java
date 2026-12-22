@@ -228,6 +228,16 @@ class PlaceRecommendationStore {
         .map(this::load);
   }
 
+  /** 가장 최근 추천이 그 숙소로 받은 것이면 장소 수, 아니면 0. */
+  @Transactional(readOnly = true)
+  int countForStay(Long searchVersionId, Long stayOfferId) {
+    return recommendationRepository
+        .findFirstBySearchVersionIdOrderByRecommendationNoDesc(searchVersionId)
+        .filter(r -> stayOfferId.equals(r.getStayOfferId()))
+        .map(r -> itemRepository.countByRecommendationId(r.getId()))
+        .orElse(0);
+  }
+
   private Loaded load(PlaceRecommendation recommendation) {
     Long id = recommendation.getId();
     List<PlaceRecommendationItem> items =

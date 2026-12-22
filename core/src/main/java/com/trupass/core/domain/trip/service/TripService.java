@@ -1,0 +1,178 @@
+package com.trupass.core.domain.trip.service;
+
+import com.trupass.core.domain.checkout.entity.Checkout;
+import com.trupass.core.domain.checkout.entity.CheckoutTrip;
+import com.trupass.core.domain.checkout.service.CheckoutTripService;
+import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedDetail;
+import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedItem;
+import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedTrip;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.place.service.PlaceRecommendationService;
+import com.trupass.core.domain.search.service.AirportNames;
+import com.trupass.core.domain.trip.dto.TripResDTO;
+import com.trupass.core.domain.trip.dto.TripResDTO.TripPhase;
+import com.trupass.core.domain.trip.dto.TripResDTO.TripStatus;
+import com.trupass.core.domain.trip.dto.TripResDTO.TripSummary;
+import com.trupass.core.domain.trip.exception.TripErrorCode;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
+import org.springframework.stereotype.Service;
+
+/**
+ * 내 여행. 예약이 끝난 주문을 다가오는 · 지난 여행으로 나누고, 여행마다 날짜별 일정과 결제 요약을 만든다. 여행 내용은 주문할 때 복사해 둔 값이라, 검색에서 조합을
+ * 바꿔도 예약한 여행은 그대로다. 오늘은 한국 날짜로 본다.
+ */
+@Service
+public class TripService {
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+  private final CheckoutTripService checkoutTripService;
+  private final PlaceRecommendationService placeRecommendationService;
+  private final Clock clock;
+
+  public TripService(
+      CheckoutTripService checkoutTripService,
+      PlaceRecommendationService placeRecommendationService,
+      Clock clock) {
+    this.checkoutTripService = checkoutTripService;
+    this.placeRecommendationService = placeRecommendationService;
+    this.clock = clock;
+  }
+
+  /** 내 여행 목록. 여행 중인 여행은 다가오는 여행에 넣는다. */
+  public TripResDTO.MyTrips list(Long userId) {
+    LocalDate today = today();
+    List<TripSummary> trips =
+        checkoutTripService.booked(userId).stream().map(b -> summary(b, today)).toList();
+    return new TripResDTO.MyTrips(
+        trips.stream()
+            .filter(t -> t.phase() != TripPhase.PAST)
+            .sorted(Comparator.comparing(TripSummary::startDate).thenComparing(TripSummary::tripId))
+            .toList(),
+        trips.stream()
+            .filter(t -> t.phase() == TripPhase.PAST)
+            .sorted(
+                Comparator.comparing(TripSummary::endDate)
+                    .thenComparing(TripSummary::tripId)
+                    .reversed())
+            .toList());
+  }
+
+  /**
+   * 여행 상세.
+   *
+   * @throws GeneralException 없거나 남의 여행이거나 예약이 끝나지 않았으면 {@code TRIP404_1}
+   */
+  public TripResDTO.TripDetail detail(Long userId, Long tripId) {
+    BookedDetail detail =
+        checkoutTripService
+            .booked(userId, tripId)
+            .orElseThrow(() -> new GeneralException(TripErrorCode.TRIP_NOT_FOUND));
+    Checkout checkout = detail.booked().checkout();
+    CheckoutTrip trip = detail.booked().trip();
+    CheckoutTrip.Stay stay = trip.getStay();
+    CheckoutTrip.Leg inbound = trip.getInbound();
+    return new TripResDTO.TripDetail(
+        summary(detail.booked(), today()),
+        new TripResDTO.TripFlight(
+            trip.getAirlineName(),
+            trip.getCabinClass(),
+            bookingNo(detail, OfferCategory.FLIGHT),
+            leg(trip.getOutbound()),
+            inbound == null ? null : leg(inbound)),
+        new TripResDTO.TripStay(
+            stay.hotelName(),
+            stay.roomType(),
+            stay.address(),
+            stay.latitude(),
+            stay.longitude(),
+            stay.breakfastIncluded(),
+            stay.checkIn(),
+            stay.checkOut(),
+            trip.getNights(),
+            bookingNo(detail, OfferCategory.STAY)),
+        TripSchedule.of(
+            trip.getStartDate(),
+            stay.checkIn(),
+            stay.checkOut(),
+            inbound == null ? null : inbound.departingAt().toLocalDate()),
+        new TripResDTO.TripPlaces(
+            checkout.getSearchId(),
+            checkout.getSearchVersionNo(),
+            placeRecommendationService.countForStay(
+                trip.getSearchVersionId(), trip.getStayOfferId())),
+        new TripResDTO.TripPayment(
+            checkout.getTotalAmount(),
+            checkout.getCurrency(),
+            detail.items().stream()
+                .map(i -> new TripResDTO.TripPaymentItem(i.category(), i.title(), i.amount()))
+                .toList(),
+            trip.getCardCompany(),
+            trip.getCardLast4(),
+            detail.paidAt()));
+  }
+
+  private LocalDate today() {
+    return LocalDate.ofInstant(clock.instant(), SEOUL);
+  }
+
+  private static TripSummary summary(BookedTrip booked, LocalDate today) {
+    Checkout checkout = booked.checkout();
+    CheckoutTrip trip = booked.trip();
+    TripPhase phase =
+        today.isBefore(trip.getStartDate())
+            ? TripPhase.UPCOMING
+            : today.isAfter(trip.getEndDate()) ? TripPhase.PAST : TripPhase.ONGOING;
+    return new TripSummary(
+        checkout.getId(),
+        checkout.orderNo(),
+        title(trip),
+        booked.underReview() ? TripStatus.UNDER_REVIEW : TripStatus.CONFIRMED,
+        phase,
+        Math.max(0, ChronoUnit.DAYS.between(today, trip.getStartDate())),
+        trip.getDestinationName(),
+        trip.getStartDate(),
+        trip.getEndDate(),
+        trip.getNights(),
+        trip.getTravelerCount(),
+        trip.getAirlineName(),
+        trip.getStay().hotelName(),
+        checkout.getTotalAmount(),
+        checkout.getCurrency());
+  }
+
+  /** 예: "도쿄 3박 4일". 도시를 모르면 숙소 이름을 쓴다. */
+  private static String title(CheckoutTrip trip) {
+    String place =
+        trip.getDestinationName() == null ? trip.getStay().hotelName() : trip.getDestinationName();
+    long days = ChronoUnit.DAYS.between(trip.getStartDate(), trip.getEndDate()) + 1;
+    return place + " " + trip.getNights() + "박 " + days + "일";
+  }
+
+  private static @Nullable String bookingNo(BookedDetail detail, OfferCategory category) {
+    return detail.items().stream()
+        .filter(i -> i.category() == category)
+        .map(BookedItem::bookingNo)
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static TripResDTO.TripFlightLeg leg(CheckoutTrip.Leg leg) {
+    return new TripResDTO.TripFlightLeg(
+        leg.flightNo(),
+        leg.origin(),
+        AirportNames.nameOf(leg.origin()),
+        leg.destination(),
+        AirportNames.nameOf(leg.destination()),
+        leg.departingAt(),
+        leg.arrivingAt(),
+        leg.durationMinutes(),
+        leg.stops());
+  }
+}

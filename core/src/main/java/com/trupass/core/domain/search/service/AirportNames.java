@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.service;
 
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 공항 코드(IATA) → 화면에 쓰는 한국어 공항 이름. 요청 표의 "구간" 줄(예: "인천, 김포 → 오사카 (간사이, 이타미)")에 쓴다.
@@ -49,6 +50,11 @@ public final class AirportNames {
           Map.entry("DAD", List.of("DAD")));
 
   private AirportNames() {}
+
+  /** 공항의 한국어 이름(예: ICN → 인천). 모르는 공항이면 null. */
+  public static @Nullable String nameOf(String airportCode) {
+    return NAMES.get(airportCode);
+  }
 
   /** 그 도시에서 함께 찾는 공항의 한국어 이름(예: SEL → 인천, 김포). 모르는 도시면 빈 목록. */
   public static List<String> namesOfCity(String cityCode) {

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
@@ -31,10 +32,13 @@ import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
+import com.trupass.core.domain.search.service.SearchQueryService;
+import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -102,6 +106,7 @@ class SearchFlowTest {
 
   @Autowired MockMvc mockMvc;
   @Autowired StaleSearchCleaner staleSearchCleaner;
+  @Autowired SearchQueryService searchQueryService;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
@@ -597,6 +602,12 @@ class SearchFlowTest {
     combination(token, searchId).andExpect(jsonPath("$.result.stay.latitude").value(34.6687));
     verify(stayGeocodeClient, times(2)).geocode("Hotel lp2 Osaka", "JP");
 
+    // 주문에 복사할 여행에는 찾은 좌표를 담지 않는다(오래 저장하는 값이라 약관에 걸린다)
+    SelectedTrip selected = searchQueryService.selectedTrip(userId(token), searchId, 1);
+    assertThat(selected.combination().stay().hotelName()).isEqualTo("Hotel lp2");
+    assertThat(selected.combination().stay().latitude()).isNull();
+    verify(stayGeocodeClient, times(2)).geocode("Hotel lp2 Osaka", "JP");
+
     // 조합을 바꿀 때도 찾는다. 못 찾으면 좌표 없이 그대로 준다
     String offers =
         offers(token, searchId)
@@ -614,6 +625,39 @@ class SearchFlowTest {
     // 못 찾은 숙소는 한동안 다시 부르지 않는다
     combination(token, searchId).andExpect(jsonPath("$.result.stay.hotelName").value("Hotel lp1"));
     verify(stayGeocodeClient, times(1)).geocode("Hotel lp1 Osaka", "JP");
+  }
+
+  @Test
+  void 주문에_복사할_여행은_고른_조합과_그_항공_숙소_일정이다() throws Exception {
+    String token = accessToken("sub-search-selected-trip");
+    long searchId = startedId(token);
+    awaitFinished(token, searchId);
+    DocumentContext offers =
+        JsonPath.parse(
+            offers(token, searchId)
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8));
+
+    SelectedTrip trip = searchQueryService.selectedTrip(userId(token), searchId, 1);
+
+    Number flightId = offers.read("$.result.flights[0].flightOfferId");
+    assertThat(trip.combination().flight().flightOfferId()).isEqualTo(flightId.longValue());
+    assertThat(trip.outbound().departingAt())
+        .isEqualTo(LocalDateTime.parse(offers.read("$.result.flights[0].outbound.departingAt")));
+    assertThat(trip.outbound().flightNo())
+        .isEqualTo(offers.read("$.result.flights[0].outbound.flightNo"));
+    assertThat(trip.inbound().destination())
+        .isEqualTo(offers.read("$.result.flights[0].inbound.destination"));
+    assertThat(trip.checkIn().toString())
+        .isEqualTo(offers.read("$.result.flights[0].stays[0].checkIn"));
+    assertThat(trip.checkOut().toString())
+        .isEqualTo(offers.read("$.result.flights[0].stays[0].checkOut"));
+    assertThat(trip.destinationName()).isEqualTo("오사카");
+    assertThatThrownBy(() ->
+            searchQueryService.selectedTrip(
+                userId(accessToken("sub-search-selected-other")), searchId, 1))
+        .isInstanceOf(GeneralException.class);
   }
 
   @Test
@@ -1198,6 +1242,16 @@ class SearchFlowTest {
 
   private static String versionPath(long searchId) {
     return "/searches/" + searchId + "/versions/1";
+  }
+
+  private long userId(String token) throws Exception {
+    return id(
+        mockMvc
+            .perform(get("/users/me").header("Authorization", "Bearer " + token))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8),
+        "$.result.userId");
   }
 
   private String accessToken(String sub) throws Exception {
