@@ -20,6 +20,7 @@ import com.trupass.core.domain.checkout.service.CheckoutService.StartItem;
 import com.trupass.core.domain.checkout.service.CheckoutService.StepView;
 import com.trupass.core.domain.checkout.service.FakeMerchant.Fault;
 import com.trupass.core.domain.checkout.service.FakeMerchant.Op;
+import com.trupass.core.domain.ledger.service.LedgerService;
 import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
@@ -108,6 +109,7 @@ class CheckoutFlowTest {
   @Autowired MutableClock clock;
   @Autowired JdbcTemplate jdbc;
   @Autowired ApplicationEventPublisher publisher;
+  @Autowired LedgerService ledgerService;
 
   @MockitoSpyBean PaymentClient paymentClient;
 
@@ -478,16 +480,20 @@ class CheckoutFlowTest {
   // ---------------------------------------------------------------- 결제사 웹훅
 
   @Test
-  void 완료된_주문의_결제가_밖에서_취소되면_수동_확인으로_돌린다() {
+  void 완료된_주문의_결제가_밖에서_취소되면_원장에_적고_수동_확인으로_돌린다() {
     Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
     CheckoutView completed = awaitEnd(id);
     assertThat(completed.status()).isEqualTo("COMPLETED");
 
-    publishPayment(id, PaymentStatusChangedEvent.Status.APPROVED);
+    publisher.publishEvent(
+        new PaymentStatusChangedEvent(
+            paymentIdOf(id), PaymentStatusChangedEvent.Status.APPROVED, null, clock.instant()));
     assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
 
-    publishPayment(id, PaymentStatusChangedEvent.Status.PARTIALLY_CANCELLED);
-    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+    // 밖에서 두 번에 나눠 취소했고, 첫 웹훅은 두 번 왔다.
+    publisher.publishEvent(cancelled(paymentIdOf(id), 40_000));
+    publisher.publishEvent(cancelled(paymentIdOf(id), 40_000));
+    publisher.publishEvent(cancelled(paymentIdOf(id), 150_000));
 
     CheckoutView flagged = checkoutService.get(userId, id);
     assertThat(flagged.status()).isEqualTo("NEEDS_MANUAL_REVIEW");
@@ -495,22 +501,46 @@ class CheckoutFlowTest {
         .isEqualTo(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode());
     assertThat(flagged.finishedAt()).isEqualTo(completed.finishedAt());
     assertThat(merchant.calls()).as("예약을 자동으로 취소하지 않는다").doesNotContain("CANCEL A", "CANCEL B");
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 150_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("MERCHANT_PAYMENT", "B", 50_000),
+            entry("CUSTOMER_REFUND", "trupass", 40_000),
+            entry("CUSTOMER_REFUND", "trupass", 110_000));
+    assertThat(ledgerService.customerDeposit(id)).as("판매자에게 준 만큼 손해다").isEqualTo(-150_000);
   }
 
   @Test
-  void 우리가_되돌린_결제의_취소_웹훅은_주문을_바꾸지_않는다() {
+  void 우리가_되돌린_결제의_취소_웹훅은_주문과_원장을_바꾸지_않는다() {
     merchant.fail(Op.PAY, "A", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
     Long id = checkoutService.start(command(FLIGHT)).checkoutId();
     CheckoutView compensated = awaitEnd(id);
     assertThat(compensated.status()).isEqualTo("COMPENSATED");
+    List<Tuple> before = ledger(id);
 
-    publishPayment(id, PaymentStatusChangedEvent.Status.CANCELLED);
+    publisher.publishEvent(cancelled(paymentIdOf(id), 100_000));
 
     assertThat(checkoutService.get(userId, id)).isEqualTo(compensated);
+    assertThat(ledger(id)).isEqualTo(before);
   }
 
   @Test
-  void 진행_중인_주문의_취소_웹훅은_나중에_다시_받고_모르는_결제는_무시한다() {
+  void 취소는_됐는데_응답을_잃은_환불은_웹훅이_와서_원장에_적힌다() {
+    merchant.fail(Op.PAY, "A", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
+    willThrow(new GeneralException(PaymentErrorCode.PG_TIMEOUT)).given(paymentClient).cancel(any());
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(ledgerService.customerDeposit(id)).as("돌려줬는지 모르는 돈").isEqualTo(100_000);
+
+    publisher.publishEvent(cancelled(paymentIdOf(id), 100_000));
+
+    assertThat(ledgerService.customerDeposit(id)).isZero();
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+  }
+
+  @Test
+  void 진행_중이거나_되돌리는_중인_주문의_취소_웹훅은_나중에_다시_받고_모르는_결제는_무시한다() {
     CheckoutStore.Snapshot created =
         store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
     Long id = created.checkout().getId();
@@ -521,19 +551,116 @@ class CheckoutFlowTest {
         lease, created.step(CheckoutStepType.COLLECT, null).getId(), paymentId, clock.instant());
 
     assertError(
-        () -> publisher.publishEvent(cancelled(paymentId)), CheckoutErrorCode.INVALID_STATUS);
-    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
-    publisher.publishEvent(cancelled("pay_unknown"));
+        () -> publisher.publishEvent(cancelled(paymentId, 100_000)),
+        CheckoutErrorCode.INVALID_STATUS);
+    store.startCompensation(lease, "TEST", clock.instant());
+    assertError(
+        () -> publisher.publishEvent(cancelled(paymentId, 100_000)),
+        CheckoutErrorCode.INVALID_STATUS);
+    assertThat(ledger(id)).containsExactly(entry("CUSTOMER_PAYMENT", "trupass", 100_000));
+    publisher.publishEvent(cancelled("pay_unknown", 100_000));
   }
 
-  private PaymentStatusChangedEvent cancelled(String paymentId) {
+  private PaymentStatusChangedEvent cancelled(String paymentId, long cancelledTotal) {
     return new PaymentStatusChangedEvent(
-        paymentId, PaymentStatusChangedEvent.Status.CANCELLED, clock.instant());
+        paymentId,
+        PaymentStatusChangedEvent.Status.CANCELLED,
+        Money.krw(cancelledTotal),
+        clock.instant());
   }
 
-  private void publishPayment(Long checkoutId, PaymentStatusChangedEvent.Status status) {
-    String paymentId = store.load(checkoutId).step(CheckoutStepType.COLLECT, null).getExternalId();
-    publisher.publishEvent(new PaymentStatusChangedEvent(paymentId, status, clock.instant()));
+  private String paymentIdOf(Long checkoutId) {
+    return store.load(checkoutId).step(CheckoutStepType.COLLECT, null).getExternalId();
+  }
+
+  // ---------------------------------------------------------------- 원장
+
+  @Test
+  void 완료된_주문은_결제와_판매자_지급이_원장에_남고_맡은_돈이_0이다() {
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 150_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("MERCHANT_PAYMENT", "B", 50_000));
+    assertThat(ledgerService.customerDeposit(id)).isZero();
+    assertThat(
+            jdbc.queryForList(
+                "select debit_account || '>' || credit_account from ledger_entries"
+                    + " where checkout_id = ? order by id",
+                String.class,
+                id))
+        .containsExactly(
+            "PG_RECEIVABLE>CUSTOMER_DEPOSIT",
+            "CUSTOMER_DEPOSIT>MERCHANT_BALANCE",
+            "CUSTOMER_DEPOSIT>MERCHANT_BALANCE");
+  }
+
+  @Test
+  void 되돌린_주문은_결제와_환불이_모두_남고_맡은_돈이_0이다() {
+    merchant.fail(Op.PAY, "B", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPENSATED");
+
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 150_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("MERCHANT_REFUND", "A", 100_000),
+            entry("CUSTOMER_REFUND", "trupass", 150_000));
+    assertThat(ledgerService.customerDeposit(id)).isZero();
+  }
+
+  @Test
+  void 결제_전에_멈춘_주문은_원장에_아무것도_남기지_않는다() {
+    merchant.fail(Op.HOLD, "A", Fault.BEFORE, MerchantErrorCode.SOLD_OUT, 1);
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPENSATED");
+
+    assertThat(ledger(id)).isEmpty();
+  }
+
+  @Test
+  void 보냈는지_모르던_대금을_돌려받으면_지급과_환불을_함께_적는다() {
+    merchant.fail(Op.PAY, "A", Fault.AFTER, MerchantErrorCode.TIMEOUT, 2);
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPENSATED");
+
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 100_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("MERCHANT_REFUND", "A", 100_000),
+            entry("CUSTOMER_REFUND", "trupass", 100_000));
+  }
+
+  @Test
+  void 판매자가_수수료를_떼고_돌려주면_되돌림_완료가_아니라_수동_확인으로_닫는다() {
+    merchant.refundFee("A", 10_000);
+    merchant.fail(Op.PAY, "B", Fault.BEFORE, MerchantErrorCode.REJECTED, 1);
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+
+    CheckoutView done = awaitEnd(id);
+
+    assertThat(done.status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(done.failureCode())
+        .as("먼저 실패한 단계의 코드를 남긴다")
+        .isEqualTo(MerchantErrorCode.REJECTED.getCode());
+    assertThat(ledgerService.customerDeposit(id)).isEqualTo(-10_000);
+  }
+
+  private List<Tuple> ledger(Long checkoutId) {
+    return jdbc.query(
+        "select entry_type, merchant_id, amount from ledger_entries where checkout_id = ? order by"
+            + " id",
+        (rs, i) -> entry(rs.getString(1), rs.getString(2), rs.getLong(3)),
+        checkoutId);
+  }
+
+  private static Tuple entry(String type, String merchantId, long amount) {
+    return Tuple.tuple(type, merchantId, amount);
   }
 
   // ---------------------------------------------------------------- 입력 · 권한

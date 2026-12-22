@@ -8,8 +8,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * 결제사가 알려 온 결제 상태를 주문과 맞춘다. 완료된 주문의 결제가 우리 밖에서 취소됐으면 주문을 수동 확인으로 돌린다. 승인 · 실패는 주문 엔진이 결제를 부른 응답으로
- * 이미 다루므로 보지 않는다.
+ * 결제사가 알려 온 결제 상태를 주문과 맞춘다. 원장에 없는 취소면 원장에 적고, 완료된 주문이면 수동 확인으로 돌린다. 승인 · 실패는 주문 엔진이 결제를 부른 응답으로 이미
+ * 다루므로 보지 않는다.
  */
 @Component
 class CheckoutPaymentListener {
@@ -28,10 +28,10 @@ class CheckoutPaymentListener {
     switch (event.status()) {
       case CANCELLED, PARTIALLY_CANCELLED ->
           store
-              .paymentCancelledOutside(event.paymentId(), clock.instant())
+              .paymentCancelledOutside(event.paymentId(), event.cancelledTotal(), clock.instant())
               .ifPresent(id ->
                   log.error(
-                      "completed checkout payment was cancelled outside, needs manual review:"
+                      "payment was cancelled outside the checkout, needs manual review:"
                           + " checkout={} status={}",
                       id,
                       event.status()));

@@ -58,6 +58,7 @@ final class FakeMerchant implements MerchantClient {
   private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
   private final Map<String, Runnable> hooks = new ConcurrentHashMap<>();
   private final Map<String, Long> quotePrices = new ConcurrentHashMap<>();
+  private final Map<String, Long> refundFees = new ConcurrentHashMap<>();
   private final Map<String, OfferCategory> categories =
       new ConcurrentHashMap<>(Map.of("A", OfferCategory.FLIGHT, "B", OfferCategory.STAY));
 
@@ -70,6 +71,12 @@ final class FakeMerchant implements MerchantClient {
     calls.clear();
     hooks.clear();
     quotePrices.clear();
+    refundFees.clear();
+  }
+
+  /** 판매자가 예약을 취소할 때 {@code fee}를 떼고 돌려주게 한다. */
+  void refundFee(String merchantId, long fee) {
+    refundFees.put(merchantId, fee);
   }
 
   /** 판매자 {@code merchantId}가 견적에서 요청 금액 대신 {@code amount}를 부르게 한다(그사이 값이 바뀌었다). */
@@ -237,7 +244,9 @@ final class FakeMerchant implements MerchantClient {
           HoldState hold = requireHold(holdId);
           holds.put(holdId, hold.with("CANCELLED"));
           return new MerchantClientResDTO.Cancellation(
-              bookingId, Money.krw(hold.amount()), Instant.now());
+              bookingId,
+              Money.krw(hold.amount() - refundFees.getOrDefault(hold.merchantId(), 0L)),
+              Instant.now());
         });
   }
 

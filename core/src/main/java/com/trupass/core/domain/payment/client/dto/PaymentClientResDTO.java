@@ -2,6 +2,7 @@ package com.trupass.core.domain.payment.client.dto;
 
 import com.trupass.core.global.common.Money;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /** {@code PaymentClient}가 돌려주는 응답 형식. */
 public final class PaymentClientResDTO {
@@ -23,7 +24,16 @@ public final class PaymentClientResDTO {
     UNKNOWN
   }
 
-  public record WebhookEvent(String paymentId, WebhookEventType type, Instant occurredAt) {}
+  /**
+   * PG 웹훅에서 읽은 결제 상태 변경.
+   *
+   * @param cancelledTotal 지금까지 취소된 금액의 합. 취소가 아니면 null
+   */
+  public record WebhookEvent(
+      String paymentId,
+      WebhookEventType type,
+      @Nullable Money cancelledTotal,
+      Instant occurredAt) {}
 
   public enum CardType {
     CREDIT,

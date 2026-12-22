@@ -44,6 +44,7 @@ public class PaymentService {
     }
     log.info("payment webhook received: payment={} status={}", event.paymentId(), status);
     eventPublisher.publishEvent(
-        new PaymentStatusChangedEvent(event.paymentId(), status, event.occurredAt()));
+        new PaymentStatusChangedEvent(
+            event.paymentId(), status, event.cancelledTotal(), event.occurredAt()));
   }
 }

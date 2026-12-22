@@ -366,13 +366,24 @@ public class TossPaymentClient implements PaymentClient {
           case "ABORTED", "EXPIRED" -> PaymentClientResDTO.WebhookEventType.FAILED;
           default -> PaymentClientResDTO.WebhookEventType.UNKNOWN;
         };
+    Money cancelledTotal = null;
+    if (type == PaymentClientResDTO.WebhookEventType.CANCELLED
+        || type == PaymentClientResDTO.WebhookEventType.PARTIALLY_CANCELLED) {
+      if (payment.balanceAmount() == null) {
+        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+      }
+      cancelledTotal = Money.krw(payment.totalAmount() - payment.balanceAmount());
+    }
     return new PaymentClientResDTO.WebhookEvent(
-        payment.paymentKey(), type, occurredAt(root.path("createdAt").asString("")));
+        payment.paymentKey(),
+        type,
+        cancelledTotal,
+        occurredAt(root.path("createdAt").asString("")));
   }
 
   private static PaymentClientResDTO.WebhookEvent unknown(String paymentKey) {
     return new PaymentClientResDTO.WebhookEvent(
-        paymentKey, PaymentClientResDTO.WebhookEventType.UNKNOWN, Instant.now());
+        paymentKey, PaymentClientResDTO.WebhookEventType.UNKNOWN, null, Instant.now());
   }
 
   /** 웹훅 {@code createdAt}(예: {@code 2026-11-30T10:20:00.000000}, 시간대 표기 없는 한국 시간). 읽지 못하면 지금. */
@@ -496,7 +507,7 @@ public class TossPaymentClient implements PaymentClient {
   /**
    * 토스 결제 객체에서 쓰는 칸만.
    *
-   * @param balanceAmount 취소할 수 있는 남은 금액. 취소 응답에서만 쓰므로 없어도 승인 · 조회는 읽는다
+   * @param balanceAmount 취소할 수 있는 남은 금액. 취소와 취소 웹훅에서만 쓰므로 없어도 승인은 읽는다
    * @param cancels 취소 기록(취소하지 않았으면 null). 마지막이 가장 최근 취소다
    */
   @JsonIgnoreProperties(ignoreUnknown = true)

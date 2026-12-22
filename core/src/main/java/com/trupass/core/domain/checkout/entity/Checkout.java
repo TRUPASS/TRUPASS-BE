@@ -162,6 +162,14 @@ public class Checkout {
     this.finishedAt = now;
   }
 
+  /** 원장이 맞지 않아 수동 확인으로 끝낸다. 앞서 실패한 단계가 있으면 그 코드를 남긴다. */
+  public void finishUnsettled(String failureCode, Instant now) {
+    finish(CheckoutStatus.NEEDS_MANUAL_REVIEW, now);
+    if (this.failureCode == null) {
+      this.failureCode = failureCode;
+    }
+  }
+
   /** 완료된 뒤 결제가 우리 밖에서 취소됐다. 예약은 남아 있으니 사람이 확인한다. 끝난 시각은 그대로 둔다. */
   public void paymentCancelledOutside(String failureCode, Instant now) {
     if (status != CheckoutStatus.COMPLETED) {
