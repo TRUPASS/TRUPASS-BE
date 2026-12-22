@@ -5,6 +5,7 @@ import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
@@ -342,15 +343,22 @@ class CheckoutStore {
       throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
     }
     Long checkoutId = checkout.getId();
-    // 결제 키가 없으면(끝내 확인하지 못한 결제) 원장에 결제도 적지 않았으므로 취소만 적지 않는다.
-    boolean ours =
+    CheckoutStep collect =
         stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId).stream()
-            .anyMatch(step ->
-                step.getType() == CheckoutStepType.COLLECT
-                    && paymentId.equals(step.getExternalId()));
-    long unrecorded = cancelledTotal.amount() - ledgerService.customerRefunded(checkoutId);
-    if (!ours || unrecorded <= 0) {
+            .filter(step -> step.getType() == CheckoutStepType.COLLECT)
+            .findFirst()
+            .orElseThrow();
+    if (collect.getExternalId() != null && !paymentId.equals(collect.getExternalId())) {
       return Optional.empty();
+    }
+    long unrecorded = cancelledTotal.amount() - ledgerService.customerRefunded(checkoutId);
+    if (unrecorded <= 0) {
+      return Optional.empty();
+    }
+    recordMissingPayments(checkoutId);
+    if (collect.getExternalId() == null) {
+      // 승인 응답을 잃어 결제 키를 끝내 알지 못한 주문이다. 결제사가 이 주문번호의 결제라고 했으니 결제도 있었던 것이다.
+      recordPaid(collect, paymentId, now);
     }
     // 누적 취소액을 키에 넣어, 밖에서 여러 번 나눠 취소해도 한 번씩 적는다.
     ledgerService.record(
@@ -416,6 +424,18 @@ class CheckoutStore {
     CheckoutStep step = fencedStep(lease, stepId);
     step.succeeded(externalId, now);
     recordPaid(step, externalId, now);
+  }
+
+  /**
+   * 성공한 COLLECT · PAY 가운데 원장에 없는 것을 단계 기록으로 채운다. 원장이 생기기 전에 결제된 주문이 빈 원장의 잔액 0으로 "정산이 맞다"고 닫히지 않게
+   * 한다. 이미 있으면 아무것도 하지 않는다.
+   */
+  private void recordMissingPayments(Long checkoutId) {
+    for (CheckoutStep step : stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId)) {
+      if (step.getStatus() == CheckoutStepStatus.SUCCEEDED) {
+        recordPaid(step, step.getExternalId(), step.getUpdatedAt());
+      }
+    }
   }
 
   /** COLLECT · PAY가 옮긴 돈을 원장에 적는다. 키는 단계의 멱등키라 여러 번 불러도 한 번만 남는다. */
@@ -503,17 +523,30 @@ class CheckoutStore {
     }
   }
 
-  /** 사용자 결제를 취소했다. COLLECT를 되돌림으로 적고 원장에 결제사가 실제로 취소한 금액을 적는다. */
+  /**
+   * 사용자 결제를 취소했다. COLLECT를 되돌림으로 적고 원장에 환불을 적는다. 금액은 이번에 취소한 금액이 아니라 지금까지 취소된 전부에서 이미 적은 환불을 뺀 값이다.
+   * 되돌리기 전에 결제사 화면에서 일부를 취소했으면 이번 취소액만으로는 모자란다.
+   *
+   * @param remaining 취소한 뒤 그 결제에 남은 금액
+   */
   @Transactional
-  void customerRefunded(Lease lease, Long stepId, String paymentId, Money refunded, Instant now) {
+  void customerRefunded(Lease lease, Long stepId, String paymentId, Money remaining, Instant now) {
     Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
     fencedStep(lease, stepId).compensated(now);
+    long refunded =
+        checkout.getTotalAmount()
+            - remaining.amount()
+            - ledgerService.customerRefunded(checkout.getId());
+    if (refunded <= 0) {
+      return;
+    }
     ledgerService.record(
         IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"),
         checkout.getId(),
         LedgerEntryType.CUSTOMER_REFUND,
         IdempotencyKey.PLATFORM,
-        refunded,
+        new Money(refunded, remaining.currency()),
         paymentId,
         now);
   }
@@ -543,6 +576,7 @@ class CheckoutStore {
   @Transactional
   CheckoutStatus finish(Lease lease, CheckoutStatus status, Instant now) {
     Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
     long deposit = ledgerService.customerDeposit(checkout.getId());
     if (status == CheckoutStatus.NEEDS_MANUAL_REVIEW || deposit == 0) {
       checkout.finish(status, now);

@@ -404,7 +404,7 @@ class CheckoutRunner {
                   "주문 되돌리기",
                   IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"));
           store.customerRefunded(
-              held, collect.getId(), paymentId, cancelled.cancelled(), clock.instant());
+              held, collect.getId(), paymentId, cancelled.remaining(), clock.instant());
         } else {
           store.compensated(held, collect.getId(), clock.instant());
         }

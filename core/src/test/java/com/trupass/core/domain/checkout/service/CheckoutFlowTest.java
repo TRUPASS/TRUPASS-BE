@@ -695,6 +695,100 @@ class CheckoutFlowTest {
     assertThat(ledgerService.customerDeposit(id)).isEqualTo(-10_000);
   }
 
+  @Test
+  void 원장이_생기기_전에_결제된_주문을_이어_가면_빠진_기록을_채우고_닫는다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT, STAY), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    CheckoutStore.Lease old =
+        store.claim(id, clock.instant(), clock.instant().plusSeconds(60)).orElseThrow();
+    created
+        .steps()
+        .forEach(s -> store.succeeded(old, s.getId(), "x_" + s.getId(), clock.instant()));
+    jdbc.update("delete from ledger_entries where checkout_id = ?", id);
+
+    clock.advance(Duration.ofMinutes(3));
+    runner.run(id);
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 150_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("MERCHANT_PAYMENT", "B", 50_000));
+  }
+
+  @Test
+  void 원장이_생기기_전에_끝난_주문이_밖에서_취소되면_결제와_지급도_함께_채운다() {
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+    jdbc.update("delete from ledger_entries where checkout_id = ?", id);
+
+    publisher.publishEvent(cancelled(id, 100_000));
+
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 100_000),
+            entry("MERCHANT_PAYMENT", "A", 100_000),
+            entry("CUSTOMER_REFUND", "trupass", 100_000));
+  }
+
+  @Test
+  void 되돌리기_전에_밖에서_일부가_취소됐어도_지금까지_취소된_전부를_적는다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    merchant.beforeNext(
+        Op.PAY,
+        "A",
+        () -> {
+          paymentChargeService.cancel(
+              store.load(id).step(CheckoutStepType.COLLECT, null).getExternalId(),
+              Money.krw(30_000),
+              "결제사 화면에서 취소",
+              new IdempotencyKey("outside-" + id));
+          throw new GeneralException(MerchantErrorCode.REJECTED);
+        });
+
+    runner.run(id);
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPENSATED");
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 100_000),
+            entry("CUSTOMER_REFUND", "trupass", 100_000));
+  }
+
+  @Test
+  void 결제_키를_끝내_모르는_주문도_결제사가_취소를_알려_오면_결제와_취소를_함께_적는다() {
+    doAnswer(
+            invocation -> {
+              invocation.callRealMethod();
+              jdbc.update(
+                  "update payment_methods set status = 'DELETED' where id = ?", paymentMethodId);
+              throw new GeneralException(PaymentErrorCode.PG_TIMEOUT);
+            })
+        .when(paymentClient)
+        .approveWithBillingKey(any());
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(ledger(id)).isEmpty();
+    String publicId = store.load(id).checkout().getPublicId();
+
+    publisher.publishEvent(cancelled(publicId, "pay_found", 40_000));
+    publisher.publishEvent(cancelled(publicId, "pay_found", 100_000));
+
+    assertThat(ledger(id))
+        .containsExactly(
+            entry("CUSTOMER_PAYMENT", "trupass", 100_000),
+            entry("CUSTOMER_REFUND", "trupass", 40_000),
+            entry("CUSTOMER_REFUND", "trupass", 60_000));
+    assertThat(ledgerService.customerDeposit(id)).isZero();
+    assertThat(checkoutService.get(userId, id).status())
+        .as("원장이 맞아도 사람이 확인하고 푼다")
+        .isEqualTo("NEEDS_MANUAL_REVIEW");
+  }
+
   private List<Tuple> ledger(Long checkoutId) {
     return jdbc.query(
         "select entry_type, merchant_id, amount from ledger_entries where checkout_id = ? order by"
