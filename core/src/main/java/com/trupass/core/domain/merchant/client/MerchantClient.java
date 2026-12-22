@@ -24,6 +24,12 @@ public interface MerchantClient {
   /** 조건에 맞는 상품을 찾는다. 부작용이 없으므로 멱등키가 필요 없다. */
   List<MerchantClientResDTO.Offer> searchOffers(MerchantClientReqDTO.SearchOffers request);
 
+  /**
+   * 검색에서 고른 상품의 견적을 받는다. 판매자가 그 상품을 지금 얼마에 파는지 확정하고, 견적의 {@code offerId}로 {@link #hold}를 잡는다. 견적
+   * 금액은 요청 금액과 다를 수 있다(그사이 값이 바뀌었다). 돈 · 재고는 움직이지 않는다.
+   */
+  MerchantClientResDTO.Quote quote(MerchantClientReqDTO.Quote request);
+
   /** 재고를 잡는다(HOLD). 돈은 움직이지 않는다. 재고가 없으면 SOLD_OUT으로 실패한다. */
   MerchantClientResDTO.Hold hold(MerchantClientReqDTO.Hold request);
 

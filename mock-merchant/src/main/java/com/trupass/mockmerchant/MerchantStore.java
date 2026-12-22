@@ -4,11 +4,13 @@ import com.trupass.mockmerchant.model.BookingResponse;
 import com.trupass.mockmerchant.model.BookingStatus;
 import com.trupass.mockmerchant.model.Category;
 import com.trupass.mockmerchant.model.CreateHoldRequest;
+import com.trupass.mockmerchant.model.CreateQuoteRequest;
 import com.trupass.mockmerchant.model.HoldResponse;
 import com.trupass.mockmerchant.model.HoldStatus;
 import com.trupass.mockmerchant.model.Merchant;
 import com.trupass.mockmerchant.model.Offer;
 import com.trupass.mockmerchant.model.PayHoldRequest;
+import com.trupass.mockmerchant.model.QuoteResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
@@ -56,6 +58,9 @@ public class MerchantStore {
                   "C-FUK-FOOD-001", "C", Category.EXPERIENCE, "후쿠오카 야타이 푸드 투어", 60_000, "KRW")),
           Offer::offerId);
 
+  /** 견적으로 만든 상품. 고정 상품({@link #offers})과 같은 방식으로 hold를 잡되, 만료 시각이 있다. */
+  private final Map<String, QuoteResponse> quotes = new ConcurrentHashMap<>();
+
   private final Map<String, HoldResponse> holds = new ConcurrentHashMap<>();
   private final Map<String, BookingResponse> bookings = new ConcurrentHashMap<>();
 
@@ -73,9 +78,28 @@ public class MerchantStore {
     return offers.values().stream().filter(o -> o.merchantId().equals(merchantId)).toList();
   }
 
+  /** 견적을 낸다. 요청 금액 그대로, {@code mock.quote-ttl} 뒤 만료된다. */
+  public QuoteResponse createQuote(String merchantId, CreateQuoteRequest request) {
+    requireMerchant(merchantId);
+    QuoteResponse quote =
+        new QuoteResponse(
+            "Q-" + merchantId + "-" + UUID.randomUUID(),
+            merchantId,
+            merchants.get(merchantId).category(),
+            request.title(),
+            request.amount(),
+            request.currency(),
+            now().plus(properties.quoteTtl()));
+    quotes.put(quote.offerId(), quote);
+    return quote;
+  }
+
   public HoldResponse createHold(String merchantId, CreateHoldRequest request) {
     requireMerchant(merchantId);
     Offer offer = offers.get(request.offerId());
+    if (offer == null) {
+      offer = liveQuote(request.offerId());
+    }
     if (offer == null || !offer.merchantId().equals(merchantId)) {
       throw new MockMerchantException(
           HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND", "offer " + request.offerId() + " not found");
@@ -178,6 +202,21 @@ public class MerchantStore {
       return hold.withStatus(HoldStatus.EXPIRED);
     }
     return hold;
+  }
+
+  /** 만료되지 않은 견적을 상품으로. 없거나 만료됐으면 null. */
+  private Offer liveQuote(String offerId) {
+    QuoteResponse quote = quotes.get(offerId);
+    if (quote == null || !now().isBefore(quote.expiresAt())) {
+      return null;
+    }
+    return new Offer(
+        quote.offerId(),
+        quote.merchantId(),
+        quote.category(),
+        quote.title(),
+        quote.amount(),
+        quote.currency());
   }
 
   private void requireMerchant(String merchantId) {

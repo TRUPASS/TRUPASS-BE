@@ -124,6 +124,59 @@ class MockMerchantApiTest {
         .andExpect(jsonPath("$.status").value("RELEASED"));
   }
 
+  @Test
+  void 견적을_내면_그_금액으로_hold를_잡고_견적이_만료되면_잡지_못한다() throws Exception {
+    ResultActions quote =
+        mockMvc
+            .perform(
+                post("/merchants/B/quotes")
+                    .header(IdempotencyFilter.HEADER, "co_q:B:QUOTE")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"title\":\"도쿄 신주쿠 호텔 2박\",\"amount\":412000,\"currency\":\"KRW\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.merchantId").value("B"))
+            .andExpect(jsonPath("$.category").value("STAY"))
+            .andExpect(jsonPath("$.amount").value(412000))
+            .andExpect(jsonPath("$.expiresAt").value("2026-01-01T00:15:00Z"));
+    String offerId = extract(quote, "offerId");
+
+    mockMvc
+        .perform(
+            post("/merchants/B/holds")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"offerId\":\"" + offerId + "\",\"quantity\":1}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.amount").value(412000));
+    hold(newKey(), null, offerId)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("OFFER_NOT_FOUND"));
+
+    clock.set(clock.instant().plus(Duration.ofMinutes(15)));
+    mockMvc
+        .perform(
+            post("/merchants/B/holds")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"offerId\":\"" + offerId + "\",\"quantity\":1}"))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("OFFER_NOT_FOUND"));
+  }
+
+  @Test
+  void 견적_요청이_올바르지_않거나_없는_판매자면_거절한다() throws Exception {
+    mockMvc
+        .perform(
+            post("/merchants/B/quotes")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"\",\"amount\":0,\"currency\":\"krw\"}"))
+        .andExpect(status().isBadRequest());
+    mockMvc
+        .perform(
+            post("/merchants/Z/quotes")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"x\",\"amount\":1,\"currency\":\"KRW\"}"))
+        .andExpect(status().isNotFound());
+  }
+
   private ResultActions hold(String key) throws Exception {
     return hold(key, null, DEFAULT_OFFER);
   }

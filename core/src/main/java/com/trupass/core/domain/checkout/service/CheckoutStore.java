@@ -3,15 +3,22 @@ package com.trupass.core.domain.checkout.service;
 import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
+import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutStepRepository;
+import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.traveler.service.TravelerSnapshot;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -36,6 +43,44 @@ class CheckoutStore {
    */
   record Lease(Long checkoutId, String token) {}
 
+  /** 결제 권한 월 한도에 세는 상태: 승인한 뒤 돈이 나갔거나 나갈 수 있는 주문. 되돌려 끝난 주문과 초안은 세지 않는다. */
+  static final Set<CheckoutStatus> COUNTED_FOR_LIMIT =
+      EnumSet.of(
+          CheckoutStatus.IN_PROGRESS,
+          CheckoutStatus.COMPENSATING,
+          CheckoutStatus.COMPLETED,
+          CheckoutStatus.NEEDS_MANUAL_REVIEW);
+
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+  /** 초안 항목 하나. {@code amount}는 판매자 견적, {@code searchedAmount}는 검색에서 본 금액. */
+  record DraftItem(
+      String merchantId,
+      String offerId,
+      OfferCategory category,
+      String title,
+      long amount,
+      long searchedAmount) {}
+
+  /** 새 초안. */
+  record NewDraft(
+      Long userId,
+      Long paymentMethodId,
+      Long mandateId,
+      Long searchId,
+      int searchVersionNo,
+      String orderName,
+      String currency,
+      Instant expiresAt,
+      List<DraftItem> items,
+      List<TravelerSnapshot> travelers) {}
+
+  /** 승인 직전 확인. 주문 행을 잠근 트랜잭션 안에서, 이번 달 사용액(이 주문 빼고)과 함께 부른다. 막으려면 던진다. */
+  @FunctionalInterface
+  interface ApprovalCheck {
+    void verify(Checkout checkout, long usedThisMonth);
+  }
+
   /** 주문 한 건과 딸린 항목 · 단계. */
   record Snapshot(Checkout checkout, List<CheckoutItem> items, List<CheckoutStep> steps) {
 
@@ -56,14 +101,20 @@ class CheckoutStore {
   private final CheckoutRepository checkoutRepository;
   private final CheckoutItemRepository itemRepository;
   private final CheckoutStepRepository stepRepository;
+  private final CheckoutTravelerRepository travelerRepository;
+  private final UserService userService;
 
   CheckoutStore(
       CheckoutRepository checkoutRepository,
       CheckoutItemRepository itemRepository,
-      CheckoutStepRepository stepRepository) {
+      CheckoutStepRepository stepRepository,
+      CheckoutTravelerRepository travelerRepository,
+      UserService userService) {
     this.checkoutRepository = checkoutRepository;
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
+    this.travelerRepository = travelerRepository;
+    this.userService = userService;
   }
 
   /**
@@ -97,7 +148,70 @@ class CheckoutStore {
               item.quantity(),
               item.amount()));
     }
-    items = itemRepository.saveAll(items);
+    return withSteps(checkout, itemRepository.saveAll(items), now);
+  }
+
+  /**
+   * 초안과 항목, 모든 단계(PENDING), 여행자를 한 트랜잭션으로 만든다. 단계와 멱등키는 승인 전에 정해 두고 바꾸지 않는다. 초안은 진행 중 유일 인덱스에 걸리지
+   * 않는다.
+   */
+  @Transactional
+  Snapshot createDraft(NewDraft draft, String publicId, Instant now) {
+    long total = draft.items().stream().mapToLong(DraftItem::amount).sum();
+    Checkout checkout =
+        checkoutRepository.saveAndFlush(
+            Checkout.draft(
+                publicId,
+                draft.userId(),
+                draft.paymentMethodId(),
+                draft.mandateId(),
+                draft.searchId(),
+                draft.searchVersionNo(),
+                draft.orderName(),
+                total,
+                draft.currency(),
+                draft.expiresAt(),
+                now));
+    List<CheckoutItem> items = new ArrayList<>();
+    int itemSeq = 0;
+    for (DraftItem item : draft.items()) {
+      items.add(
+          new CheckoutItem(
+              checkout.getId(),
+              ++itemSeq,
+              item.merchantId(),
+              item.offerId(),
+              item.category(),
+              item.title(),
+              item.amount(),
+              item.searchedAmount()));
+    }
+    List<CheckoutTraveler> travelers = new ArrayList<>();
+    int travelerSeq = 0;
+    for (TravelerSnapshot t : draft.travelers()) {
+      travelers.add(
+          new CheckoutTraveler(
+              checkout.getId(),
+              ++travelerSeq,
+              t.travelerId(),
+              t.nameKo(),
+              t.familyName(),
+              t.givenName(),
+              t.birthDate(),
+              t.gender(),
+              t.nationality(),
+              t.passportNumber(),
+              t.passportExpiresOn(),
+              t.passportIssuingCountry()));
+    }
+    travelerRepository.saveAll(travelers);
+    return withSteps(checkout, itemRepository.saveAll(items), now);
+  }
+
+  /** HOLD × 항목 → COLLECT × 1 → PAY × 항목 → CONFIRM × 항목. 멱등키는 여기서 정하고 바꾸지 않는다. */
+  private Snapshot withSteps(Checkout checkout, List<CheckoutItem> items, Instant now) {
+    long total = checkout.getTotalAmount();
+    String publicId = checkout.getPublicId();
 
     List<CheckoutStep> steps = new ArrayList<>();
     int seq = 0;
@@ -160,6 +274,51 @@ class CheckoutStore {
             .findById(checkoutId)
             .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
     return snapshot(checkout);
+  }
+
+  /**
+   * 초안을 승인한다(DRAFT → IN_PROGRESS). 회원 행과 주문 행을 잠근 뒤 {@code check}를 부르므로, 같은 회원의 승인은 한 줄로 서서 월 한도를
+   * 함께 넘지 못한다. 같은 사람의 주문이 이미 진행 중이면 DB 제약에 걸린다(부르는 쪽이 {@code CHECKOUT409_3}으로 바꾼다).
+   *
+   * @throws GeneralException 내 주문이 아니면 {@code CHECKOUT404_1}, 초안이 아니면 {@code CHECKOUT409_1}, 견적이
+   *     만료됐으면 {@code CHECKOUT409_4}, 탈퇴한 회원이면 {@code USER401_1}. {@code check}가 던진 것은 그대로
+   */
+  @Transactional
+  Snapshot approve(Long userId, Long checkoutId, Instant now, ApprovalCheck check) {
+    userService.lockActiveUser(userId);
+    Checkout checkout =
+        checkoutRepository
+            .findOwnedForUpdate(checkoutId, userId)
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    if (checkout.getStatus() != CheckoutStatus.DRAFT) {
+      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
+    }
+    if (checkout.isExpired(now)) {
+      throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
+    }
+    check.verify(checkout, usedThisMonth(userId, now));
+    checkout.approve(now);
+    checkoutRepository.saveAndFlush(checkout);
+    return snapshot(checkout);
+  }
+
+  /** 이번 달(한국 시간) 승인한 주문 금액의 합. 결제 권한 월 한도에 쓴다. */
+  @Transactional(readOnly = true)
+  long usedThisMonth(Long userId, Instant now) {
+    Instant monthStart =
+        LocalDate.ofInstant(now, SEOUL).withDayOfMonth(1).atStartOfDay(SEOUL).toInstant();
+    return checkoutRepository.sumApprovedSince(userId, COUNTED_FOR_LIMIT, monthStart);
+  }
+
+  @Transactional(readOnly = true)
+  List<CheckoutTraveler> travelers(Long checkoutId) {
+    return travelerRepository.findByCheckoutIdOrderBySeqAsc(checkoutId);
+  }
+
+  /** 탈퇴한 회원의 끝난 주문에서 여권 정보를 지운다. 탈퇴 트랜잭션 안에서 돈다. */
+  @Transactional
+  void clearPassports(Long userId) {
+    travelerRepository.clearPassportsOfUser(userId, RUNNING);
   }
 
   @Transactional(readOnly = true)

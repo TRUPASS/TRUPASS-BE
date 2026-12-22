@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Locale;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.event.EventListener;
@@ -57,6 +58,22 @@ public class TravelerService {
             .map(TravelerResDTO.TravelerInfo::of)
             .toList();
     return new TravelerResDTO.Travelers(MAX_TRAVELERS, travelers);
+  }
+
+  /**
+   * 주문에 넣을 여행자들. 요청한 순서대로 돌려준다.
+   *
+   * @throws GeneralException 내 여행자가 아닌 id가 있으면 {@code TRAVELER404_1}
+   */
+  @Transactional(readOnly = true)
+  public List<TravelerSnapshot> snapshots(Long userId, List<Long> travelerIds) {
+    return travelerIds.stream()
+        .map(id ->
+            travelerRepository
+                .findByIdAndUserId(id, userId)
+                .map(TravelerSnapshot::of)
+                .orElseThrow(() -> new GeneralException(TravelerErrorCode.TRAVELER_NOT_FOUND)))
+        .toList();
   }
 
   /**

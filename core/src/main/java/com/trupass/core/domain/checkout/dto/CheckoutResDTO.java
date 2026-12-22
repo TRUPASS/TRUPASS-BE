@@ -1,0 +1,68 @@
+package com.trupass.core.domain.checkout.dto;
+
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.Instant;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
+
+public final class CheckoutResDTO {
+  private CheckoutResDTO() {}
+
+  @Schema(description = "승인 화면. 판매자별 금액 · 항목을 보여 주고 사용자가 한 번 승인한다")
+  public record CheckoutDraft(
+      Long checkoutId,
+      @Schema(description = "DRAFT") String status,
+      @Schema(description = "PG 결제에 보내는 주문 이름") String orderName,
+      List<CheckoutDraftItem> items,
+      @Schema(description = "결제 합계(판매자 견적의 합)") long totalAmount,
+      String currency,
+      @Schema(description = "검색에서 본 금액과 견적이 다른 항목이 있는지. true면 바뀐 금액을 보여 주고 승인을 받는다")
+          boolean priceChanged,
+      @Schema(description = "승인할 때 패스키 재확인이 필요한지(결제 권한의 승인 방식이 결제마다 패스키)") boolean passkeyRequired,
+      @Schema(description = "이 시각까지 승인해야 한다(판매자 견적 만료)") Instant expiresAt,
+      CheckoutCard card,
+      List<CheckoutDraftTraveler> travelers) {}
+
+  @Schema(description = "주문 항목 하나(판매자마다 하나)")
+  public record CheckoutDraftItem(
+      String merchantId,
+      OfferCategory category,
+      String title,
+      @Schema(description = "판매자 견적 금액(전체 인원 · 전체 기간)") long amount,
+      @Schema(description = "검색에서 본 금액") long searchedAmount) {}
+
+  @Schema(description = "결제할 카드(결제 권한에 연결된 카드)")
+  public record CheckoutCard(String cardCompany, String cardLast4) {}
+
+  @Schema(description = "주문에 넣은 여행자. 여권번호는 끝 4자리만 보인다")
+  public record CheckoutDraftTraveler(
+      Long travelerId,
+      @Schema(nullable = true) @Nullable String nameKo,
+      String familyName,
+      String givenName,
+      @Schema(nullable = true) @Nullable String passportNumberMasked) {}
+
+  @Schema(description = "주문 진행 상태. 결제 진행 화면이 승인 뒤 끝날 때까지 다시 읽는다")
+  public record CheckoutProgress(
+      Long checkoutId,
+      @Schema(
+              description =
+                  "DRAFT | IN_PROGRESS | COMPENSATING | COMPLETED | COMPENSATED | NEEDS_MANUAL_REVIEW. 앞의 셋이면 다시 읽는다")
+          String status,
+      long totalAmount,
+      String currency,
+      @Schema(description = "실패한 단계의 에러 코드", nullable = true) @Nullable String failureCode,
+      List<CheckoutProgressStep> steps,
+      Instant createdAt,
+      @Schema(nullable = true) @Nullable Instant approvedAt,
+      @Schema(nullable = true) @Nullable Instant finishedAt) {}
+
+  @Schema(description = "진행 단계 하나")
+  public record CheckoutProgressStep(
+      @Schema(description = "HOLD | COLLECT | PAY | CONFIRM") String type,
+      @Schema(description = "판매자. trupass면 사용자 결제(COLLECT)") String merchantId,
+      @Schema(description = "PENDING | SUCCEEDED | FAILED | COMPENSATED | COMPENSATION_FAILED")
+          String status,
+      @Schema(nullable = true) @Nullable String errorCode) {}
+}

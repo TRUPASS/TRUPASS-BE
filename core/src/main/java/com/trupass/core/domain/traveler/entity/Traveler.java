@@ -120,7 +120,7 @@ public class Traveler {
   }
 
   /** 끝 4자리만 남기고 {@code *}로 가린다. 4자리 이하면 모두 가린다. */
-  static String mask(String value) {
+  public static String mask(String value) {
     int visible = value.length() > 4 ? 4 : 0;
     return "*".repeat(value.length() - visible) + value.substring(value.length() - visible);
   }
@@ -169,6 +169,11 @@ public class Traveler {
 
   public String getNationality() {
     return nationality;
+  }
+
+  /** 여권번호 원문. 판매자에게 넘길 때(주문)만 쓴다. 로그 · 응답에는 {@link #maskedPassportNumber}를 쓴다. */
+  public @Nullable String getPassportNumber() {
+    return passportNumber;
   }
 
   public @Nullable LocalDate getPassportExpiresOn() {

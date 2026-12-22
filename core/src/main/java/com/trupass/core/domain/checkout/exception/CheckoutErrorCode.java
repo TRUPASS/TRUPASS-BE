@@ -7,10 +7,19 @@ import org.springframework.http.HttpStatus;
 public enum CheckoutErrorCode implements BaseErrorCode {
   INVALID_ITEMS(
       HttpStatus.BAD_REQUEST, "CHECKOUT400_1", "주문 항목이 올바르지 않습니다. 판매자마다 한 항목씩, 1~5개를 보내 주세요."),
+  /** 고른 여행자 수가 검색한 인원과 다르다. */
+  TRAVELER_COUNT_MISMATCH(
+      HttpStatus.BAD_REQUEST, "CHECKOUT400_2", "여행자 수가 검색한 인원과 다릅니다. 인원만큼 여행자를 골라 주세요."),
+  /** 항공권 예약에는 모든 탑승객의 여권 정보가 필요하다. */
+  PASSPORT_REQUIRED(HttpStatus.BAD_REQUEST, "CHECKOUT400_3", "항공권을 예약하려면 모든 여행자의 여권 정보가 필요합니다."),
   CHECKOUT_NOT_FOUND(HttpStatus.NOT_FOUND, "CHECKOUT404_1", "주문을 찾을 수 없습니다."),
   INVALID_STATUS(HttpStatus.CONFLICT, "CHECKOUT409_1", "현재 주문 상태에서 할 수 없는 요청입니다."),
   AMOUNT_MISMATCH(HttpStatus.CONFLICT, "CHECKOUT409_2", "확정된 금액과 요청 금액이 다릅니다."),
   ALREADY_RUNNING(HttpStatus.CONFLICT, "CHECKOUT409_3", "진행 중인 주문이 있습니다. 끝난 뒤 다시 시도해 주세요."),
+  /** 판매자 견적의 유효시간이 지나 승인할 수 없다. 주문을 다시 만들어(다시 견적을 받아) 승인한다. */
+  QUOTE_EXPIRED(HttpStatus.CONFLICT, "CHECKOUT409_4", "견적 유효시간이 지났습니다. 주문을 다시 만들어 주세요."),
+  /** 초안을 만든 뒤 결제 권한이 바뀌었다(폐기하고 새로 등록). 새 권한으로 주문을 다시 만든다. */
+  MANDATE_CHANGED(HttpStatus.CONFLICT, "CHECKOUT409_5", "결제 권한이 바뀌었습니다. 주문을 다시 만들어 주세요."),
   PAYMENT_CANCEL_UNSUPPORTED(
       HttpStatus.SERVICE_UNAVAILABLE,
       "CHECKOUT503_1",

@@ -1,0 +1,513 @@
+package com.trupass.core.domain.checkout.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import com.trupass.core.domain.auth.client.GoogleAuthClient;
+import com.trupass.core.domain.merchant.client.MerchantClient;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.service.SearchQueryService;
+import com.trupass.core.domain.traveler.dto.TravelerReqDTO;
+import com.trupass.core.domain.traveler.entity.enums.TravelerGender;
+import com.trupass.core.domain.traveler.service.TravelerService;
+import com.trupass.core.support.ClockOverride;
+import com.trupass.core.support.MutableClock;
+import com.trupass.core.support.StepUpTestSupport;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * 주문 공개 API: 조합 → 초안(판매자 견적 · 결제 권한 · 여행자) → 승인(재확인) → 진행 → 완료. 검색 결과는 가짜 조합, 판매자는 {@link
+ * FakeMerchant}, 결제는 Mock PG, DB는 실제다.
+ */
+@SpringBootTest(properties = "trupass.checkout.resume-enabled=false")
+@AutoConfigureMockMvc
+@Testcontainers
+@Import({
+  StepUpTestSupport.class,
+  ClockOverride.class,
+  CheckoutApiFlowTest.FakeMerchantConfig.class
+})
+class CheckoutApiFlowTest {
+
+  @Container @ServiceConnection
+  static final PostgreSQLContainer postgres =
+      new PostgreSQLContainer(
+          DockerImageName.parse("pgvector/pgvector:0.8.7-pg18")
+              .asCompatibleSubstituteFor("postgres"));
+
+  @Container
+  @ServiceConnection(name = "redis")
+  static final GenericContainer<?> redis =
+      new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class FakeMerchantConfig {
+    @Bean
+    @Primary
+    MerchantClient fakeMerchant() {
+      return new FakeMerchant();
+    }
+  }
+
+  private static final long SEARCH_ID = 900L;
+  private static final long FLIGHT_AMOUNT = 300_000;
+  private static final long STAY_AMOUNT = 200_000;
+
+  @Autowired MockMvc mockMvc;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired StepUpTestSupport stepUp;
+  @Autowired MutableClock clock;
+  @Autowired MerchantClient merchantClient;
+  @Autowired PaymentMethodService paymentMethodService;
+  @Autowired TravelerService travelerService;
+  @Autowired CheckoutStore store;
+
+  @MockitoBean GoogleAuthClient googleAuthClient;
+  @MockitoBean SearchQueryService searchQueryService;
+
+  private FakeMerchant merchant;
+  private StepUpTestSupport.Session session;
+  private long cardId;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    clock.set(ClockOverride.T0);
+    merchant = (FakeMerchant) merchantClient;
+    merchant.reset();
+    session = stepUp.verifiedLogin("checkout-api-" + UUID.randomUUID());
+    cardId = newCard(session.userId());
+    given(searchQueryService.combination(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(combination(2));
+  }
+
+  // ---------------------------------------------------------------- 정상
+
+  @Test
+  void 초안을_만들고_승인하면_판매자_견적으로_예약_결제를_끝까지_진행한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+
+    ResultActions created =
+        createDraft(travelers, true)
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.code").value("COMMON201"))
+            .andExpect(jsonPath("$.result.status").value("DRAFT"))
+            .andExpect(jsonPath("$.result.totalAmount").value(500_000))
+            .andExpect(jsonPath("$.result.priceChanged").value(false))
+            .andExpect(jsonPath("$.result.passkeyRequired").value(false))
+            .andExpect(jsonPath("$.result.expiresAt").value("2026-12-01T00:10:00Z"))
+            .andExpect(jsonPath("$.result.orderName").value("대한항공 항공권 · 신주쿠 호텔 2박"))
+            .andExpect(jsonPath("$.result.items[0].merchantId").value("A"))
+            .andExpect(jsonPath("$.result.items[0].category").value("FLIGHT"))
+            .andExpect(jsonPath("$.result.items[0].title").value("대한항공 KE703 · KE704 (2명)"))
+            .andExpect(jsonPath("$.result.items[1].merchantId").value("B"))
+            .andExpect(jsonPath("$.result.items[1].title").value("신주쿠 호텔 2박 · 스탠더드 트윈"))
+            .andExpect(jsonPath("$.result.card.cardLast4").value("1234"))
+            .andExpect(jsonPath("$.result.travelers[0].passportNumberMasked").value("*****5678"))
+            .andExpect(jsonPath("$.result.travelers[0].familyName").value("HONG"));
+    long checkoutId = checkoutId(created);
+    assertThat(merchant.calls()).as("초안에서는 견적만 받는다").containsExactly("QUOTE A", "QUOTE B");
+    String passport =
+        jdbc.queryForObject(
+            "SELECT passport_number FROM checkout_travelers WHERE checkout_id = ? AND seq = 1",
+            String.class,
+            checkoutId);
+    assertThat(passport).as("여권번호는 암호화해 저장한다").startsWith("v1:").doesNotContain("M1234");
+
+    approve(checkoutId, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"))
+        .andExpect(jsonPath("$.result.approvedAt").value("2026-12-01T00:00:00Z"));
+
+    String done = awaitEnd(checkoutId);
+    assertThat((String) JsonPath.read(done, "$.result.status")).isEqualTo("COMPLETED");
+    assertThat(merchant.calls())
+        .containsExactly(
+            "QUOTE A", "QUOTE B", "HOLD A", "HOLD B", "PAY A", "PAY B", "CONFIRM A", "CONFIRM B");
+  }
+
+  @Test
+  void 견적이_검색_금액과_다르면_바뀐_금액으로_초안을_만들고_그_금액으로_결제한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    merchant.quotePrice("B", 230_000);
+
+    long checkoutId =
+        checkoutId(
+            createDraft(List.of(traveler(true), traveler(false)), true)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.result.priceChanged").value(true))
+                .andExpect(jsonPath("$.result.totalAmount").value(530_000))
+                .andExpect(jsonPath("$.result.items[1].amount").value(230_000))
+                .andExpect(jsonPath("$.result.items[1].searchedAmount").value(200_000)));
+
+    approve(checkoutId, null).andExpect(status().isOk());
+    String done = awaitEnd(checkoutId);
+    assertThat((String) JsonPath.read(done, "$.result.status")).isEqualTo("COMPLETED");
+    assertThat((Integer) JsonPath.read(done, "$.result.totalAmount")).isEqualTo(530_000);
+  }
+
+  // ---------------------------------------------------------------- 승인 방식 · 재확인
+
+  @Test
+  void 결제마다_패스키면_재확인_토큰_없이는_승인하지_못하고_토큰이_있으면_승인한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "PASSKEY_EVERY_PAYMENT");
+    stepUp.seedPasskey(session.userId());
+    long checkoutId =
+        checkoutId(
+            createDraft(List.of(traveler(true), traveler(false)), true)
+                .andExpect(jsonPath("$.result.passkeyRequired").value(true)));
+
+    approve(checkoutId, null)
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PASSKEY403_2"));
+    approve(checkoutId, stepUp.tokenFor(session, StepUpAction.CHECKOUT_APPROVE, "999999"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PASSKEY403_3"));
+    assertThat(merchant.calls()).containsExactly("QUOTE A", "QUOTE B");
+
+    approve(
+            checkoutId,
+            stepUp.tokenFor(session, StepUpAction.CHECKOUT_APPROVE, String.valueOf(checkoutId)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
+    assertThat((String) JsonPath.read(awaitEnd(checkoutId), "$.result.status"))
+        .isEqualTo("COMPLETED");
+  }
+
+  @Test
+  void 이미_승인한_초안은_다시_승인하지_못한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitEnd(checkoutId);
+
+    approve(checkoutId, null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_1"));
+  }
+
+  @Test
+  void 진행_중인_다른_주문이_있으면_승인하지_못한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    // 다른 주문이 진행 중이다(진행은 시작하지 않고 상태만 둔다).
+    store.create(
+        new CheckoutService.StartCommand(
+            session.userId(),
+            cardId,
+            "다른 주문",
+            "KRW",
+            List.of(
+                new CheckoutService.StartItem(
+                    "A", "A-1", OfferCategory.FLIGHT, "다른 항공", 1, 10_000))),
+        "co_" + UUID.randomUUID(),
+        clock.instant());
+
+    approve(checkoutId, null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_3"));
+    mockMvc
+        .perform(get("/checkouts/" + checkoutId).header("Authorization", session.bearer()))
+        .andExpect(jsonPath("$.result.status").value("DRAFT"));
+  }
+
+  @Test
+  void 견적_유효시간이_지나면_승인하지_못한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+
+    clock.advance(Duration.ofMinutes(10));
+    approve(checkoutId, null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_4"));
+    assertThat(merchant.calls()).containsExactly("QUOTE A", "QUOTE B");
+  }
+
+  @Test
+  void 초안을_만든_뒤_결제_권한을_바꾸면_승인하지_못한다() throws Exception {
+    long first = mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    jdbc.update("UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE id = ?", first);
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+
+    approve(checkoutId, null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_5"));
+  }
+
+  // ---------------------------------------------------------------- 결제 권한
+
+  @Test
+  void 결제_권한이_없거나_한도를_넘거나_허용하지_않은_항목이면_견적을_받지_않고_거절한다() throws Exception {
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    createDraft(travelers, true)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("MANDATE404_2"));
+
+    long mandateId = mandate(499_999, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    createDraft(travelers, true)
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("MANDATE422_2"));
+
+    jdbc.update(
+        "UPDATE mandates SET per_payment_limit = 1000000, allow_stay = false WHERE id = ?",
+        mandateId);
+    createDraft(travelers, true)
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("MANDATE422_1"));
+    assertThat(merchant.calls()).isEmpty();
+  }
+
+  @Test
+  void 이번_달_승인한_주문과_합쳐_월_한도를_넘으면_승인하지_못한다() throws Exception {
+    mandate(1_000_000, 900_000, true, true, "AUTO_WITHIN_LIMIT");
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    long first = checkoutId(createDraft(travelers, true));
+    long second = checkoutId(createDraft(travelers, true));
+    approve(first, null).andExpect(status().isOk());
+    awaitEnd(first);
+
+    approve(second, null)
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("MANDATE422_3"));
+    createDraft(travelers, true)
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("MANDATE422_3"));
+  }
+
+  // ---------------------------------------------------------------- 입력
+
+  @Test
+  void 여행자_수가_다르거나_여권이_없거나_동의하지_않으면_거절한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long withPassport = traveler(true);
+
+    createDraft(List.of(withPassport), true)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("CHECKOUT400_2"));
+    createDraft(List.of(withPassport, travelerWithoutPassport()), true)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("CHECKOUT400_3"));
+    createDraft(List.of(withPassport, traveler(false)), false)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON400_1"))
+        .andExpect(jsonPath("$.result.personalInfoAgreed").exists());
+    createDraft(List.of(withPassport, withPassport), true)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON400_1"))
+        .andExpect(jsonPath("$.result.travelerIdsDistinct").exists());
+    assertThat(merchant.calls()).isEmpty();
+  }
+
+  @Test
+  void 남의_주문은_없는_주문과_같다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    StepUpTestSupport.Session other =
+        stepUp.verifiedLogin("checkout-api-other-" + UUID.randomUUID());
+
+    mockMvc
+        .perform(get("/checkouts/" + checkoutId).header("Authorization", other.bearer()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("CHECKOUT404_1"));
+    mockMvc
+        .perform(
+            post("/checkouts/" + checkoutId + "/approve").header("Authorization", other.bearer()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("CHECKOUT404_1"));
+  }
+
+  @Test
+  void 탈퇴하면_끝난_주문의_여행자_여권_정보를_지운다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+
+    mockMvc
+        .perform(
+            delete("/users/me")
+                .header("Authorization", session.bearer())
+                .header(
+                    StepUpTestSupport.HEADER,
+                    stepUp.tokenFor(session, StepUpAction.USER_WITHDRAW, null)))
+        .andExpect(status().isOk());
+
+    Integer left =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM checkout_travelers WHERE checkout_id = ? AND passport_number IS NOT NULL",
+            Integer.class,
+            checkoutId);
+    assertThat(left).isZero();
+  }
+
+  // ---------------------------------------------------------------- 도우미
+
+  private ResultActions createDraft(List<Long> travelerIds, boolean agreed) throws Exception {
+    String ids = String.join(",", travelerIds.stream().map(String::valueOf).toList());
+    return mockMvc.perform(
+        post("/checkouts")
+            .header("Authorization", session.bearer())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"searchId\":"
+                    + SEARCH_ID
+                    + ",\"versionNo\":1,\"travelerIds\":["
+                    + ids
+                    + "],\"personalInfoAgreed\":"
+                    + agreed
+                    + "}"));
+  }
+
+  private ResultActions approve(long checkoutId, String stepUpToken) throws Exception {
+    var request =
+        post("/checkouts/" + checkoutId + "/approve").header("Authorization", session.bearer());
+    if (stepUpToken != null) {
+      request.header(StepUpTestSupport.HEADER, stepUpToken);
+    }
+    return mockMvc.perform(request);
+  }
+
+  /** 끝날 때까지(5초) 진행 상태를 다시 읽는다. */
+  private String awaitEnd(long checkoutId) throws Exception {
+    for (int i = 0; i < 100; i++) {
+      String body =
+          mockMvc
+              .perform(get("/checkouts/" + checkoutId).header("Authorization", session.bearer()))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      String status = JsonPath.read(body, "$.result.status");
+      if (!status.equals("IN_PROGRESS") && !status.equals("COMPENSATING")) {
+        return body;
+      }
+      Thread.sleep(50);
+    }
+    throw new AssertionError("checkout " + checkoutId + " did not finish");
+  }
+
+  private static long checkoutId(ResultActions created) throws Exception {
+    Number id =
+        JsonPath.read(
+            created.andReturn().getResponse().getContentAsString(), "$.result.checkoutId");
+    return id.longValue();
+  }
+
+  private long traveler(boolean self) {
+    return travelerService
+        .create(
+            session.userId(),
+            new TravelerReqDTO.CreateTraveler(
+                self,
+                null,
+                self ? "HONG" : "KIM",
+                self ? "GILDONG" : "MINSU",
+                LocalDate.of(1990, 1, 1),
+                TravelerGender.MALE,
+                "KR",
+                new TravelerReqDTO.TravelerPassport(
+                    self ? "M12345678" : "M87654321", LocalDate.of(2032, 5, 31), "KR")))
+        .travelerId();
+  }
+
+  private long travelerWithoutPassport() {
+    return travelerService
+        .create(
+            session.userId(),
+            new TravelerReqDTO.CreateTraveler(
+                false,
+                null,
+                "LEE",
+                "JIWOO",
+                LocalDate.of(2015, 1, 1),
+                TravelerGender.FEMALE,
+                "KR",
+                null))
+        .travelerId();
+  }
+
+  private long newCard(long userId) {
+    String customerKey = paymentMethodService.customerKey(userId);
+    return paymentMethodService
+        .register(userId, new PaymentMethodReqDTO.Register("bln_" + UUID.randomUUID(), customerKey))
+        .paymentMethodId();
+  }
+
+  /** 서명 검증 없이 결제 권한 행을 넣는다(허락 규칙만 본다). 유효기간은 오늘(2026-12-01)부터 1년. */
+  private long mandate(
+      long perPayment, long monthly, boolean flight, boolean stay, String approvalMode) {
+    return jdbc.queryForObject(
+        """
+        INSERT INTO mandates (user_id, payment_method_id, signing_request_id, holder_name, holder_email,
+            card_company, card_last4, per_payment_limit, monthly_limit, allow_flight, allow_stay,
+            allow_experience, term_type, valid_from, valid_until, approval_mode, signed_payload,
+            assertion, passkey_id, audit_location, audit_sha256, status, signed_at, created_at, updated_at)
+        VALUES (?, ?, ?, '홍길동', 'hong@example.com', '목업카드', '1234', ?, ?, ?, ?, false, 'ONE_YEAR',
+            DATE '2026-12-01', DATE '2027-11-30', ?, '{}', '{}', 1, 'local://test', repeat('0', 64),
+            'ACTIVE', now(), now(), now())
+        RETURNING id
+        """,
+        Long.class,
+        session.userId(),
+        cardId,
+        "sr_" + UUID.randomUUID(),
+        perPayment,
+        monthly,
+        flight,
+        stay,
+        approvalMode);
+  }
+
+  private static SearchResDTO.Combination combination(int passengers) {
+    return new SearchResDTO.Combination(
+        1L,
+        SEARCH_ID,
+        1,
+        new SearchResDTO.CombinationFlight(10L, "대한항공", "KE703", "KE704", "ECONOMY", passengers),
+        new SearchResDTO.CombinationStay(20L, "신주쿠 호텔", "스탠더드 트윈", 2, true, null, null, null),
+        List.of(),
+        FLIGHT_AMOUNT,
+        STAY_AMOUNT,
+        0,
+        FLIGHT_AMOUNT + STAY_AMOUNT,
+        null,
+        null,
+        "KRW",
+        ClockOverride.T0,
+        ClockOverride.T0);
+  }
+}

@@ -78,6 +78,7 @@ curl -i -X POST localhost:9001/merchants/A/holds -H 'Content-Type: application/j
 | 엔드포인트 | 설명 |
 | --- | --- |
 | `GET /merchants/{id}/offers` | 오퍼 목록 |
+| `POST /merchants/{id}/quotes` | 견적 (`{"title","amount","currency"}`, 요청 금액 그대로, 15분 뒤 만료) → `offerId`로 hold |
 | `POST /merchants/{id}/holds` | 재고 hold (`{"offerId","quantity"}`) |
 | `POST /holds/{holdId}/release` | hold 해제(여러 번 불러도 성공) |
 | `POST /holds/{holdId}/pay` | 정산 (`{"amount","currency"}`, 금액이 다르면 422, 만료면 410) |
