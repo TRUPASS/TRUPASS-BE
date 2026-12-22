@@ -159,7 +159,7 @@ class CheckoutRunner {
     // 있으므로, 실패는 결과를 모르는 실패로 적어 되돌리기에서 같은 멱등키로 다시 확인하게 한다.
     boolean resumed = step.getAttempts() > 0;
     store.attempted(held, step.getId(), clock.instant(), clock.instant().plus(lease));
-    Outcome<StepResult> outcome = callWithRetry(() -> forwardCall(snapshot, step));
+    Outcome<StepResult> outcome = callWithRetry(held, () -> forwardCall(snapshot, step));
     if (outcome.failure() != null) {
       boolean unknown = outcome.unknown() || resumed;
       store.failed(held, step.getId(), outcome.failure(), unknown, clock.instant());
@@ -326,6 +326,7 @@ class CheckoutRunner {
             throw e;
           }
         }
+        store.requireOwner(held);
         merchantClient.cancel(
             item.getMerchantId(),
             bookingId,
@@ -386,6 +387,7 @@ class CheckoutRunner {
           store.succeeded(held, collect.getId(), paymentId, clock.instant());
         }
         if (refundable > 0) {
+          store.requireOwner(held);
           paymentChargeService.cancel(
               paymentId,
               refundable == checkout.getTotalAmount()
@@ -443,6 +445,7 @@ class CheckoutRunner {
                   .holdId();
           store.succeeded(held, hold.getId(), holdId, clock.instant());
         }
+        store.requireOwner(held);
         merchantClient.release(item.getMerchantId(), holdId, releaseKey);
         store.compensated(held, hold.getId(), clock.instant());
         return;
@@ -475,17 +478,28 @@ class CheckoutRunner {
   /** 성공 값 또는 실패 코드. {@code unknown}이면 상대가 처리했는지 모른다. */
   private record Outcome<T>(T value, String failure, boolean unknown) {}
 
-  /** 부른다. 결과를 모르는 실패면 같은 멱등키로 한 번 더 부른다. */
-  private <T> Outcome<T> callWithRetry(Supplier<T> call) {
+  /**
+   * 부른다. 결과를 모르는 실패면 같은 멱등키로 한 번 더 부른다. 다시 부르기 전에 아직 이 실행자가 맡고 있는지 본다(그사이 넘겨받혔으면 {@link
+   * LeaseLostException}으로 멈춘다).
+   *
+   * <p>앞선 호출의 결과를 모르면, 다시 부른 호출이 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혀도 실패는 결과를 모르는 실패로 남긴다. 앞선 호출이 처리됐을 수
+   * 있기 때문이다.
+   */
+  private <T> Outcome<T> callWithRetry(CheckoutStore.Lease held, Supplier<T> call) {
+    boolean earlierUnknown = false;
     for (int attempt = 0; ; attempt++) {
+      if (attempt > 0) {
+        store.requireOwner(held);
+      }
       try {
         return new Outcome<>(call.get(), null, false);
       } catch (GeneralException e) {
         boolean retryable = RETRYABLE.contains(e.getErrorCode());
         if (retryable && attempt == 0) {
+          earlierUnknown = true;
           continue;
         }
-        return new Outcome<>(null, e.getErrorCode().getCode(), retryable);
+        return new Outcome<>(null, e.getErrorCode().getCode(), retryable || earlierUnknown);
       } catch (RuntimeException e) {
         log.warn("checkout step call failed unexpectedly", e);
         return new Outcome<>(null, CheckoutErrorCode.NEEDS_MANUAL_REVIEW.getCode(), true);

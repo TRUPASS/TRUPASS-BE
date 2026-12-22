@@ -27,9 +27,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-// 판매자 서버 주소를 아무도 받지 않는 포트로 둔다. 개발자가 mock-merchant를 띄워 두었거나 MOCK_MERCHANT_BASE_URL을 바꿨어도 연결 실패
-// 테스트가 흔들리지 않는다.
-@SpringBootTest(properties = "trupass.services.mock-merchant-base-url=http://127.0.0.1:1")
+// 판매자 구현체를 mock으로, 서버 주소를 아무도 받지 않는 포트로 둔다. 개발자가 mock-merchant를 띄워 두었거나
+// TRUPASS_CLIENTS_MERCHANT · MOCK_MERCHANT_BASE_URL을 바꿨어도 연결 실패 테스트가 흔들리지 않는다.
+@SpringBootTest(
+    properties = {
+      "trupass.clients.merchant=mock",
+      "trupass.services.mock-merchant-base-url=http://127.0.0.1:1"
+    })
 @AutoConfigureMockMvc
 @Testcontainers
 class TrupassApplicationTest {

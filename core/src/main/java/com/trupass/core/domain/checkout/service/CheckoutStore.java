@@ -226,6 +226,17 @@ class CheckoutStore {
     fencedStep(lease, stepId).compensationFailed(errorCode, now);
   }
 
+  /**
+   * 아직 이 실행자가 맡고 있는지 본다. 기록 없이 외부 호출을 이어서 할 때(재시도, 확정 뒤 취소) 그 직전에 부른다. 확인과 호출 사이에 넘겨받힐 수는 있으므로, 그
+   * 경우의 중복 호출은 상대의 멱등 처리에 맡긴다.
+   *
+   * @throws LeaseLostException 넘겨받혔으면
+   */
+  @Transactional
+  void requireOwner(Lease lease) {
+    fence(lease);
+  }
+
   /** 끝낸다. 잡고 있던 진행(토큰 포함)도 놓는다. */
   @Transactional
   void finish(Lease lease, CheckoutStatus status, Instant now) {
