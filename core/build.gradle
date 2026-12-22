@@ -55,6 +55,8 @@ tasks.withType(Test).configureEach {
     environment 'DATA_GO_KR_SERVICE_KEY', ''
     environment 'TRUPASS_SEARCH_IGNAV_ENABLED', 'false'
     environment 'TRUPASS_SEARCH_SERPAPI_ENABLED', 'false'
+    // 통합 테스트는 클래스마다 컨테이너가 달라 Spring 컨텍스트를 재사용하지 못하고 JVM 하나에 모두 쌓인다. 기본 512MB로는 모자라다.
+    maxHeapSize = '2g'
 }
 
 tasks.named('jar') {
