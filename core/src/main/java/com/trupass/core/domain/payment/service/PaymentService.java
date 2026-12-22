@@ -39,12 +39,16 @@ public class PaymentService {
           case FAILED -> PaymentStatusChangedEvent.Status.FAILED;
           case UNKNOWN -> null;
         };
-    if (status == null) {
+    if (status == null || event.checkoutId() == null) {
       return;
     }
     log.info("payment webhook received: payment={} status={}", event.paymentId(), status);
     eventPublisher.publishEvent(
         new PaymentStatusChangedEvent(
-            event.paymentId(), status, event.cancelledTotal(), event.occurredAt()));
+            event.checkoutId(),
+            event.paymentId(),
+            status,
+            event.cancelledTotal(),
+            event.occurredAt()));
   }
 }

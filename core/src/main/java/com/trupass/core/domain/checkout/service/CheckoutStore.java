@@ -14,6 +14,7 @@ import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
 import com.trupass.core.domain.ledger.entity.enums.LedgerEntryType;
 import com.trupass.core.domain.ledger.service.LedgerService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.traveler.service.TravelerSnapshot;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -112,6 +113,7 @@ class CheckoutStore {
   private final CheckoutTravelerRepository travelerRepository;
   private final UserService userService;
   private final LedgerService ledgerService;
+  private final PaymentChargeService paymentChargeService;
 
   CheckoutStore(
       CheckoutRepository checkoutRepository,
@@ -119,6 +121,7 @@ class CheckoutStore {
       CheckoutStepRepository stepRepository,
       CheckoutTravelerRepository travelerRepository,
       UserService userService,
+      PaymentChargeService paymentChargeService,
       LedgerService ledgerService) {
     this.checkoutRepository = checkoutRepository;
     this.itemRepository = itemRepository;
@@ -126,6 +129,7 @@ class CheckoutStore {
     this.travelerRepository = travelerRepository;
     this.userService = userService;
     this.ledgerService = ledgerService;
+    this.paymentChargeService = paymentChargeService;
   }
 
   /**
@@ -141,6 +145,7 @@ class CheckoutStore {
                 publicId,
                 command.userId(),
                 command.paymentMethodId(),
+                paymentChargeService.provider(),
                 command.orderName(),
                 total,
                 command.currency(),
@@ -175,6 +180,7 @@ class CheckoutStore {
                 publicId,
                 draft.userId(),
                 draft.paymentMethodId(),
+                paymentChargeService.provider(),
                 draft.mandateId(),
                 draft.searchId(),
                 draft.searchVersionNo(),
@@ -263,11 +269,13 @@ class CheckoutStore {
         now);
   }
 
-  /** 진행을 맡는다. 다른 실행자가 잡고 있거나 끝난 주문이면 비어 있다. 맡으면 새 토큰을 남긴다. */
+  /** 진행을 맡는다. 다른 실행자가 잡고 있거나, 끝난 주문이거나, 지금 설정한 결제사의 주문이 아니면 비어 있다. 맡으면 새 토큰을 남긴다. */
   @Transactional
   Optional<Lease> claim(Long checkoutId, Instant now, Instant leaseUntil) {
     String token = UUID.randomUUID().toString();
-    return checkoutRepository.claim(checkoutId, RUNNING, now, leaseUntil, token) == 1
+    return checkoutRepository.claim(
+                checkoutId, RUNNING, now, leaseUntil, token, paymentChargeService.provider())
+            == 1
         ? Optional.of(new Lease(checkoutId, token))
         : Optional.empty();
   }
@@ -308,7 +316,7 @@ class CheckoutStore {
       throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
     }
     check.verify(checkout, usedThisMonth(userId, now));
-    checkout.approve(now);
+    checkout.approve(paymentChargeService.provider(), now);
     checkoutRepository.saveAndFlush(checkout);
     return snapshot(checkout);
   }
@@ -323,29 +331,31 @@ class CheckoutStore {
    *     다시 본다)
    */
   @Transactional
-  Optional<Long> paymentCancelledOutside(String paymentId, Money cancelledTotal, Instant now) {
-    Long checkoutId =
-        stepRepository
-            .findFirstByTypeAndExternalId(CheckoutStepType.COLLECT, paymentId)
-            .map(CheckoutStep::getCheckoutId)
-            .orElse(null);
-    if (checkoutId == null) {
+  Optional<Long> paymentCancelledOutside(
+      String publicId, String paymentId, Money cancelledTotal, Instant now) {
+    Checkout checkout = checkoutRepository.findByPublicIdForUpdate(publicId).orElse(null);
+    if (checkout == null) {
       return Optional.empty();
     }
-    Checkout checkout = checkoutRepository.findByIdForUpdate(checkoutId).orElseThrow();
+    // 결제 키로 찾지 않는다. 승인 직후 결제 키를 저장하기 전이면 "모르는 결제"로 넘겨 취소를 잃는다.
     if (checkout.isRunning()) {
       throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
     }
+    Long checkoutId = checkout.getId();
+    // 결제 키가 없으면(끝내 확인하지 못한 결제) 원장에 결제도 적지 않았으므로 취소만 적지 않는다.
+    boolean ours =
+        stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId).stream()
+            .anyMatch(step ->
+                step.getType() == CheckoutStepType.COLLECT
+                    && paymentId.equals(step.getExternalId()));
     long unrecorded = cancelledTotal.amount() - ledgerService.customerRefunded(checkoutId);
-    if (unrecorded <= 0) {
+    if (!ours || unrecorded <= 0) {
       return Optional.empty();
     }
     // 누적 취소액을 키에 넣어, 밖에서 여러 번 나눠 취소해도 한 번씩 적는다.
     ledgerService.record(
         IdempotencyKey.of(
-            checkout.getPublicId(),
-            IdempotencyKey.PLATFORM,
-            "OUTSIDE_REFUND_" + cancelledTotal.amount()),
+            publicId, IdempotencyKey.PLATFORM, "OUTSIDE_REFUND_" + cancelledTotal.amount()),
         checkoutId,
         LedgerEntryType.CUSTOMER_REFUND,
         IdempotencyKey.PLATFORM,
@@ -574,6 +584,13 @@ class CheckoutStore {
 
   @Transactional(readOnly = true)
   List<Long> resumable(Instant now) {
-    return checkoutRepository.findResumable(RUNNING, now);
+    return checkoutRepository.findResumable(RUNNING, now, paymentChargeService.provider());
+  }
+
+  /** 진행 중인데 지금 설정한 결제사가 아니라 이어 갈 수 없는 주문 수. */
+  @Transactional(readOnly = true)
+  long runningOnOtherProvider() {
+    return checkoutRepository.countByStatusInAndPaymentProviderNot(
+        RUNNING, paymentChargeService.provider());
   }
 }

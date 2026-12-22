@@ -41,6 +41,11 @@ public class PaymentChargeService {
     return paymentClient.supportsCancel();
   }
 
+  /** 설정된 결제사 이름({@link PaymentClient#provider}). */
+  public String provider() {
+    return paymentClient.provider();
+  }
+
   /** 승인된 결제. */
   public record Charged(String paymentId, Money amount, Instant approvedAt) {}
 

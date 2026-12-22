@@ -27,9 +27,11 @@ public final class PaymentClientResDTO {
   /**
    * PG 웹훅에서 읽은 결제 상태 변경.
    *
+   * @param checkoutId 승인할 때 보낸 주문번호. PG가 돌려준 값이라, 결제 키를 아직 저장하지 못한 주문도 찾을 수 있다. 모르면 null
    * @param cancelledTotal 지금까지 취소된 금액의 합. 취소가 아니면 null
    */
   public record WebhookEvent(
+      String checkoutId,
       String paymentId,
       WebhookEventType type,
       @Nullable Money cancelledTotal,

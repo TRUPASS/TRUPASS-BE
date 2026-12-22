@@ -487,13 +487,17 @@ class CheckoutFlowTest {
 
     publisher.publishEvent(
         new PaymentStatusChangedEvent(
-            paymentIdOf(id), PaymentStatusChangedEvent.Status.APPROVED, null, clock.instant()));
+            store.load(id).checkout().getPublicId(),
+            "pay_x",
+            PaymentStatusChangedEvent.Status.APPROVED,
+            null,
+            clock.instant()));
     assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
 
     // 밖에서 두 번에 나눠 취소했고, 첫 웹훅은 두 번 왔다.
-    publisher.publishEvent(cancelled(paymentIdOf(id), 40_000));
-    publisher.publishEvent(cancelled(paymentIdOf(id), 40_000));
-    publisher.publishEvent(cancelled(paymentIdOf(id), 150_000));
+    publisher.publishEvent(cancelled(id, 40_000));
+    publisher.publishEvent(cancelled(id, 40_000));
+    publisher.publishEvent(cancelled(id, 150_000));
 
     CheckoutView flagged = checkoutService.get(userId, id);
     assertThat(flagged.status()).isEqualTo("NEEDS_MANUAL_REVIEW");
@@ -519,7 +523,7 @@ class CheckoutFlowTest {
     assertThat(compensated.status()).isEqualTo("COMPENSATED");
     List<Tuple> before = ledger(id);
 
-    publisher.publishEvent(cancelled(paymentIdOf(id), 100_000));
+    publisher.publishEvent(cancelled(id, 100_000));
 
     assertThat(checkoutService.get(userId, id)).isEqualTo(compensated);
     assertThat(ledger(id)).isEqualTo(before);
@@ -533,44 +537,84 @@ class CheckoutFlowTest {
     assertThat(awaitEnd(id).status()).isEqualTo("NEEDS_MANUAL_REVIEW");
     assertThat(ledgerService.customerDeposit(id)).as("돌려줬는지 모르는 돈").isEqualTo(100_000);
 
-    publisher.publishEvent(cancelled(paymentIdOf(id), 100_000));
+    publisher.publishEvent(cancelled(id, 100_000));
 
     assertThat(ledgerService.customerDeposit(id)).isZero();
     assertThat(checkoutService.get(userId, id).status()).isEqualTo("NEEDS_MANUAL_REVIEW");
   }
 
   @Test
-  void 진행_중이거나_되돌리는_중인_주문의_취소_웹훅은_나중에_다시_받고_모르는_결제는_무시한다() {
+  void 진행_중이거나_되돌리는_중인_주문의_취소_웹훅은_나중에_다시_받는다() {
     CheckoutStore.Snapshot created =
         store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
     Long id = created.checkout().getId();
+    String publicId = created.checkout().getPublicId();
+
+    // PG는 승인했지만 COLLECT의 결제 키를 아직 적지 못했다.
+    assertError(
+        () -> publisher.publishEvent(cancelled(publicId, "pay_early", 100_000)),
+        CheckoutErrorCode.INVALID_STATUS);
+
     CheckoutStore.Lease lease =
         store.claim(id, clock.instant(), clock.instant().plusSeconds(60)).orElseThrow();
-    String paymentId = "pay_" + UUID.randomUUID();
     store.succeeded(
-        lease, created.step(CheckoutStepType.COLLECT, null).getId(), paymentId, clock.instant());
-
-    assertError(
-        () -> publisher.publishEvent(cancelled(paymentId, 100_000)),
-        CheckoutErrorCode.INVALID_STATUS);
+        lease, created.step(CheckoutStepType.COLLECT, null).getId(), "pay_early", clock.instant());
     store.startCompensation(lease, "TEST", clock.instant());
     assertError(
-        () -> publisher.publishEvent(cancelled(paymentId, 100_000)),
+        () -> publisher.publishEvent(cancelled(publicId, "pay_early", 100_000)),
         CheckoutErrorCode.INVALID_STATUS);
     assertThat(ledger(id)).containsExactly(entry("CUSTOMER_PAYMENT", "trupass", 100_000));
-    publisher.publishEvent(cancelled("pay_unknown", 100_000));
   }
 
-  private PaymentStatusChangedEvent cancelled(String paymentId, long cancelledTotal) {
+  @Test
+  void 모르는_주문이나_그_주문의_결제가_아닌_취소_웹훅은_무시한다() {
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+
+    publisher.publishEvent(cancelled("co_unknown", "pay_unknown", 100_000));
+    publisher.publishEvent(
+        cancelled(store.load(id).checkout().getPublicId(), "pay_other", 100_000));
+
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  @Test
+  void 다른_결제사로_결제한_주문은_이어_가지_않고_설정을_되돌리면_이어_간다() {
+    Long id =
+        store
+            .create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant())
+            .checkout()
+            .getId();
+    doReturn("toss").when(paymentClient).provider();
+
+    assertThat(store.resumable(clock.instant())).doesNotContain(id);
+    assertThat(store.runningOnOtherProvider()).isPositive();
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("IN_PROGRESS");
+    assertThat(merchant.calls()).isEmpty();
+
+    doReturn("mock").when(paymentClient).provider();
+    assertThat(store.resumable(clock.instant())).contains(id);
+    runner.run(id);
+    assertThat(checkoutService.get(userId, id).status()).isEqualTo("COMPLETED");
+  }
+
+  private PaymentStatusChangedEvent cancelled(
+      String publicId, String paymentId, long cancelledTotal) {
     return new PaymentStatusChangedEvent(
+        publicId,
         paymentId,
         PaymentStatusChangedEvent.Status.CANCELLED,
         Money.krw(cancelledTotal),
         clock.instant());
   }
 
-  private String paymentIdOf(Long checkoutId) {
-    return store.load(checkoutId).step(CheckoutStepType.COLLECT, null).getExternalId();
+  private PaymentStatusChangedEvent cancelled(Long checkoutId, long cancelledTotal) {
+    CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+    return cancelled(
+        snapshot.checkout().getPublicId(),
+        snapshot.step(CheckoutStepType.COLLECT, null).getExternalId(),
+        cancelledTotal);
   }
 
   // ---------------------------------------------------------------- 원장

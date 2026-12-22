@@ -138,6 +138,11 @@ public class TossPaymentClient implements PaymentClient {
   }
 
   @Override
+  public String provider() {
+    return "toss";
+  }
+
+  @Override
   public PaymentClientResDTO.BillingKey issueBillingKey(
       PaymentClientReqDTO.IssueBillingKey request) {
     requireConfigured();
@@ -312,12 +317,14 @@ public class TossPaymentClient implements PaymentClient {
     if (NOT_FOUND_PAYMENT.equals(code) || status == HttpStatus.NOT_FOUND.value()) {
       return PaymentErrorCode.PAYMENT_NOT_FOUND;
     }
-    if (CANCEL_AMOUNT_ERRORS.contains(code)) {
+    // 본문이 없거나 토스 형식이 아니면 code가 null이다(Set.of의 contains는 null에 NPE를 던진다).
+    if (code != null && CANCEL_AMOUNT_ERRORS.contains(code)) {
       return PaymentErrorCode.CANCEL_AMOUNT_EXCEEDED;
     }
-    if (CANCEL_RETRYABLE_ERRORS.contains(code)
+    if ((code != null && CANCEL_RETRYABLE_ERRORS.contains(code))
         || status == HttpStatus.UNAUTHORIZED.value()
         || status == HttpStatus.CONFLICT.value()
+        || status == HttpStatus.TOO_MANY_REQUESTS.value()
         || e.getStatusCode().is5xxServerError()) {
       return PaymentErrorCode.PG_UNAVAILABLE;
     }
@@ -375,6 +382,7 @@ public class TossPaymentClient implements PaymentClient {
       cancelledTotal = Money.krw(payment.totalAmount() - payment.balanceAmount());
     }
     return new PaymentClientResDTO.WebhookEvent(
+        payment.orderId(),
         payment.paymentKey(),
         type,
         cancelledTotal,
@@ -383,7 +391,7 @@ public class TossPaymentClient implements PaymentClient {
 
   private static PaymentClientResDTO.WebhookEvent unknown(String paymentKey) {
     return new PaymentClientResDTO.WebhookEvent(
-        paymentKey, PaymentClientResDTO.WebhookEventType.UNKNOWN, null, Instant.now());
+        null, paymentKey, PaymentClientResDTO.WebhookEventType.UNKNOWN, null, Instant.now());
   }
 
   /** 웹훅 {@code createdAt}(예: {@code 2026-11-30T10:20:00.000000}, 시간대 표기 없는 한국 시간). 읽지 못하면 지금. */
@@ -428,6 +436,7 @@ public class TossPaymentClient implements PaymentClient {
   /**
    * 토스 응답 에러를 우리 에러 코드로 바꾼다. 4xx는 카드·요청 거절({@code rejected}), 단 401·403은 키 설정 문제라 PG 오류로 본다. 5xx는
    * PG 오류, 연결·읽기 시간 초과는 PG_TIMEOUT이다. 409는 같은 멱등 키의 첫 요청이 아직 처리 중이라는 뜻이라 다시 시도할 수 있는 PG 오류로 본다.
+   * 429(요청이 많다)도 처리하지 않았다는 뜻일 뿐 거절이 아니라 PG 오류다.
    *
    * <p>원래 예외는 원인(cause)으로 붙이지 않는다. 자동결제·삭제는 빌링키가 요청 URL에 들어가고, RestClient 예외 메시지에는 그 URL이 그대로 남는다.
    * 5xx 에러는 전역 예외 처리에서 원인까지 로그에 찍히므로, 상태·토스 에러 코드·예외 종류만 따로 남긴다.
@@ -438,7 +447,11 @@ public class TossPaymentClient implements PaymentClient {
     } catch (RestClientResponseException e) {
       int status = e.getStatusCode().value();
       log.warn("toss {} failed: status={} code={}", operation, status, errorCode(e));
-      if (status == 401 || status == 403 || status == 409 || e.getStatusCode().is5xxServerError()) {
+      if (status == 401
+          || status == 403
+          || status == 409
+          || status == 429
+          || e.getStatusCode().is5xxServerError()) {
         throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
       }
       throw new GeneralException(rejected);

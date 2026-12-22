@@ -452,6 +452,7 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 - 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`. Mock PG와 토스는 모두 한다) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
 - 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
 - 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다.
+- 주문은 결제한 결제사(`checkouts.payment_provider`)와 같은 설정일 때만 진행 · 재개한다. 다른 결제사는 그 결제를 몰라 "승인되지 않았다"고 답하고, 그러면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정이 다른 주문이 있으면 `CheckoutResumer`가 에러 로그를 남기고, 설정을 되돌리면 이어 간다.
 - 토스 취소(`TossPaymentClient.cancel`): `POST /v1/payments/{paymentKey}/cancel`에 단계와 같은 규칙의 멱등키를 보낸다(토스는 15일 동안 처음 결과를 돌려준다).
   - 취소 거절은 `PAYMENT422_5`다. 엔진이 `PAYMENT422_1`을 "승인되지 않았다"로 읽어 되돌림 완료로 닫으므로 그 코드를 쓰지 않는다.
   - 전액 취소인데 이미 전부 취소된 결제면 조회한 결과로 성공 처리한다. 부분 취소인데 이미 전부 취소됐으면 의도보다 많이 돌려준 것이라 거절로 보고 수동 확인으로 멈춘다.
@@ -459,6 +460,7 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
   - `PaymentService`가 `PaymentStatusChangedEvent`를 발행하고 `CheckoutPaymentListener`가 받는다(결제 → 주문 의존을 만들지 않는다).
   - 원장에 적힌 환불보다 많이 취소됐으면 그 차이를 원장에 적는다. 결제사 화면에서 취소했거나, 우리가 부른 취소의 응답을 잃은 경우다. 완료된 주문이면 `NEEDS_MANUAL_REVIEW`(실패 코드 `CHECKOUT409_6`)로 돌린다. 예약은 자동으로 취소하지 않는다.
   - 진행 중이거나 되돌리는 중인 주문이면 `CHECKOUT409_1`로 답해 토스가 나중에 다시 보내게 한다(실행자가 맡고 있는 주문을 밖에서 바꾸지 않는다).
+  - 주문은 결제 키가 아니라 토스가 돌려준 주문번호(`orderId` = `public_id`)로 찾는다. 승인 직후 결제 키를 저장하기 전에 온 취소도 놓치지 않는다.
   - 토스는 자동결제 승인 때는 웹훅을 보내지 않는다. 승인 결과는 엔진이 결제를 부른 응답으로 안다.
 - Mock PG와 mock-merchant는 상태를 메모리에만 둔다(개발용 한계. 토스 · 실제 판매자는 상태를 그쪽이 가진다).
   - COLLECT가 성공한 뒤 core를 다시 띄우면 그 결제를 취소할 수 없어 되돌리기가 `NEEDS_MANUAL_REVIEW`로 멈춘다.
