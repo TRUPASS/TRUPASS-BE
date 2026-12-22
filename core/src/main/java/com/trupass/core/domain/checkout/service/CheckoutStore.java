@@ -4,6 +4,7 @@ import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
+import com.trupass.core.domain.checkout.entity.CheckoutTrip;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
@@ -12,6 +13,7 @@ import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutStepRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
+import com.trupass.core.domain.checkout.repository.CheckoutTripRepository;
 import com.trupass.core.domain.ledger.entity.enums.LedgerEntryType;
 import com.trupass.core.domain.ledger.service.LedgerService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongFunction;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,7 +75,7 @@ class CheckoutStore {
       long amount,
       long searchedAmount) {}
 
-  /** 새 초안. */
+  /** 새 초안. {@code trip}은 주문 번호를 받아 여행 복사본을 만든다(번호는 저장할 때 정해진다). */
   record NewDraft(
       Long userId,
       Long paymentMethodId,
@@ -83,7 +86,8 @@ class CheckoutStore {
       String currency,
       Instant expiresAt,
       List<DraftItem> items,
-      List<TravelerSnapshot> travelers) {}
+      List<TravelerSnapshot> travelers,
+      LongFunction<CheckoutTrip> trip) {}
 
   /** 승인 직전 확인. 주문 행을 잠근 트랜잭션 안에서, 이번 달 사용액(이 주문 빼고)과 함께 부른다. 막으려면 던진다. */
   @FunctionalInterface
@@ -112,6 +116,7 @@ class CheckoutStore {
   private final CheckoutItemRepository itemRepository;
   private final CheckoutStepRepository stepRepository;
   private final CheckoutTravelerRepository travelerRepository;
+  private final CheckoutTripRepository tripRepository;
   private final UserService userService;
   private final LedgerService ledgerService;
   private final PaymentChargeService paymentChargeService;
@@ -121,6 +126,7 @@ class CheckoutStore {
       CheckoutItemRepository itemRepository,
       CheckoutStepRepository stepRepository,
       CheckoutTravelerRepository travelerRepository,
+      CheckoutTripRepository tripRepository,
       UserService userService,
       PaymentChargeService paymentChargeService,
       LedgerService ledgerService) {
@@ -128,6 +134,7 @@ class CheckoutStore {
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
     this.travelerRepository = travelerRepository;
+    this.tripRepository = tripRepository;
     this.userService = userService;
     this.ledgerService = ledgerService;
     this.paymentChargeService = paymentChargeService;
@@ -169,8 +176,8 @@ class CheckoutStore {
   }
 
   /**
-   * 초안과 항목, 모든 단계(PENDING), 여행자를 한 트랜잭션으로 만든다. 단계와 멱등키는 승인 전에 정해 두고 바꾸지 않는다. 초안은 진행 중 유일 인덱스에 걸리지
-   * 않는다.
+   * 초안과 항목, 모든 단계(PENDING), 여행자, 여행(내 여행에 보일 복사본)을 한 트랜잭션으로 만든다. 단계와 멱등키는 승인 전에 정해 두고 바꾸지 않는다. 초안은
+   * 진행 중 유일 인덱스에 걸리지 않는다.
    */
   @Transactional
   Snapshot createDraft(NewDraft draft, String publicId, Instant now) {
@@ -223,6 +230,7 @@ class CheckoutStore {
               t.passportIssuingCountry()));
     }
     travelerRepository.saveAll(travelers);
+    tripRepository.save(draft.trip().apply(checkout.getId()));
     return withSteps(checkout, itemRepository.saveAll(items), now);
   }
 

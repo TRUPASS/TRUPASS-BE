@@ -10,11 +10,16 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /** 주문 한 건. 단계(HOLD → COLLECT → PAY → CONFIRM)는 {@link CheckoutStep}에 있다. */
 @Entity
 @Table(name = "checkouts")
 public class Checkout {
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final DateTimeFormatter ORDER_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -203,6 +208,12 @@ public class Checkout {
 
   public boolean isRunning() {
     return status == CheckoutStatus.IN_PROGRESS || status == CheckoutStatus.COMPENSATING;
+  }
+
+  /** 화면에 보여 줄 주문번호. {@code TP-}{승인한 한국 날짜 yyyyMMdd}{@code -}{id, 네 자리 이상}. 승인 전이면 만든 날짜를 쓴다. */
+  public String orderNo() {
+    Instant at = approvedAt == null ? createdAt : approvedAt;
+    return "TP-" + ORDER_DATE.format(at.atZone(SEOUL)) + "-" + String.format("%04d", id);
   }
 
   public Long getId() {

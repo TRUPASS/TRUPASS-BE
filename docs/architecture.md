@@ -132,9 +132,9 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripService`, `AgentClient` → `HttpAgentClient`(agent `/compose`), `TripErrorCode` | 여행 요청·패키지 후보 엔티티, API |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | 여행 문서함(영수증 · 확정서) |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
-| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 엔티티(V21 · V22) | 내 여행 목록 |
+| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액) | 결제사 정산 내역과의 기간별 대사 |
@@ -510,6 +510,18 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
 3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태).
 
 회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
+
+### 내 여행 (`trip`)
+
+예약이 끝난 주문을 여행으로 보여 준다. `GET /trips`는 다가오는 여행(여행 중 포함)과 지난 여행, `GET /trips/{tripId}`는 날짜별 일정과 결제 요약이다. `tripId`는 주문 ID다.
+
+- 여행 내용은 검색 결과가 아니라 `checkout_trips`(V25)를 읽는다. 검색에서 고른 조합은 주문한 뒤에도 바꿀 수 있어, 초안을 만들 때 견적을 받은 바로 그 조합의 항공 · 숙소 · 날짜 · 카드를 같은 트랜잭션에서 복사해 둔다(`SearchQueryService.selectedTrip`이 한 번에 읽는다).
+- 숙소 좌표는 공급사가 준 것만 복사한다. Google Places로 찾은 좌표는 30일까지만 저장할 수 있다.
+- 나오는 주문: `COMPLETED`(`CONFIRMED`)와, 완료된 뒤 결제가 밖에서 취소돼 확인 중인 주문(`UNDER_REVIEW`, 예약은 남아 있다). 진행 중 · 되돌린 주문은 `TRIP404_1`이다.
+- 다가오는 · 지난 여행과 남은 날은 한국 날짜로 센다. 끝나는 날은 오는 편 도착일(편도면 체크아웃 날)이다.
+- 일정(`TripSchedule`): 가는 편 → 체크인 → 자유 일정 → 체크아웃 → 오는 편. 자유 일정은 체크인 다음 날부터 체크아웃 전날까지를 하나로 묶는다. 체크인 · 체크아웃 시각은 숙소 공급사가 주지 않아 날짜만 준다.
+- 예약번호는 판매자별 CONFIRM 단계의 번호, 주문번호는 `Checkout.orderNo`(`TP-20261110-0417`)다.
+- V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

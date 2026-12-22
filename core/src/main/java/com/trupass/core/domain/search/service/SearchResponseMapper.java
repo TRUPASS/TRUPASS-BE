@@ -313,7 +313,7 @@ final class SearchResponseMapper {
         outbound.arrivingAt().toLocalDate(), inbound.departingAt().toLocalDate());
   }
 
-  private static SearchResDTO.FlightLeg leg(SearchFlightOffer.Leg leg) {
+  static SearchResDTO.FlightLeg leg(SearchFlightOffer.Leg leg) {
     return new SearchResDTO.FlightLeg(
         leg.origin(),
         leg.destination(),

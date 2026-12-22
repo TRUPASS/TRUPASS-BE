@@ -208,6 +208,15 @@ public class PlaceRecommendationService {
     return toResponse(loaded, stay);
   }
 
+  /**
+   * 그 숙소로 받아 둔 추천 장소 수. 추천을 받지 않았거나 가장 최근 추천이 다른 숙소로 받은 것이면 0이다. 저장한 것만 세고 후기를 다시 찾지 않는다.
+   *
+   * <p>누구의 검색인지는 보지 않는다. 부르는 쪽(내 여행)이 자기 주문에서 꺼낸 번호만 넘긴다.
+   */
+  public int countForStay(Long searchVersionId, Long stayOfferId) {
+    return store.countForStay(searchVersionId, stayOfferId);
+  }
+
   /** 저장한 숙소 좌표가 없으면(Google Places로 찾았던 숙소) 같은 위치 검색 캐시에서 채운다. 그래도 없으면 {@code null}로 준다. */
   private PlaceResDTO.Recommendation toResponse(
       PlaceRecommendationStore.Loaded loaded, SelectedStay currentStay) {

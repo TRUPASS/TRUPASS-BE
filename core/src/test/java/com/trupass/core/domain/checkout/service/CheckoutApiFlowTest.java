@@ -19,6 +19,7 @@ import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.service.SearchQueryService;
+import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.traveler.dto.TravelerReqDTO;
 import com.trupass.core.domain.traveler.entity.enums.TravelerGender;
 import com.trupass.core.domain.traveler.service.TravelerService;
@@ -27,6 +28,7 @@ import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -111,8 +113,8 @@ class CheckoutApiFlowTest {
     merchant.reset();
     session = stepUp.verifiedLogin("checkout-api-" + UUID.randomUUID());
     cardId = newCard(session.userId());
-    given(searchQueryService.combination(eq(session.userId()), eq(SEARCH_ID), anyInt()))
-        .willReturn(combination(2));
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(selected(combination(2), "NRT"));
   }
 
   // ---------------------------------------------------------------- 정상
@@ -179,6 +181,43 @@ class CheckoutApiFlowTest {
     String done = awaitEnd(checkoutId);
     assertThat((String) JsonPath.read(done, "$.result.status")).isEqualTo("COMPLETED");
     assertThat((Integer) JsonPath.read(done, "$.result.totalAmount")).isEqualTo(530_000);
+  }
+
+  @Test
+  void 예약이_끝나면_내_여행에_나오고_검색에서_조합을_바꿔도_예약한_여행은_그대로다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    trip(checkoutId)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("TRIP404_1"));
+
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitEnd(checkoutId);
+    // 예약한 뒤 검색에서 다른 항공으로 바꿨다.
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(selected(combination(2), "HND"));
+
+    trip(checkoutId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.summary.tripId").value(checkoutId))
+        .andExpect(jsonPath("$.result.summary.title").value("도쿄 2박 3일"))
+        .andExpect(jsonPath("$.result.summary.status").value("CONFIRMED"))
+        .andExpect(jsonPath("$.result.summary.daysUntilDeparture").value(17))
+        .andExpect(jsonPath("$.result.flight.outbound.destination").value("NRT"))
+        .andExpect(jsonPath("$.result.flight.outbound.destinationName").value("나리타"))
+        .andExpect(jsonPath("$.result.flight.outbound.departingAt").value("2026-12-18T09:10:00"))
+        .andExpect(jsonPath("$.result.flight.bookingNo").isNotEmpty())
+        .andExpect(jsonPath("$.result.stay.bookingNo").isNotEmpty())
+        .andExpect(jsonPath("$.result.stay.checkOut").value("2026-12-20"))
+        .andExpect(jsonPath("$.result.schedule.length()").value(3))
+        .andExpect(jsonPath("$.result.payment.totalAmount").value(500_000))
+        .andExpect(jsonPath("$.result.payment.items[1].amount").value(200_000))
+        .andExpect(jsonPath("$.result.payment.cardLast4").value("1234"))
+        .andExpect(jsonPath("$.result.payment.paidAt").value("2026-12-01T00:00:00Z"));
+  }
+
+  private ResultActions trip(long tripId) throws Exception {
+    return mockMvc.perform(get("/trips/" + tripId).header("Authorization", session.bearer()));
   }
 
   // ---------------------------------------------------------------- 승인 방식 · 재확인
@@ -490,6 +529,32 @@ class CheckoutApiFlowTest {
         flight,
         stay,
         approvalMode);
+  }
+
+  private static SelectedTrip selected(SearchResDTO.Combination combination, String arrival) {
+    return new SelectedTrip(
+        combination,
+        901L,
+        "TYO",
+        "도쿄",
+        new SearchResDTO.FlightLeg(
+            "ICN",
+            arrival,
+            LocalDateTime.of(2026, 12, 18, 9, 10),
+            LocalDateTime.of(2026, 12, 18, 11, 35),
+            145,
+            0,
+            "KE 703"),
+        new SearchResDTO.FlightLeg(
+            arrival,
+            "ICN",
+            LocalDateTime.of(2026, 12, 20, 18, 20),
+            LocalDateTime.of(2026, 12, 20, 20, 55),
+            155,
+            0,
+            "KE 704"),
+        LocalDate.of(2026, 12, 18),
+        LocalDate.of(2026, 12, 20));
   }
 
   private static SearchResDTO.Combination combination(int passengers) {
