@@ -1,0 +1,64 @@
+package com.trupass.core.domain.checkout.repository;
+
+import com.trupass.core.domain.checkout.entity.Checkout;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
+
+  Optional<Checkout> findByIdAndUserId(Long id, Long userId);
+
+  /**
+   * 진행을 맡는다. 진행 중이고 아무도 잡고 있지 않을 때(또는 잡은 시간이 지났을 때)만 {@code leaseUntil}과 실행자 토큰({@code owner})으로 잡고
+   * 1을 돌려준다. 동시에 여러 실행자가 와도 하나만 1을 받는다. 잡은 시간이 지난 lease를 넘겨받으면 토큰이 바뀌어, 이전 실행자의 기록이 펜싱에 걸린다.
+   */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      "update Checkout c set c.leaseUntil = :leaseUntil, c.leaseOwner = :owner"
+          + " where c.id = :id and c.status in :running"
+          + " and (c.leaseUntil is null or c.leaseUntil <= :now)")
+  int claim(
+      @Param("id") Long id,
+      @Param("running") Collection<CheckoutStatus> running,
+      @Param("now") Instant now,
+      @Param("leaseUntil") Instant leaseUntil,
+      @Param("owner") String owner);
+
+  /** 잡고 있는 진행을 늘린다(단계 하나가 끝날 때마다). 토큰이 다르면(넘겨받혔으면) 0. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      "update Checkout c set c.leaseUntil = :leaseUntil where c.id = :id and c.leaseOwner = :owner")
+  int extendLease(
+      @Param("id") Long id, @Param("owner") String owner, @Param("leaseUntil") Instant leaseUntil);
+
+  /** 진행을 놓는다(끝내지 못하고 멈출 때). 토큰이 다르면(넘겨받혔으면) 아무것도 하지 않는다. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      "update Checkout c set c.leaseUntil = null, c.leaseOwner = null"
+          + " where c.id = :id and c.leaseOwner = :owner")
+  int releaseLease(@Param("id") Long id, @Param("owner") String owner);
+
+  /**
+   * 주문 행을 {@code SELECT ... FOR UPDATE}로 잠근다. 상태를 기록하기 전에 토큰을 확인하는 데 쓴다. 잠근 동안 다른 실행자의 잡기(claim)가
+   * 기다리므로, 확인과 기록 사이에 lease가 넘어가지 않는다. 트랜잭션 안에서만 쓸 수 있다.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select c from Checkout c where c.id = :id")
+  Optional<Checkout> findByIdForUpdate(@Param("id") Long id);
+
+  /** 진행 중인데 아무도 잡고 있지 않은 주문(서버가 중간에 꺼진 경우). */
+  @Query(
+      "select c.id from Checkout c where c.status in :running"
+          + " and (c.leaseUntil is null or c.leaseUntil <= :now) order by c.id")
+  List<Long> findResumable(
+      @Param("running") Collection<CheckoutStatus> running, @Param("now") Instant now);
+}

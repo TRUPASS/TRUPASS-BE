@@ -5,6 +5,7 @@ import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.Map;
@@ -44,12 +45,24 @@ public class MockPgClient implements PaymentClient {
   /** 멱등 키 → 처음 결과(승인 또는 거절). 같은 키로 다시 보내면 요청 내용과 관계없이 처음 결과를 돌려준다. */
   private final Map<String, ChargeOutcome> outcomesByIdempotencyKey = new ConcurrentHashMap<>();
 
+  /** 승인한 결제 → 아직 취소하지 않은 금액. */
+  private final Map<String, Money> remainingByPaymentId = new ConcurrentHashMap<>();
+
+  /** 취소 멱등 키 → 처음 결과. 같은 키로 다시 보내면 다시 빼지 않고 처음 결과를 돌려준다. */
+  private final Map<String, PaymentClientResDTO.Cancellation> cancellationsByIdempotencyKey =
+      new ConcurrentHashMap<>();
+
   public MockPgClient() {
     this(Clock.systemUTC());
   }
 
   public MockPgClient(Clock clock) {
     this.clock = clock;
+  }
+
+  @Override
+  public boolean supportsCancel() {
+    return true;
   }
 
   @Override
@@ -76,12 +89,11 @@ public class MockPgClient implements PaymentClient {
         || request.amount().amount() == REJECT_AMOUNT) {
       return ChargeOutcome.rejected(PaymentErrorCode.PAYMENT_REJECTED);
     }
+    String paymentId = PAYMENT_ID_PREFIX + UUID.randomUUID().toString().replace("-", "");
+    remainingByPaymentId.put(paymentId, request.amount());
     return ChargeOutcome.approved(
         new PaymentClientResDTO.Approval(
-            PAYMENT_ID_PREFIX + UUID.randomUUID().toString().replace("-", ""),
-            request.checkoutId(),
-            request.amount(),
-            clock.instant()));
+            paymentId, request.checkoutId(), request.amount(), clock.instant()));
   }
 
   /** 자동결제 결과. 둘 중 하나만 값이 있다. */
@@ -95,9 +107,44 @@ public class MockPgClient implements PaymentClient {
     }
   }
 
+  /**
+   * 전체 또는 부분 취소. 남은 금액보다 많이 취소하면 거절한다(PAYMENT422_2). 부분 취소 금액의 통화가 결제 통화와 다르면 거절한다(PAYMENT422_4).
+   * 같은 멱등 키로 다시 보내면 처음 결과를 돌려준다. 처음 보내는 요청의 이유가 {@code fail_}로 시작하면 PG 서버 오류(PAYMENT502_1)를 흉내
+   * 낸다(이미 끝난 요청은 처음 결과를 돌려준다).
+   */
   @Override
   public PaymentClientResDTO.Cancellation cancel(PaymentClientReqDTO.Cancel request) {
-    throw new UnsupportedOperationException("담당자 구현(Mock PG): 전체/부분 취소");
+    PaymentClientResDTO.Cancellation done =
+        cancellationsByIdempotencyKey.get(request.idempotencyKey().value());
+    if (done != null) {
+      return done;
+    }
+    synchronized (remainingByPaymentId) {
+      done = cancellationsByIdempotencyKey.get(request.idempotencyKey().value());
+      if (done != null) {
+        return done;
+      }
+      if (request.reason() != null && request.reason().startsWith("fail_")) {
+        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+      }
+      Money remaining = remainingByPaymentId.get(request.paymentId());
+      if (remaining == null) {
+        throw new GeneralException(PaymentErrorCode.PAYMENT_NOT_FOUND);
+      }
+      Money cancel = request.isPartial() ? request.cancelAmount() : remaining;
+      if (!cancel.currency().equals(remaining.currency())) {
+        throw new GeneralException(PaymentErrorCode.CANCEL_CURRENCY_MISMATCH);
+      }
+      if (cancel.amount() > remaining.amount()) {
+        throw new GeneralException(PaymentErrorCode.CANCEL_AMOUNT_EXCEEDED);
+      }
+      Money left = remaining.minus(cancel);
+      remainingByPaymentId.put(request.paymentId(), left);
+      PaymentClientResDTO.Cancellation result =
+          new PaymentClientResDTO.Cancellation(request.paymentId(), cancel, left, clock.instant());
+      cancellationsByIdempotencyKey.put(request.idempotencyKey().value(), result);
+      return result;
+    }
   }
 
   @Override

@@ -99,6 +99,12 @@ public class TossPaymentClient implements PaymentClient {
         + Base64.getEncoder().encodeToString((secretKey + ":").getBytes(StandardCharsets.UTF_8));
   }
 
+  /** 결제 취소는 아직 구현 전이다(AI 결제 3단계). 구현하면 true로 바꾼다. */
+  @Override
+  public boolean supportsCancel() {
+    return false;
+  }
+
   @Override
   public PaymentClientResDTO.BillingKey issueBillingKey(
       PaymentClientReqDTO.IssueBillingKey request) {

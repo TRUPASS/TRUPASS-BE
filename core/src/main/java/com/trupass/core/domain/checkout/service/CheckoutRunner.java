@@ -1,0 +1,509 @@
+package com.trupass.core.domain.checkout.service;
+
+import com.trupass.core.domain.checkout.entity.Checkout;
+import com.trupass.core.domain.checkout.entity.CheckoutItem;
+import com.trupass.core.domain.checkout.entity.CheckoutStep;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
+import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
+import com.trupass.core.domain.merchant.client.MerchantClient;
+import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
+import com.trupass.core.domain.merchant.client.dto.MerchantClientResDTO;
+import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.domain.payment.service.PaymentChargeService;
+import com.trupass.core.global.apiPayload.code.BaseErrorCode;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.IdempotencyKey;
+import com.trupass.core.global.common.Money;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * 주문을 진행한다. 단계마다 "시도 기록(트랜잭션) → 판매자 · PG 호출(트랜잭션 밖) → 결과 기록(트랜잭션)"을 한다(규칙 6). 그래서 서버가 어느 순간에 꺼져도
+ * DB에 어디까지 했는지 남고, 재개할 때 같은 멱등키로 다시 불러 첫 결과를 받는다.
+ *
+ * <ol>
+ *   <li>앞으로: HOLD × 판매자 → COLLECT × 1 → PAY × 판매자 → CONFIRM × 판매자. 시간 초과 · 상대 서버 오류는 같은 멱등키로 한 번 더
+ *       부른다. 그래도 안 되면 "처리됐는지 모르는 실패"로 남긴다.
+ *   <li>실패하면 되돌린다(역순). 판매자에게 대금을 보낸 곳은 예약을 확정 · 취소해 돌려받고(판매자 환불 경로가 예약 취소뿐이다), 사용자 결제는 돌려받은 판매자 몫만큼
+ *       취소하고, 잡아 둔 자리는 해제한다. 처리됐는지 모르는 단계는 같은 멱등키로 다시 물어 결과를 확인한 뒤 되돌린다.
+ *   <li>되돌리기는 한 번 더 시도하고, 그래도 돈이 돌아오지 않은 곳이 있으면 {@code NEEDS_MANUAL_REVIEW}에서 멈춘다. 자리 해제 실패는 돈이 걸리지
+ *       않고 판매자가 만료 시각에 풀어 주므로 수동 확인으로 보내지 않는다.
+ * </ol>
+ *
+ * <p>진행은 {@code lease}로 한 실행자만 맡는다. 맡은 실행자가 죽으면 {@link CheckoutResumer}가 이어받는다.
+ */
+@Component
+class CheckoutRunner {
+  private static final Logger log = LoggerFactory.getLogger(CheckoutRunner.class);
+  private static final String MDC_KEY = "checkout_id";
+
+  /** 같은 멱등키로 다시 부르면 결과를 알 수 있는 실패(상대가 처리했는지 모른다). */
+  private static final Set<BaseErrorCode> RETRYABLE =
+      Set.of(
+          MerchantErrorCode.TIMEOUT,
+          MerchantErrorCode.UNAVAILABLE,
+          PaymentErrorCode.PG_TIMEOUT,
+          PaymentErrorCode.PG_UNAVAILABLE);
+
+  /** 되돌리기 한 가지를 시도하는 횟수(처음 + 재시도 1회). */
+  static final int COMPENSATION_ATTEMPTS = 2;
+
+  private final CheckoutStore store;
+  private final MerchantClient merchantClient;
+  private final PaymentChargeService paymentChargeService;
+  private final Clock clock;
+  private final Duration lease;
+
+  CheckoutRunner(
+      CheckoutStore store,
+      MerchantClient merchantClient,
+      PaymentChargeService paymentChargeService,
+      Clock clock,
+      @Value("${trupass.checkout.lease:2m}") Duration lease) {
+    this.store = store;
+    this.merchantClient = merchantClient;
+    this.paymentChargeService = paymentChargeService;
+    this.clock = clock;
+    this.lease = lease;
+  }
+
+  /**
+   * 주문을 끝까지 진행한다(완료 · 되돌림 · 수동 확인 필요 중 하나로). 다른 실행자가 맡고 있거나 이미 끝난 주문이면 아무것도 하지 않는다. 예상하지 못한 오류가 나면
+   * 진행을 놓고 멈춘다(재개 작업이 다시 이어받는다).
+   */
+  void run(Long checkoutId) {
+    Instant now = clock.instant();
+    CheckoutStore.Lease held = store.claim(checkoutId, now, now.plus(lease)).orElse(null);
+    if (held == null) {
+      return;
+    }
+    MDC.put(MDC_KEY, String.valueOf(checkoutId));
+    try {
+      CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+      if (snapshot.checkout().getStatus() == CheckoutStatus.IN_PROGRESS) {
+        String failure = forward(held);
+        if (failure == null) {
+          store.finish(held, CheckoutStatus.COMPLETED, clock.instant());
+          log.info("checkout completed: checkout={}", checkoutId);
+          return;
+        }
+        // 금액 불일치면 forward가 HOLD 성공과 함께 이미 적었다. 같은 값을 다시 적는다.
+        store.startCompensation(held, failure, clock.instant());
+        log.info("checkout compensating: checkout={} failure={}", checkoutId, failure);
+        snapshot = store.load(checkoutId);
+      }
+      if (snapshot.checkout().getStatus() == CheckoutStatus.COMPENSATING) {
+        CheckoutStatus end = compensate(held, snapshot);
+        store.finish(held, end, clock.instant());
+        if (end == CheckoutStatus.NEEDS_MANUAL_REVIEW) {
+          log.error("checkout needs manual review: checkout={}", checkoutId);
+        } else {
+          log.info("checkout compensated: checkout={}", checkoutId);
+        }
+      }
+    } catch (LeaseLostException e) {
+      // 잡은 시간이 지나 다른 실행자가 넘겨받았다. 그 실행자가 이어 가므로 기록 · 보상 없이 멈춘다(놓을 lease도 없다).
+      log.warn("checkout lease lost, stopping: checkout={}", checkoutId);
+    } catch (RuntimeException e) {
+      log.error("checkout run stopped unexpectedly: checkout={}", checkoutId, e);
+      store.releaseLease(held);
+    } finally {
+      MDC.remove(MDC_KEY);
+    }
+  }
+
+  // ---------------------------------------------------------------- 앞으로
+
+  /**
+   * 남은 단계를 차례로 진행한다. 실패하면 그 에러 코드, 모두 성공하면 {@code null}. 단계마다 다시 읽는다(PAY · CONFIRM은 앞 단계가 받은 hold
+   * id를 쓴다).
+   */
+  private String forward(CheckoutStore.Lease held) {
+    while (true) {
+      CheckoutStore.Snapshot snapshot = store.load(held.checkoutId());
+      CheckoutStep step =
+          snapshot.steps().stream()
+              .filter(s -> s.getStatus() != CheckoutStepStatus.SUCCEEDED)
+              .findFirst()
+              .orElse(null);
+      if (step == null) {
+        return null;
+      }
+      if (step.getStatus() == CheckoutStepStatus.FAILED) {
+        // 실패를 적은 뒤 되돌리기로 넘어가기 전에 서버가 꺼졌다.
+        return step.getErrorCode();
+      }
+      String failure = execute(held, snapshot, step);
+      if (failure != null) {
+        return failure;
+      }
+    }
+  }
+
+  /** 단계 하나. 실패하면 에러 코드. */
+  private String execute(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutStep step) {
+    // 앞선 실행이 이 단계를 불렀지만 결과를 적기 전에 멈췄다. 이번 호출이 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혀도 앞선 호출이 처리됐을 수
+    // 있으므로, 실패는 결과를 모르는 실패로 적어 되돌리기에서 같은 멱등키로 다시 확인하게 한다.
+    boolean resumed = step.getAttempts() > 0;
+    store.attempted(held, step.getId(), clock.instant(), clock.instant().plus(lease));
+    Outcome<StepResult> outcome = callWithRetry(held, () -> forwardCall(snapshot, step));
+    if (outcome.failure() != null) {
+      boolean unknown = outcome.unknown() || resumed;
+      store.failed(held, step.getId(), outcome.failure(), unknown, clock.instant());
+      log.info(
+          "checkout step failed: step={} merchant={} code={} unknown={}",
+          step.getType(),
+          step.getMerchantId(),
+          outcome.failure(),
+          unknown);
+      return outcome.failure();
+    }
+    StepResult result = outcome.value();
+    if (result.heldAmount() != null
+        && !fits(result.heldAmount(), snapshot.item(step.getItemId()), snapshot.checkout())) {
+      // 자리는 잡혔지만 판매자 금액이 주문 금액보다 높거나 통화가 다르다(그사이 값이 바뀌었다). 잡은 자리(hold id)와 되돌리기 전환을 한 번에 적어,
+      // 그 사이에 멈춰도 재개가 이 HOLD를 성공으로 보고 결제(COLLECT)로 넘어가지 않게 한다. 잡은 자리는 되돌리기에서 해제한다.
+      String failure = CheckoutErrorCode.AMOUNT_MISMATCH.getCode();
+      store.succeededThenCompensate(
+          held, step.getId(), result.externalId(), failure, clock.instant());
+      return failure;
+    }
+    store.succeeded(held, step.getId(), result.externalId(), clock.instant());
+    return null;
+  }
+
+  /** 판매자가 잡은 금액이 주문 항목의 통화와 같고 금액을 넘지 않는가. */
+  private static boolean fits(Money heldAmount, CheckoutItem item, Checkout checkout) {
+    return heldAmount.currency().equals(checkout.getCurrency())
+        && heldAmount.amount() <= item.getAmount();
+  }
+
+  /**
+   * 단계 호출 결과.
+   *
+   * @param externalId 상대가 준 번호(hold id · 결제 키 · 예약 번호).
+   * @param heldAmount HOLD일 때 판매자가 잡은 금액. 다른 단계는 {@code null}.
+   */
+  private record StepResult(String externalId, Money heldAmount) {}
+
+  /** 단계에 맞는 판매자 · PG 호출. */
+  private StepResult forwardCall(CheckoutStore.Snapshot snapshot, CheckoutStep step) {
+    Checkout checkout = snapshot.checkout();
+    IdempotencyKey key = new IdempotencyKey(step.getIdempotencyKey());
+    return switch (step.getType()) {
+      case HOLD -> {
+        CheckoutItem item = snapshot.item(step.getItemId());
+        MerchantClientResDTO.Hold hold =
+            merchantClient.hold(
+                new MerchantClientReqDTO.Hold(
+                    item.getMerchantId(), item.getOfferId(), item.getQuantity(), key));
+        yield new StepResult(hold.holdId(), hold.amount());
+      }
+      case COLLECT ->
+          new StepResult(
+              paymentChargeService
+                  .charge(
+                      checkout.getUserId(),
+                      checkout.getPaymentMethodId(),
+                      checkout.getPublicId(),
+                      checkout.getOrderName(),
+                      new Money(checkout.getTotalAmount(), checkout.getCurrency()),
+                      key)
+                  .paymentId(),
+              null);
+      case PAY -> {
+        String holdId = holdIdOf(snapshot, step.getItemId());
+        merchantClient.pay(
+            new MerchantClientReqDTO.Pay(
+                step.getMerchantId(),
+                holdId,
+                new Money(step.getAmount(), checkout.getCurrency()),
+                key));
+        yield new StepResult(holdId, null);
+      }
+      case CONFIRM ->
+          new StepResult(
+              merchantClient
+                  .confirm(step.getMerchantId(), holdIdOf(snapshot, step.getItemId()), key)
+                  .bookingId(),
+              null);
+    };
+  }
+
+  private static String holdIdOf(CheckoutStore.Snapshot snapshot, Long itemId) {
+    return snapshot.step(CheckoutStepType.HOLD, itemId).getExternalId();
+  }
+
+  // ---------------------------------------------------------------- 되돌리기
+
+  /** 성공한(또는 처리됐는지 모르는) 단계를 역순으로 되돌린다. 돈이 돌아오지 않은 곳이 있으면 수동 확인. */
+  private CheckoutStatus compensate(CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot) {
+    boolean moneyStuck = false;
+    long keptByMerchants = 0;
+    List<CheckoutItem> reversed = snapshot.items().reversed();
+
+    // 1. 판매자에게 대금을 보낸 곳: 예약을 확정 · 취소해 돌려받는다(CONFIRM · PAY의 역순).
+    for (CheckoutItem item : reversed) {
+      MerchantRefund refund = refundMerchant(held, snapshot, item);
+      if (refund == MerchantRefund.KEPT) {
+        moneyStuck = true;
+        keptByMerchants += item.getAmount();
+      }
+    }
+
+    // 2. 사용자 결제: 판매자에게서 돌려받은 몫(과 보내지 않은 몫)만큼 취소한다.
+    if (!refundCustomer(held, snapshot, keptByMerchants)) {
+      moneyStuck = true;
+    }
+
+    // 3. 잡아 둔 자리를 해제한다(HOLD의 역순).
+    for (CheckoutItem item : reversed) {
+      releaseHold(held, snapshot, item);
+    }
+    return moneyStuck ? CheckoutStatus.NEEDS_MANUAL_REVIEW : CheckoutStatus.COMPENSATED;
+  }
+
+  private enum MerchantRefund {
+    /** 대금을 보내지 않았다. */
+    NOTHING_PAID,
+    /** 돌려받았다. */
+    REFUNDED,
+    /** 돌려받지 못했다(수동 확인). */
+    KEPT
+  }
+
+  private MerchantRefund refundMerchant(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutItem item) {
+    CheckoutStep pay = snapshot.step(CheckoutStepType.PAY, item.getId());
+    CheckoutStep confirm = snapshot.step(CheckoutStepType.CONFIRM, item.getId());
+    if (pay.getStatus() == CheckoutStepStatus.COMPENSATION_FAILED
+        || confirm.getStatus() == CheckoutStepStatus.COMPENSATION_FAILED) {
+      return MerchantRefund.KEPT;
+    }
+    if (!touched(pay) && !touched(confirm)) {
+      // 대금을 보낸 적이 없거나, 앞선 실행에서 이미 돌려받았다(재개).
+      return confirm.getStatus() == CheckoutStepStatus.COMPENSATED
+          ? MerchantRefund.REFUNDED
+          : MerchantRefund.NOTHING_PAID;
+    }
+    String holdId = holdIdOf(snapshot, item.getId());
+    CheckoutStep target = confirm.getStatus() == CheckoutStepStatus.SUCCEEDED ? confirm : pay;
+    for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
+      store.compensationAttempted(
+          held, target.getId(), clock.instant(), clock.instant().plus(lease));
+      try {
+        String bookingId = confirm.getExternalId();
+        if (confirm.getStatus() != CheckoutStepStatus.SUCCEEDED) {
+          // 대금을 보냈는지 모르거나 보냈지만 확정하지 못했다. 같은 멱등키로 확정을 다시 불러 예약 번호를 얻는다.
+          try {
+            bookingId =
+                merchantClient
+                    .confirm(
+                        item.getMerchantId(),
+                        holdId,
+                        new IdempotencyKey(confirm.getIdempotencyKey()))
+                    .bookingId();
+          } catch (GeneralException e) {
+            if (e.getErrorCode() == MerchantErrorCode.REJECTED
+                && pay.getStatus() != CheckoutStepStatus.SUCCEEDED) {
+              // 확정할 수 없는 hold다(대금이 가지 않았다). 자리 해제만 하면 된다.
+              store.compensated(held, pay.getId(), clock.instant());
+              return MerchantRefund.NOTHING_PAID;
+            }
+            throw e;
+          }
+        }
+        store.requireOwner(held);
+        merchantClient.cancel(
+            item.getMerchantId(),
+            bookingId,
+            IdempotencyKey.of(snapshot.checkout().getPublicId(), item.getMerchantId(), "CANCEL"));
+        Instant now = clock.instant();
+        store.compensated(held, pay.getId(), now);
+        store.compensated(held, confirm.getId(), now);
+        store.compensated(held, snapshot.step(CheckoutStepType.HOLD, item.getId()).getId(), now);
+        return MerchantRefund.REFUNDED;
+      } catch (GeneralException e) {
+        log.warn(
+            "merchant refund failed: merchant={} attempt={} code={}",
+            item.getMerchantId(),
+            attempt + 1,
+            e.getErrorCode().getCode());
+        if (attempt == COMPENSATION_ATTEMPTS - 1) {
+          store.compensationFailed(
+              held, target.getId(), e.getErrorCode().getCode(), clock.instant());
+          return MerchantRefund.KEPT;
+        }
+      }
+    }
+    return MerchantRefund.KEPT;
+  }
+
+  /** 사용자 결제를 되돌린다. 돈이 모두 정리됐으면 true. */
+  private boolean refundCustomer(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, long keptByMerchants) {
+    Checkout checkout = snapshot.checkout();
+    CheckoutStep collect = snapshot.step(CheckoutStepType.COLLECT, null);
+    if (collect.getStatus() == CheckoutStepStatus.COMPENSATED) {
+      return keptByMerchants == 0;
+    }
+    if (collect.getStatus() == CheckoutStepStatus.COMPENSATION_FAILED) {
+      return false;
+    }
+    if (!touched(collect)) {
+      return keptByMerchants == 0;
+    }
+    long refundable = checkout.getTotalAmount() - keptByMerchants;
+    for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
+      store.compensationAttempted(
+          held, collect.getId(), clock.instant(), clock.instant().plus(lease));
+      try {
+        String paymentId = collect.getExternalId();
+        if (collect.getStatus() != CheckoutStepStatus.SUCCEEDED) {
+          // 결제됐는지 모른다. 같은 멱등키로 다시 불러 PG가 가진 첫 결과를 받는다.
+          paymentId =
+              paymentChargeService
+                  .charge(
+                      checkout.getUserId(),
+                      checkout.getPaymentMethodId(),
+                      checkout.getPublicId(),
+                      checkout.getOrderName(),
+                      new Money(checkout.getTotalAmount(), checkout.getCurrency()),
+                      new IdempotencyKey(collect.getIdempotencyKey()))
+                  .paymentId();
+          store.succeeded(held, collect.getId(), paymentId, clock.instant());
+        }
+        if (refundable > 0) {
+          store.requireOwner(held);
+          paymentChargeService.cancel(
+              paymentId,
+              refundable == checkout.getTotalAmount()
+                  ? null
+                  : new Money(refundable, checkout.getCurrency()),
+              "주문 되돌리기",
+              IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"));
+        }
+        store.compensated(held, collect.getId(), clock.instant());
+        return keptByMerchants == 0;
+      } catch (GeneralException e) {
+        if (e.getErrorCode() == PaymentErrorCode.PAYMENT_REJECTED) {
+          // 다시 물었더니 결제가 승인되지 않았다(돈이 나가지 않았다).
+          store.compensated(held, collect.getId(), clock.instant());
+          return keptByMerchants == 0;
+        }
+        log.warn(
+            "customer refund failed: attempt={} code={}", attempt + 1, e.getErrorCode().getCode());
+        if (attempt == COMPENSATION_ATTEMPTS - 1) {
+          store.compensationFailed(
+              held, collect.getId(), e.getErrorCode().getCode(), clock.instant());
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** 잡아 둔 자리를 놓는다. 실패해도 돈이 걸리지 않고 판매자가 만료 시각에 풀어 주므로 기록만 한다. */
+  private void releaseHold(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutItem item) {
+    CheckoutStep hold = snapshot.step(CheckoutStepType.HOLD, item.getId());
+    CheckoutStep pay = snapshot.step(CheckoutStepType.PAY, item.getId());
+    if (!touched(hold)
+        || touched(pay)
+        || hold.getStatus() == CheckoutStepStatus.COMPENSATION_FAILED) {
+      return;
+    }
+    IdempotencyKey releaseKey =
+        IdempotencyKey.of(snapshot.checkout().getPublicId(), item.getMerchantId(), "RELEASE");
+    for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
+      store.compensationAttempted(held, hold.getId(), clock.instant(), clock.instant().plus(lease));
+      try {
+        String holdId = hold.getExternalId();
+        if (hold.getStatus() != CheckoutStepStatus.SUCCEEDED) {
+          // 자리를 잡았는지 모른다. 같은 멱등키로 다시 물어 hold id를 얻는다.
+          holdId =
+              merchantClient
+                  .hold(
+                      new MerchantClientReqDTO.Hold(
+                          item.getMerchantId(),
+                          item.getOfferId(),
+                          item.getQuantity(),
+                          new IdempotencyKey(hold.getIdempotencyKey())))
+                  .holdId();
+          store.succeeded(held, hold.getId(), holdId, clock.instant());
+        }
+        store.requireOwner(held);
+        merchantClient.release(item.getMerchantId(), holdId, releaseKey);
+        store.compensated(held, hold.getId(), clock.instant());
+        return;
+      } catch (GeneralException e) {
+        if (e.getErrorCode() == MerchantErrorCode.SOLD_OUT
+            || e.getErrorCode() == MerchantErrorCode.OFFER_NOT_FOUND) {
+          // 다시 물었더니 자리를 잡지 못한 것이었다.
+          store.compensated(held, hold.getId(), clock.instant());
+          return;
+        }
+        if (attempt == COMPENSATION_ATTEMPTS - 1) {
+          log.warn(
+              "hold release failed, leaving it to expire: merchant={} code={}",
+              item.getMerchantId(),
+              e.getErrorCode().getCode());
+          store.compensationFailed(held, hold.getId(), e.getErrorCode().getCode(), clock.instant());
+        }
+      }
+    }
+  }
+
+  /** 성공했거나, 처리됐는지 모르게 실패한 단계(되돌릴 대상일 수 있다). */
+  private static boolean touched(CheckoutStep step) {
+    return step.getStatus() == CheckoutStepStatus.SUCCEEDED
+        || (step.getStatus() == CheckoutStepStatus.FAILED && step.isOutcomeUnknown());
+  }
+
+  // ---------------------------------------------------------------- 호출 도우미
+
+  /** 성공 값 또는 실패 코드. {@code unknown}이면 상대가 처리했는지 모른다. */
+  private record Outcome<T>(T value, String failure, boolean unknown) {}
+
+  /**
+   * 부른다. 결과를 모르는 실패면 같은 멱등키로 한 번 더 부른다. 다시 부르기 전에 아직 이 실행자가 맡고 있는지 본다(그사이 넘겨받혔으면 {@link
+   * LeaseLostException}으로 멈춘다).
+   *
+   * <p>앞선 호출의 결과를 모르면, 다시 부른 호출이 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혀도 실패는 결과를 모르는 실패로 남긴다. 앞선 호출이 처리됐을 수
+   * 있기 때문이다.
+   */
+  private <T> Outcome<T> callWithRetry(CheckoutStore.Lease held, Supplier<T> call) {
+    boolean earlierUnknown = false;
+    for (int attempt = 0; ; attempt++) {
+      if (attempt > 0) {
+        store.requireOwner(held);
+      }
+      try {
+        return new Outcome<>(call.get(), null, false);
+      } catch (GeneralException e) {
+        boolean retryable = RETRYABLE.contains(e.getErrorCode());
+        if (retryable && attempt == 0) {
+          earlierUnknown = true;
+          continue;
+        }
+        return new Outcome<>(null, e.getErrorCode().getCode(), retryable || earlierUnknown);
+      } catch (RuntimeException e) {
+        log.warn("checkout step call failed unexpectedly", e);
+        return new Outcome<>(null, CheckoutErrorCode.NEEDS_MANUAL_REVIEW.getCode(), true);
+      }
+    }
+  }
+}
