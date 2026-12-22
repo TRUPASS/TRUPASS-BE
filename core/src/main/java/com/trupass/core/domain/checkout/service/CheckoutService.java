@@ -1,22 +1,33 @@
 package com.trupass.core.domain.checkout.service;
 
+import com.trupass.core.domain.checkout.dto.CheckoutResDTO;
+import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
+import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.passkey.service.StepUpService;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
+import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 주문을 만들고 진행을 뒤에서 시작한다. 진행은 {@link CheckoutRunner}가 하고, 서버가 중간에 꺼지면 {@link CheckoutResumer}가 이어 간다.
@@ -68,6 +79,8 @@ public class CheckoutService {
   private final CheckoutStore store;
   private final CheckoutRunner runner;
   private final PaymentChargeService paymentChargeService;
+  private final MandateAuthorizationService mandateAuthorizationService;
+  private final StepUpService stepUpService;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
 
@@ -75,10 +88,14 @@ public class CheckoutService {
       CheckoutStore store,
       CheckoutRunner runner,
       PaymentChargeService paymentChargeService,
+      MandateAuthorizationService mandateAuthorizationService,
+      StepUpService stepUpService,
       Clock clock) {
     this.store = store;
     this.runner = runner;
     this.paymentChargeService = paymentChargeService;
+    this.mandateAuthorizationService = mandateAuthorizationService;
+    this.stepUpService = stepUpService;
     this.clock = clock;
     this.executor = new SimpleAsyncTaskExecutor("checkout-");
     this.executor.setVirtualThreads(true);
@@ -116,6 +133,116 @@ public class CheckoutService {
     return view(created);
   }
 
+  /**
+   * 초안을 승인하고 진행을 뒤에서 시작한다. 바로 돌려주는 상태는 {@code IN_PROGRESS}다.
+   *
+   * <p>승인 직전에 결제 권한을 다시 본다(그사이 폐기 · 한도 사용). 결제 권한의 승인 방식이 결제마다 패스키면 {@code X-Step-Up-Token}(동작
+   * {@code CHECKOUT_APPROVE}, 대상 주문 ID)을 확인한다. 토큰은 확인하면서 쓰므로, 그 뒤 승인이 실패해도 돌아오지 않는다.
+   *
+   * @param stepUpToken {@code X-Step-Up-Token} 헤더 값. 패스키가 필요 없으면 무시한다
+   * @throws GeneralException 내 주문이 아니면 {@code CHECKOUT404_1}, 초안이 아니면(이미 승인) {@code CHECKOUT409_1},
+   *     견적이 만료됐으면 {@code CHECKOUT409_4}, 결제 권한이 바뀌었으면 {@code CHECKOUT409_5}, 진행 중인 주문이 있으면 {@code
+   *     CHECKOUT409_3}, 결제 권한 문제는 {@code MANDATE404_2} · {@code MANDATE422_*}, 재확인 문제는 {@code
+   *     PASSKEY*}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
+   */
+  public CheckoutResDTO.CheckoutProgress approve(
+      Long userId, Long checkoutId, @Nullable String stepUpToken) {
+    Instant now = clock.instant();
+    CheckoutStore.Snapshot draft =
+        store
+            .loadOwned(userId, checkoutId)
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    Checkout checkout = draft.checkout();
+    if (checkout.getStatus() != CheckoutStatus.DRAFT) {
+      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
+    }
+    if (checkout.isExpired(now)) {
+      throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
+    }
+    if (!paymentChargeService.supportsCancel()) {
+      throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
+    }
+    Set<OfferCategory> categories = EnumSet.noneOf(OfferCategory.class);
+    draft.items().forEach(item -> categories.add(item.getCategory()));
+
+    // 재확인 토큰을 쓰기 전에, 승인할 수 있는 주문인지와 승인 방식을 본다(트랜잭션 밖. 재확인 저장소는 Redis다).
+    MandateAuthorizationService.Grant grant =
+        authorize(userId, checkout, categories, store.usedThisMonth(userId, now), now);
+    if (grant.passkeyRequired()) {
+      stepUpService.require(
+          userId, StepUpAction.CHECKOUT_APPROVE, String.valueOf(checkoutId), stepUpToken);
+    }
+
+    CheckoutStore.Snapshot approved;
+    try {
+      approved =
+          store.approve(
+              userId,
+              checkoutId,
+              clock.instant(),
+              (locked, used) -> authorize(userId, locked, categories, used, clock.instant()));
+    } catch (DataIntegrityViolationException e) {
+      if (String.valueOf(e.getMostSpecificCause().getMessage()).contains(RUNNING_CONSTRAINT)) {
+        throw new GeneralException(CheckoutErrorCode.ALREADY_RUNNING, e);
+      }
+      throw e;
+    }
+    executor.execute(() -> runner.run(checkoutId));
+    log.info("checkout approved: checkout={} total={}", checkoutId, checkout.getTotalAmount());
+    return progress(approved);
+  }
+
+  /** 결제 권한이 이 주문을 허락하는지. 초안을 만든 권한 · 카드와 같아야 한다. */
+  private MandateAuthorizationService.Grant authorize(
+      Long userId, Checkout checkout, Set<OfferCategory> categories, long used, Instant now) {
+    MandateAuthorizationService.Grant grant =
+        mandateAuthorizationService.authorize(
+            userId,
+            new Money(checkout.getTotalAmount(), checkout.getCurrency()),
+            categories,
+            used,
+            now);
+    if (!grant.mandateId().equals(checkout.getMandateId())
+        || !grant.paymentMethodId().equals(checkout.getPaymentMethodId())) {
+      throw new GeneralException(CheckoutErrorCode.MANDATE_CHANGED);
+    }
+    return grant;
+  }
+
+  /** 내 주문의 진행 상태(결제 진행 화면). 남의 주문이면 없는 주문과 같이 {@code CHECKOUT404_1}. */
+  public CheckoutResDTO.CheckoutProgress progress(Long userId, Long checkoutId) {
+    return store
+        .loadOwned(userId, checkoutId)
+        .map(CheckoutService::progress)
+        .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+  }
+
+  /** 탈퇴하면 끝난 주문에서 여행자 여권 정보를 지운다(이름 · 금액은 거래 기록으로 남는다). 탈퇴 트랜잭션 안에서 돈다. */
+  @EventListener
+  @Transactional
+  public void onUserWithdrawn(UserWithdrawnEvent event) {
+    store.clearPassports(event.userId());
+  }
+
+  static CheckoutResDTO.CheckoutProgress progress(CheckoutStore.Snapshot snapshot) {
+    var checkout = snapshot.checkout();
+    return new CheckoutResDTO.CheckoutProgress(
+        checkout.getId(),
+        checkout.getStatus().name(),
+        checkout.getTotalAmount(),
+        checkout.getCurrency(),
+        checkout.getFailureCode(),
+        snapshot.steps().stream()
+            .map(CheckoutService::stepView)
+            .map(v ->
+                new CheckoutResDTO.CheckoutProgressStep(
+                    v.type(), v.merchantId(), v.status(), v.errorCode()))
+            .toList(),
+        checkout.getCreatedAt(),
+        checkout.getApprovedAt(),
+        checkout.getFinishedAt());
+  }
+
   /** 내 주문의 진행 상태. 남의 주문이면 없는 주문과 같이 {@code CHECKOUT404_1}. */
   public CheckoutView get(Long userId, Long checkoutId) {
     return store
@@ -143,7 +270,7 @@ public class CheckoutService {
     new Money(0, command.currency());
   }
 
-  private static String newPublicId() {
+  static String newPublicId() {
     return "co_" + UUID.randomUUID().toString().replace("-", "");
   }
 

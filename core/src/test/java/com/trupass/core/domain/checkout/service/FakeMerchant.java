@@ -3,6 +3,7 @@ package com.trupass.core.domain.checkout.service;
 import com.trupass.core.domain.merchant.client.MerchantClient;
 import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
 import com.trupass.core.domain.merchant.client.dto.MerchantClientResDTO;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
@@ -25,6 +26,7 @@ import java.util.function.Supplier;
 final class FakeMerchant implements MerchantClient {
 
   enum Op {
+    QUOTE,
     HOLD,
     PAY,
     CONFIRM,
@@ -55,6 +57,9 @@ final class FakeMerchant implements MerchantClient {
   private final Map<String, String> bookingHolds = new ConcurrentHashMap<>();
   private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
   private final Map<String, Runnable> hooks = new ConcurrentHashMap<>();
+  private final Map<String, Long> quotePrices = new ConcurrentHashMap<>();
+  private final Map<String, OfferCategory> categories =
+      new ConcurrentHashMap<>(Map.of("A", OfferCategory.FLIGHT, "B", OfferCategory.STAY));
 
   void reset() {
     prices.clear();
@@ -64,6 +69,12 @@ final class FakeMerchant implements MerchantClient {
     bookingHolds.clear();
     calls.clear();
     hooks.clear();
+    quotePrices.clear();
+  }
+
+  /** 판매자 {@code merchantId}가 견적에서 요청 금액 대신 {@code amount}를 부르게 한다(그사이 값이 바뀌었다). */
+  void quotePrice(String merchantId, long amount) {
+    quotePrices.put(merchantId, amount);
   }
 
   void offer(String offerId, long amount) {
@@ -110,6 +121,30 @@ final class FakeMerchant implements MerchantClient {
   @Override
   public List<MerchantClientResDTO.Offer> searchOffers(MerchantClientReqDTO.SearchOffers request) {
     return List.of();
+  }
+
+  /**
+   * 견적. 요청 금액으로 {@code Q-<merchant>-<n>} 상품을 만든다. {@link #quotePrice}로 판매자가 다른 금액을 부르게 할 수 있다. 같은
+   * 멱등키면 처음 견적을 돌려준다.
+   */
+  @Override
+  public MerchantClientResDTO.Quote quote(MerchantClientReqDTO.Quote request) {
+    return handle(
+        Op.QUOTE,
+        request.merchantId(),
+        request.idempotencyKey(),
+        () -> {
+          long amount = quotePrices.getOrDefault(request.merchantId(), request.amount().amount());
+          String offerId = "Q-" + request.merchantId() + "-" + prices.size();
+          prices.put(offerId, amount);
+          return new MerchantClientResDTO.Quote(
+              offerId,
+              request.merchantId(),
+              categories.getOrDefault(request.merchantId(), OfferCategory.FLIGHT),
+              request.title(),
+              new Money(amount, request.amount().currency()),
+              Instant.parse("2026-12-01T00:15:00Z"));
+        });
   }
 
   @Override

@@ -63,7 +63,54 @@ public class Checkout {
   @Column(name = "finished_at")
   private Instant finishedAt;
 
+  /** 초안을 만든 검색. 엔진만으로 만든 주문은 비어 있다. */
+  @Column(name = "search_id")
+  private Long searchId;
+
+  @Column(name = "search_version_no")
+  private Integer searchVersionNo;
+
+  /** 이 주문을 허락한 결제 권한. */
+  @Column(name = "mandate_id")
+  private Long mandateId;
+
+  /** 판매자 견적이 만료되는 시각. 지나면 승인하지 못한다. */
+  @Column(name = "expires_at")
+  private Instant expiresAt;
+
+  /** 사용자가 승인한 시각. 결제 권한 월 한도를 이 시각으로 센다. */
+  @Column(name = "approved_at")
+  private Instant approvedAt;
+
+  /** 판매자에게 여행자 개인정보를 제공하는 데 동의한 시각. */
+  @Column(name = "personal_info_agreed_at")
+  private Instant personalInfoAgreedAt;
+
   protected Checkout() {}
+
+  /** 주문 초안. 사용자가 승인하면({@link #approve}) 진행을 시작한다. */
+  public static Checkout draft(
+      String publicId,
+      Long userId,
+      Long paymentMethodId,
+      Long mandateId,
+      Long searchId,
+      int searchVersionNo,
+      String orderName,
+      long totalAmount,
+      String currency,
+      Instant expiresAt,
+      Instant now) {
+    Checkout checkout =
+        new Checkout(publicId, userId, paymentMethodId, orderName, totalAmount, currency, now);
+    checkout.status = CheckoutStatus.DRAFT;
+    checkout.mandateId = mandateId;
+    checkout.searchId = searchId;
+    checkout.searchVersionNo = searchVersionNo;
+    checkout.expiresAt = expiresAt;
+    checkout.personalInfoAgreedAt = now;
+    return checkout;
+  }
 
   public Checkout(
       String publicId,
@@ -82,6 +129,21 @@ public class Checkout {
     this.status = CheckoutStatus.IN_PROGRESS;
     this.createdAt = now;
     this.updatedAt = now;
+  }
+
+  /** 사용자가 승인했다. 진행을 시작한다. 초안이 아니면 부르는 쪽이 먼저 막는다. */
+  public void approve(Instant now) {
+    if (status != CheckoutStatus.DRAFT) {
+      throw new IllegalStateException("checkout " + id + " is " + status);
+    }
+    this.status = CheckoutStatus.IN_PROGRESS;
+    this.approvedAt = now;
+    this.updatedAt = now;
+  }
+
+  /** 견적 유효시간이 지났는가. */
+  public boolean isExpired(Instant now) {
+    return expiresAt != null && !now.isBefore(expiresAt);
   }
 
   /** 앞으로 가는 단계가 실패했다. 지금부터 성공한 단계를 되돌린다. */
@@ -150,6 +212,30 @@ public class Checkout {
 
   public String getLeaseOwner() {
     return leaseOwner;
+  }
+
+  public Long getSearchId() {
+    return searchId;
+  }
+
+  public Integer getSearchVersionNo() {
+    return searchVersionNo;
+  }
+
+  public Long getMandateId() {
+    return mandateId;
+  }
+
+  public Instant getExpiresAt() {
+    return expiresAt;
+  }
+
+  public Instant getApprovedAt() {
+    return approvedAt;
+  }
+
+  public Instant getPersonalInfoAgreedAt() {
+    return personalInfoAgreedAt;
   }
 
   public Instant getCreatedAt() {

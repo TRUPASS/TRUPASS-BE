@@ -75,6 +75,36 @@ class MockMerchantClientTest {
   }
 
   @Test
+  void 견적은_멱등키_헤더와_상품_이름_금액을_보내고_판매자가_부른_금액을_돌려준다() {
+    IdempotencyKey key = IdempotencyKey.of("co_1", "B", "QUOTE");
+    server
+        .expect(requestTo(BASE + "/merchants/B/quotes"))
+        .andExpect(method(HttpMethod.POST))
+        .andExpect(header(IdempotencyKey.HEADER, key.value()))
+        .andExpect(
+            content()
+                .json(
+                    "{\"title\":\"도쿄 호텔 2박\",\"amount\":280000,\"currency\":\"KRW\"}",
+                    JsonCompareMode.STRICT))
+        .andRespond(
+            withSuccess(
+                """
+                {"offerId":"Q-B-1","merchantId":"B","category":"STAY","title":"도쿄 호텔 2박",
+                 "amount":300000,"currency":"KRW","expiresAt":"2026-12-01T00:15:00Z"}
+                """,
+                MediaType.APPLICATION_JSON));
+
+    MerchantClientResDTO.Quote quote =
+        client.quote(new MerchantClientReqDTO.Quote("B", "도쿄 호텔 2박", Money.krw(280_000), key));
+
+    assertThat(quote.offerId()).isEqualTo("Q-B-1");
+    assertThat(quote.category()).isEqualTo(OfferCategory.STAY);
+    assertThat(quote.amount()).isEqualTo(Money.krw(300_000));
+    assertThat(quote.expiresAt()).isEqualTo(Instant.parse("2026-12-01T00:15:00Z"));
+    server.verify();
+  }
+
+  @Test
   void hold는_멱등키_헤더와_본문을_보내고_잡은_금액을_돌려준다() {
     server
         .expect(requestTo(BASE + "/merchants/A/holds"))

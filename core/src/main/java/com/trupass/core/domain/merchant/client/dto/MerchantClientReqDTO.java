@@ -27,6 +27,15 @@ public final class MerchantClientReqDTO {
   }
 
   /** 자리 잡기(HOLD). */
+  /**
+   * 견적 요청.
+   *
+   * @param title 상품 이름(판매자 화면 · 영수증에 쓴다).
+   * @param amount 검색에서 본 금액(전체 인원 · 전체 기간).
+   */
+  public record Quote(
+      String merchantId, String title, Money amount, IdempotencyKey idempotencyKey) {}
+
   public record Hold(
       String merchantId, String offerId, int quantity, IdempotencyKey idempotencyKey) {}
 

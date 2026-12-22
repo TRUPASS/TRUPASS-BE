@@ -9,6 +9,11 @@ import java.util.List;
 /** Duffel 항공·Stays 구현체 자리. 키는 환경 변수 {@code DUFFEL_ACCESS_TOKEN}으로 받는다. */
 public class DuffelMerchantClient implements MerchantClient {
   @Override
+  public MerchantClientResDTO.Quote quote(MerchantClientReqDTO.Quote request) {
+    throw new UnsupportedOperationException("Duffel 연동 예정: 견적");
+  }
+
+  @Override
   public List<MerchantClientResDTO.Offer> searchOffers(MerchantClientReqDTO.SearchOffers request) {
     throw new UnsupportedOperationException("Duffel 연동 예정: 상품 검색");
   }

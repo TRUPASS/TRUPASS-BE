@@ -79,6 +79,29 @@ public class MockMerchantClient implements MerchantClient {
   }
 
   @Override
+  public MerchantClientResDTO.Quote quote(MerchantClientReqDTO.Quote request) {
+    QuoteDto quote =
+        call(() ->
+            restClient
+                .post()
+                .uri("/merchants/{merchantId}/quotes", request.merchantId())
+                .headers(request.idempotencyKey().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(
+                    new QuoteRequestDto(
+                        request.title(), request.amount().amount(), request.amount().currency()))
+                .retrieve()
+                .body(QuoteDto.class));
+    return new MerchantClientResDTO.Quote(
+        quote.offerId(),
+        quote.merchantId(),
+        quote.category(),
+        quote.title(),
+        new Money(quote.amount(), quote.currency()),
+        quote.expiresAt());
+  }
+
+  @Override
   public MerchantClientResDTO.Hold hold(MerchantClientReqDTO.Hold request) {
     HoldDto hold =
         call(() ->
@@ -226,6 +249,18 @@ public class MockMerchantClient implements MerchantClient {
       String title,
       long amount,
       String currency) {}
+
+  record QuoteRequestDto(String title, long amount, String currency) {}
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record QuoteDto(
+      String offerId,
+      String merchantId,
+      OfferCategory category,
+      String title,
+      long amount,
+      String currency,
+      Instant expiresAt) {}
 
   record HoldRequestDto(String offerId, int quantity) {}
 

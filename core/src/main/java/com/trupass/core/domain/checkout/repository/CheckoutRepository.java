@@ -55,6 +55,20 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   @Query("select c from Checkout c where c.id = :id")
   Optional<Checkout> findByIdForUpdate(@Param("id") Long id);
 
+  /** 승인한 주문을 잠근다(초안 → 진행 전환). 같은 초안을 두 번 승인해도 하나만 통과한다. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select c from Checkout c where c.id = :id and c.userId = :userId")
+  Optional<Checkout> findOwnedForUpdate(@Param("id") Long id, @Param("userId") Long userId);
+
+  /** {@code since} 뒤에 승인한 주문 금액의 합. 결제 권한 월 한도를 센다. 되돌려 끝난 주문과 초안은 세지 않는다. */
+  @Query(
+      "select coalesce(sum(c.totalAmount), 0) from Checkout c"
+          + " where c.userId = :userId and c.status in :counted and c.approvedAt >= :since")
+  long sumApprovedSince(
+      @Param("userId") Long userId,
+      @Param("counted") Collection<CheckoutStatus> counted,
+      @Param("since") Instant since);
+
   /** 진행 중인데 아무도 잡고 있지 않은 주문(서버가 중간에 꺼진 경우). */
   @Query(
       "select c.id from Checkout c where c.status in :running"

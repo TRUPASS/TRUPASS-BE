@@ -22,6 +22,20 @@ public final class MerchantClientResDTO {
       Instant expiresAt) {}
 
   /** 재고만 잡은 상태. 돈은 아직 움직이지 않았다. {@code expiresAt}이 지나면 판매자가 자동 해제한다. */
+  /**
+   * 견적. {@code offerId}로 hold를 잡는다.
+   *
+   * @param amount 판매자가 확정한 금액. 요청 금액과 다를 수 있다.
+   * @param expiresAt 이 시각이 지나면 hold를 잡지 못한다.
+   */
+  public record Quote(
+      String offerId,
+      String merchantId,
+      OfferCategory category,
+      String title,
+      Money amount,
+      Instant expiresAt) {}
+
   public record Hold(
       String holdId, String merchantId, String offerId, Money amount, Instant expiresAt) {}
 

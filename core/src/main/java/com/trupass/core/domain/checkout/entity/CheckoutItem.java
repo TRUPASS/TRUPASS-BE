@@ -43,6 +43,10 @@ public class CheckoutItem {
   @Column(nullable = false)
   private long amount;
 
+  /** 검색에서 본 금액. 판매자 견적({@link #amount})과 다를 수 있다. 엔진만으로 만든 주문은 비어 있다. */
+  @Column(name = "searched_amount")
+  private Long searchedAmount;
+
   protected CheckoutItem() {}
 
   public CheckoutItem(
@@ -62,6 +66,20 @@ public class CheckoutItem {
     this.title = title;
     this.quantity = quantity;
     this.amount = amount;
+  }
+
+  /** 견적으로 확정한 항목. {@code searchedAmount}는 검색에서 본 금액이다. */
+  public CheckoutItem(
+      Long checkoutId,
+      int seq,
+      String merchantId,
+      String offerId,
+      OfferCategory category,
+      String title,
+      long amount,
+      long searchedAmount) {
+    this(checkoutId, seq, merchantId, offerId, category, title, 1, amount);
+    this.searchedAmount = searchedAmount;
   }
 
   public Long getId() {
@@ -98,5 +116,9 @@ public class CheckoutItem {
 
   public long getAmount() {
     return amount;
+  }
+
+  public Long getSearchedAmount() {
+    return searchedAmount;
   }
 }
