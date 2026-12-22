@@ -27,7 +27,9 @@ public enum CheckoutErrorCode implements BaseErrorCode {
       "CHECKOUT503_1",
       "지금 결제사 설정으로는 실패한 주문을 되돌릴 수 없어 주문을 시작할 수 없습니다."),
   NEEDS_MANUAL_REVIEW(
-      HttpStatus.INTERNAL_SERVER_ERROR, "CHECKOUT500_1", "자동 되돌리기에 실패해 수동 확인이 필요합니다.");
+      HttpStatus.INTERNAL_SERVER_ERROR, "CHECKOUT500_1", "자동 되돌리기에 실패해 수동 확인이 필요합니다."),
+  /** 주문을 끝내려는데 원장에서 사용자에게서 맡은 돈이 0이 아니다. 응답이 아니라 주문의 실패 코드로 남는다. */
+  LEDGER_UNSETTLED(HttpStatus.INTERNAL_SERVER_ERROR, "CHECKOUT500_2", "정산이 맞지 않아 운영자가 확인하고 있습니다.");
 
   private final HttpStatus status;
   private final String code;

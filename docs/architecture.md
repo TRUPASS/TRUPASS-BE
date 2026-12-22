@@ -134,10 +134,10 @@ payment/
 | --- | --- | --- |
 | `trip` | `TripService`, `AgentClient` → `HttpAgentClient`(agent `/compose`), `TripErrorCode` | 여행 요청·패키지 후보 엔티티, API |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
-| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 엔티티(V21 · V22) | 원장 기록, 내 여행 목록 |
+| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 엔티티(V21 · V22) | 내 여행 목록 |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
-| `ledger` | (비어 있음) | 원장 엔티티·service |
+| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액) | 결제사 정산 내역과의 기간별 대사 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
 | `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제, 주문용 `snapshots`), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | |
@@ -451,21 +451,47 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 - HOLD 금액이 주문 항목보다 높거나 통화가 다르면, hold id와 되돌리기 전환을 한 트랜잭션에 적고 결제(COLLECT) 전에 멈춘다(`CHECKOUT409_2`).
 - 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`. Mock PG와 토스는 모두 한다) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
 - 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
-- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다. 원장은 아직 없다.
+- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다.
 - 주문은 결제한 결제사(`checkouts.payment_provider`)와 같은 설정일 때만 진행 · 재개한다. 다른 결제사는 그 결제를 몰라 "승인되지 않았다"고 답하고, 그러면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정이 다른 주문이 있으면 `CheckoutResumer`가 에러 로그를 남기고, 설정을 되돌리면 이어 간다.
 - 토스 취소(`TossPaymentClient.cancel`): `POST /v1/payments/{paymentKey}/cancel`에 단계와 같은 규칙의 멱등키를 보낸다(토스는 15일 동안 처음 결과를 돌려준다).
   - 취소 거절은 `PAYMENT422_5`다. 엔진이 `PAYMENT422_1`을 "승인되지 않았다"로 읽어 되돌림 완료로 닫으므로 그 코드를 쓰지 않는다.
   - 전액 취소인데 이미 전부 취소된 결제면 조회한 결과로 성공 처리한다. 부분 취소인데 이미 전부 취소됐으면 의도보다 많이 돌려준 것이라 거절로 보고 수동 확인으로 멈춘다.
 - 결제 웹훅(`POST /webhooks/payments`, 토스 `PAYMENT_STATUS_CHANGED`): 본문은 결제 키를 알려 주는 신호로만 쓰고 `GET /v1/payments/{paymentKey}`로 다시 조회한 상태를 쓴다. 그래서 본문을 꾸며 보내도 상태를 바꿀 수 없다. 웹훅 서명은 검증하지 않는다.
   - `PaymentService`가 `PaymentStatusChangedEvent`를 발행하고 `CheckoutPaymentListener`가 받는다(결제 → 주문 의존을 만들지 않는다).
-  - 완료된 주문의 결제가 취소됐으면 우리가 부른 취소가 아니므로 `NEEDS_MANUAL_REVIEW`(실패 코드 `CHECKOUT409_6`)로 돌린다. 예약은 자동으로 취소하지 않는다.
-  - 되돌리는 중이거나 끝난 주문의 취소는 우리가 부른 것이라 그대로 둔다. 앞으로 가는 중인 주문이면 `CHECKOUT409_1`로 답해 토스가 나중에 다시 보내게 한다.
+  - 원장에 적힌 환불보다 많이 취소됐으면 그 차이를 원장에 적는다. 결제사 화면에서 취소했거나, 우리가 부른 취소의 응답을 잃은 경우다. 완료된 주문이면 `NEEDS_MANUAL_REVIEW`(실패 코드 `CHECKOUT409_6`)로 돌린다. 예약은 자동으로 취소하지 않는다.
+  - 승인 응답을 잃어 결제 키를 끝내 확인하지 못한 주문도, 토스가 그 주문번호의 취소라고 알려 오면 결제와 취소를 함께 적는다. 원장이 맞아도 수동 확인 상태는 사람이 푼다.
+  - 진행 중이거나 되돌리는 중인 주문이면 `CHECKOUT409_1`로 답해 토스가 나중에 다시 보내게 한다(실행자가 맡고 있는 주문을 밖에서 바꾸지 않는다).
   - 주문은 결제 키가 아니라 토스가 돌려준 주문번호(`orderId` = `public_id`)로 찾는다. 승인 직후 결제 키를 저장하기 전에 온 취소도 놓치지 않는다.
   - 토스는 자동결제 승인 때는 웹훅을 보내지 않는다. 승인 결과는 엔진이 결제를 부른 응답으로 안다.
 - Mock PG와 mock-merchant는 상태를 메모리에만 둔다(개발용 한계. 토스 · 실제 판매자는 상태를 그쪽이 가진다).
   - COLLECT가 성공한 뒤 core를 다시 띄우면 그 결제를 취소할 수 없어 되돌리기가 `NEEDS_MANUAL_REVIEW`로 멈춘다.
   - 승인됐지만 결과를 적기 전에 core를 다시 띄우면, 새 Mock PG는 이전 승인과 billing key를 몰라 같은 키 재확인에 거절로 답한다. 그래서 실제로는 승인된 결제를 미승인으로 보고 `COMPENSATED`로 닫을 수 있다.
   - mock-merchant를 다시 띄우면 예약을 잃는다. core는 DB에 성공으로 적힌 단계를 판매자에게 다시 확인하지 않는다.
+
+### 원장 (`ledger`)
+
+돈이 움직일 때마다 `ledger_entries`에 분개 한 줄을 남긴다. 한 줄이 차변 · 대변 계정과 금액을 모두 가져 늘 균형이 맞는다. 고치거나 지우지 않는다.
+
+| 종류 | 언제 | 차변 → 대변 |
+| --- | --- | --- |
+| `CUSTOMER_PAYMENT` | COLLECT 성공 | `PG_RECEIVABLE` → `CUSTOMER_DEPOSIT` |
+| `MERCHANT_PAYMENT` | PAY 성공 | `CUSTOMER_DEPOSIT` → `MERCHANT_BALANCE` |
+| `MERCHANT_REFUND` | 예약 취소로 돌려받음 | `MERCHANT_BALANCE` → `CUSTOMER_DEPOSIT` |
+| `CUSTOMER_REFUND` | 결제 취소 | `CUSTOMER_DEPOSIT` → `PG_RECEIVABLE` |
+
+- `CheckoutStore`가 단계 상태를 적는 트랜잭션에서 함께 적는다. 그래서 단계는 성공인데 원장에 없는 경우가 생기지 않는다. 키는 외부 호출 멱등키와 같은 규칙이라 재개 · 재시도해도 한 번만 남는다. 같은 키에 다른 금액이 오면 던진다.
+- 환불은 요청한 금액이 아니라 판매자 · 결제사가 실제로 돌려준 금액을 적는다. 사용자 환불은 이번 취소액이 아니라 그 결제에서 지금까지 취소된 전부에서 이미 적은 환불을 뺀 값이라, 되돌리기 전에 결제사 화면에서 일부를 취소했어도 맞는다.
+- 원장이 생기기 전에 결제된 주문: 주문을 닫거나 취소를 적기 전에, 성공한 COLLECT · PAY가 원장에 없으면 단계 기록으로 채운다. 그래서 빈 원장의 잔액 0으로 정산이 맞다고 닫지 않는다. 이미 끝난 주문은 취소 웹훅이 올 때까지 원장에 줄이 없다.
+- 주문이 끝나면 그 주문의 `CUSTOMER_DEPOSIT` 잔액은 0이어야 한다. 완료 · 되돌림 완료로 닫을 때 0이 아니면 `NEEDS_MANUAL_REVIEW`(`CHECKOUT500_2`, 앞서 실패한 단계가 있으면 그 코드)로 닫는다. 판매자가 수수료를 떼고 돌려준 경우가 여기 걸린다.
+- 정산이 남은 주문 찾기: `CUSTOMER_DEPOSIT` 잔액이 양수면 돌려주거나 지급할 돈이 남았고, 음수면 받은 것보다 많이 내보냈다.
+
+```sql
+SELECT checkout_id, SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amount END) AS deposit
+FROM ledger_entries
+WHERE 'CUSTOMER_DEPOSIT' IN (credit_account, debit_account)
+GROUP BY checkout_id
+HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amount END) <> 0;
+```
 
 ### 주문 공개 API (`checkout/controller`)
 

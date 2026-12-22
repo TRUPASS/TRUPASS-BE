@@ -95,8 +95,8 @@ class CheckoutRunner {
       if (snapshot.checkout().getStatus() == CheckoutStatus.IN_PROGRESS) {
         String failure = forward(held);
         if (failure == null) {
-          store.finish(held, CheckoutStatus.COMPLETED, clock.instant());
-          log.info("checkout completed: checkout={}", checkoutId);
+          CheckoutStatus end = store.finish(held, CheckoutStatus.COMPLETED, clock.instant());
+          log.info("checkout finished: checkout={} status={}", checkoutId, end);
           return;
         }
         // 금액 불일치면 forward가 HOLD 성공과 함께 이미 적었다. 같은 값을 다시 적는다.
@@ -105,8 +105,7 @@ class CheckoutRunner {
         snapshot = store.load(checkoutId);
       }
       if (snapshot.checkout().getStatus() == CheckoutStatus.COMPENSATING) {
-        CheckoutStatus end = compensate(held, snapshot);
-        store.finish(held, end, clock.instant());
+        CheckoutStatus end = store.finish(held, compensate(held, snapshot), clock.instant());
         if (end == CheckoutStatus.NEEDS_MANUAL_REVIEW) {
           log.error("checkout needs manual review: checkout={}", checkoutId);
         } else {
@@ -327,14 +326,22 @@ class CheckoutRunner {
           }
         }
         store.requireOwner(held);
-        merchantClient.cancel(
-            item.getMerchantId(),
+        MerchantClientResDTO.Cancellation cancellation =
+            merchantClient.cancel(
+                item.getMerchantId(),
+                bookingId,
+                IdempotencyKey.of(
+                    snapshot.checkout().getPublicId(), item.getMerchantId(), "CANCEL"));
+        store.merchantRefunded(
+            held,
+            item,
+            List.of(
+                pay.getId(),
+                confirm.getId(),
+                snapshot.step(CheckoutStepType.HOLD, item.getId()).getId()),
             bookingId,
-            IdempotencyKey.of(snapshot.checkout().getPublicId(), item.getMerchantId(), "CANCEL"));
-        Instant now = clock.instant();
-        store.compensated(held, pay.getId(), now);
-        store.compensated(held, confirm.getId(), now);
-        store.compensated(held, snapshot.step(CheckoutStepType.HOLD, item.getId()).getId(), now);
+            cancellation.refundedAmount(),
+            clock.instant());
         return MerchantRefund.REFUNDED;
       } catch (GeneralException e) {
         log.warn(
@@ -388,15 +395,19 @@ class CheckoutRunner {
         }
         if (refundable > 0) {
           store.requireOwner(held);
-          paymentChargeService.cancel(
-              paymentId,
-              refundable == checkout.getTotalAmount()
-                  ? null
-                  : new Money(refundable, checkout.getCurrency()),
-              "주문 되돌리기",
-              IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"));
+          PaymentChargeService.Cancelled cancelled =
+              paymentChargeService.cancel(
+                  paymentId,
+                  refundable == checkout.getTotalAmount()
+                      ? null
+                      : new Money(refundable, checkout.getCurrency()),
+                  "주문 되돌리기",
+                  IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"));
+          store.customerRefunded(
+              held, collect.getId(), paymentId, cancelled.remaining(), clock.instant());
+        } else {
+          store.compensated(held, collect.getId(), clock.instant());
         }
-        store.compensated(held, collect.getId(), clock.instant());
         return keptByMerchants == 0;
       } catch (GeneralException e) {
         if (e.getErrorCode() == PaymentErrorCode.PAYMENT_REJECTED) {

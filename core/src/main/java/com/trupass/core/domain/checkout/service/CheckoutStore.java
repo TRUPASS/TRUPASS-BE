@@ -5,18 +5,22 @@ import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutStepRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
+import com.trupass.core.domain.ledger.entity.enums.LedgerEntryType;
+import com.trupass.core.domain.ledger.service.LedgerService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.traveler.service.TravelerSnapshot;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
+import com.trupass.core.global.common.Money;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -26,6 +30,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +42,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 class CheckoutStore {
+  private static final Logger log = LoggerFactory.getLogger(CheckoutStore.class);
+
   static final Set<CheckoutStatus> RUNNING =
       EnumSet.of(CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING);
 
@@ -104,6 +113,7 @@ class CheckoutStore {
   private final CheckoutStepRepository stepRepository;
   private final CheckoutTravelerRepository travelerRepository;
   private final UserService userService;
+  private final LedgerService ledgerService;
   private final PaymentChargeService paymentChargeService;
 
   CheckoutStore(
@@ -112,12 +122,14 @@ class CheckoutStore {
       CheckoutStepRepository stepRepository,
       CheckoutTravelerRepository travelerRepository,
       UserService userService,
-      PaymentChargeService paymentChargeService) {
+      PaymentChargeService paymentChargeService,
+      LedgerService ledgerService) {
     this.checkoutRepository = checkoutRepository;
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
     this.travelerRepository = travelerRepository;
     this.userService = userService;
+    this.ledgerService = ledgerService;
     this.paymentChargeService = paymentChargeService;
   }
 
@@ -311,33 +323,57 @@ class CheckoutStore {
   }
 
   /**
-   * 결제사에서 결제가 취소됐다. 완료된 주문이면 우리가 부른 취소가 아니므로(되돌리기는 완료된 주문에 하지 않는다) 수동 확인으로 돌린다. 되돌리는 중이거나 끝난 주문의
-   * 취소는 우리가 부른 것이라 그대로 둔다. 여러 번 불러도 결과가 같다.
+   * 결제사에서 결제가 취소됐다. 원장에 적힌 환불보다 많이 취소됐으면 그 차이는 우리가 적지 못한 취소다(결제사 화면에서 취소했거나, 우리가 부른 취소의 응답을 잃었다).
+   * 차이를 원장에 적고, 완료된 주문이면 수동 확인으로 돌린다. 여러 번 불러도 결과가 같다.
    *
-   * @return 수동 확인으로 돌린 주문. 바꾼 것이 없으면 비어 있다
-   * @throws GeneralException 아직 앞으로 가는 중이면 {@code CHECKOUT409_1}. 실행자가 맡고 있어 여기서 바꾸지 않는다(끝난 뒤 다시
-   *     본다)
+   * @param cancelledTotal 그 결제에서 지금까지 취소된 금액의 합
+   * @return 원장에 새로 적은 주문. 적은 것이 없으면 비어 있다
+   * @throws GeneralException 아직 진행 중이면(되돌리는 중 포함) {@code CHECKOUT409_1}. 실행자가 맡고 있어 여기서 적지 않는다(끝난 뒤
+   *     다시 본다)
    */
   @Transactional
-  Optional<Long> paymentCancelledOutside(String publicId, String paymentId, Instant now) {
+  Optional<Long> paymentCancelledOutside(
+      String publicId, String paymentId, Money cancelledTotal, Instant now) {
     Checkout checkout = checkoutRepository.findByPublicIdForUpdate(publicId).orElse(null);
     if (checkout == null) {
       return Optional.empty();
     }
     // 결제 키로 찾지 않는다. 승인 직후 결제 키를 저장하기 전이면 "모르는 결제"로 넘겨 취소를 잃는다.
-    if (checkout.getStatus() == CheckoutStatus.IN_PROGRESS) {
+    if (checkout.isRunning()) {
       throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
     }
-    boolean ours =
-        stepRepository.findByCheckoutIdOrderBySeqAsc(checkout.getId()).stream()
-            .anyMatch(step ->
-                step.getType() == CheckoutStepType.COLLECT
-                    && paymentId.equals(step.getExternalId()));
-    if (checkout.getStatus() != CheckoutStatus.COMPLETED || !ours) {
+    Long checkoutId = checkout.getId();
+    CheckoutStep collect =
+        stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId).stream()
+            .filter(step -> step.getType() == CheckoutStepType.COLLECT)
+            .findFirst()
+            .orElseThrow();
+    if (collect.getExternalId() != null && !paymentId.equals(collect.getExternalId())) {
       return Optional.empty();
     }
-    checkout.paymentCancelledOutside(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode(), now);
-    return Optional.of(checkout.getId());
+    long unrecorded = cancelledTotal.amount() - ledgerService.customerRefunded(checkoutId);
+    if (unrecorded <= 0) {
+      return Optional.empty();
+    }
+    recordMissingPayments(checkoutId);
+    if (collect.getExternalId() == null) {
+      // 승인 응답을 잃어 결제 키를 끝내 알지 못한 주문이다. 결제사가 이 주문번호의 결제라고 했으니 결제도 있었던 것이다.
+      recordPaid(collect, paymentId, now);
+    }
+    // 누적 취소액을 키에 넣어, 밖에서 여러 번 나눠 취소해도 한 번씩 적는다.
+    ledgerService.record(
+        IdempotencyKey.of(
+            publicId, IdempotencyKey.PLATFORM, "OUTSIDE_REFUND_" + cancelledTotal.amount()),
+        checkoutId,
+        LedgerEntryType.CUSTOMER_REFUND,
+        IdempotencyKey.PLATFORM,
+        new Money(unrecorded, cancelledTotal.currency()),
+        paymentId,
+        now);
+    if (checkout.getStatus() == CheckoutStatus.COMPLETED) {
+      checkout.paymentCancelledOutside(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode(), now);
+    }
+    return Optional.of(checkoutId);
   }
 
   /** 이번 달(한국 시간) 승인한 주문 금액의 합. 결제 권한 월 한도에 쓴다. */
@@ -382,9 +418,46 @@ class CheckoutStore {
     checkoutRepository.extendLease(lease.checkoutId(), lease.token(), leaseUntil);
   }
 
+  /** 단계 성공. 돈이 움직인 단계(COLLECT · PAY)면 원장에도 함께 적는다. */
   @Transactional
   void succeeded(Lease lease, Long stepId, String externalId, Instant now) {
-    fencedStep(lease, stepId).succeeded(externalId, now);
+    CheckoutStep step = fencedStep(lease, stepId);
+    step.succeeded(externalId, now);
+    recordPaid(step, externalId, now);
+  }
+
+  /**
+   * 성공한 COLLECT · PAY 가운데 원장에 없는 것을 단계 기록으로 채운다. 원장이 생기기 전에 결제된 주문이 빈 원장의 잔액 0으로 "정산이 맞다"고 닫히지 않게
+   * 한다. 이미 있으면 아무것도 하지 않는다.
+   */
+  private void recordMissingPayments(Long checkoutId) {
+    for (CheckoutStep step : stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId)) {
+      if (step.getStatus() == CheckoutStepStatus.SUCCEEDED) {
+        recordPaid(step, step.getExternalId(), step.getUpdatedAt());
+      }
+    }
+  }
+
+  /** COLLECT · PAY가 옮긴 돈을 원장에 적는다. 키는 단계의 멱등키라 여러 번 불러도 한 번만 남는다. */
+  private void recordPaid(CheckoutStep step, String externalId, Instant now) {
+    LedgerEntryType type =
+        switch (step.getType()) {
+          case COLLECT -> LedgerEntryType.CUSTOMER_PAYMENT;
+          case PAY -> LedgerEntryType.MERCHANT_PAYMENT;
+          case HOLD, CONFIRM -> null;
+        };
+    if (type == null) {
+      return;
+    }
+    Checkout checkout = checkoutRepository.findById(step.getCheckoutId()).orElseThrow();
+    ledgerService.record(
+        new IdempotencyKey(step.getIdempotencyKey()),
+        checkout.getId(),
+        type,
+        step.getMerchantId(),
+        new Money(step.getAmount(), checkout.getCurrency()),
+        externalId,
+        now);
   }
 
   @Transactional
@@ -418,6 +491,66 @@ class CheckoutStore {
     fencedStep(lease, stepId).compensated(now);
   }
 
+  /**
+   * 판매자에게서 대금을 돌려받았다. 그 항목의 PAY · CONFIRM · HOLD를 되돌림으로 적고 원장에 환불을 적는다. 대금을 보냈는지 모르던 PAY였으면, 돌려받았다는
+   * 것은 보냈다는 뜻이므로 지급도 함께 적는다.
+   *
+   * @param refunded 판매자가 돌려준 금액. 돌려주지 않았으면(예약만 취소) null
+   */
+  @Transactional
+  void merchantRefunded(
+      Lease lease,
+      CheckoutItem item,
+      List<Long> stepIds,
+      String bookingId,
+      @Nullable Money refunded,
+      Instant now) {
+    Checkout checkout = fence(lease);
+    for (Long stepId : stepIds) {
+      CheckoutStep step = fencedStep(lease, stepId);
+      recordPaid(step, step.getExternalId(), now);
+      step.compensated(now);
+    }
+    if (refunded != null && refunded.amount() > 0) {
+      ledgerService.record(
+          IdempotencyKey.of(checkout.getPublicId(), item.getMerchantId(), "REFUND"),
+          checkout.getId(),
+          LedgerEntryType.MERCHANT_REFUND,
+          item.getMerchantId(),
+          refunded,
+          bookingId,
+          now);
+    }
+  }
+
+  /**
+   * 사용자 결제를 취소했다. COLLECT를 되돌림으로 적고 원장에 환불을 적는다. 금액은 이번에 취소한 금액이 아니라 지금까지 취소된 전부에서 이미 적은 환불을 뺀 값이다.
+   * 되돌리기 전에 결제사 화면에서 일부를 취소했으면 이번 취소액만으로는 모자란다.
+   *
+   * @param remaining 취소한 뒤 그 결제에 남은 금액
+   */
+  @Transactional
+  void customerRefunded(Lease lease, Long stepId, String paymentId, Money remaining, Instant now) {
+    Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
+    fencedStep(lease, stepId).compensated(now);
+    long refunded =
+        checkout.getTotalAmount()
+            - remaining.amount()
+            - ledgerService.customerRefunded(checkout.getId());
+    if (refunded <= 0) {
+      return;
+    }
+    ledgerService.record(
+        IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"),
+        checkout.getId(),
+        LedgerEntryType.CUSTOMER_REFUND,
+        IdempotencyKey.PLATFORM,
+        new Money(refunded, remaining.currency()),
+        paymentId,
+        now);
+  }
+
   @Transactional
   void compensationFailed(Lease lease, Long stepId, String errorCode, Instant now) {
     fencedStep(lease, stepId).compensationFailed(errorCode, now);
@@ -434,10 +567,28 @@ class CheckoutStore {
     fence(lease);
   }
 
-  /** 끝낸다. 잡고 있던 진행(토큰 포함)도 놓는다. */
+  /**
+   * 끝낸다. 잡고 있던 진행(토큰 포함)도 놓는다. 완료 · 되돌림 완료로 닫으려면 원장에서 사용자에게서 맡은 돈이 0이어야 한다. 0이 아니면 돌려주거나 지급할 돈이 남은
+   * 것이라 수동 확인으로 닫는다.
+   *
+   * @return 실제로 닫은 상태
+   */
   @Transactional
-  void finish(Lease lease, CheckoutStatus status, Instant now) {
-    fence(lease).finish(status, now);
+  CheckoutStatus finish(Lease lease, CheckoutStatus status, Instant now) {
+    Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
+    long deposit = ledgerService.customerDeposit(checkout.getId());
+    if (status == CheckoutStatus.NEEDS_MANUAL_REVIEW || deposit == 0) {
+      checkout.finish(status, now);
+      return status;
+    }
+    log.error(
+        "ledger does not settle: checkout={} wanted={} customerDeposit={}",
+        checkout.getId(),
+        status,
+        deposit);
+    checkout.finishUnsettled(CheckoutErrorCode.LEDGER_UNSETTLED.getCode(), now);
+    return CheckoutStatus.NEEDS_MANUAL_REVIEW;
   }
 
   /**

@@ -448,14 +448,23 @@ class TossPaymentClientTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"CANCELED, CANCELLED", "PARTIAL_CANCELED, PARTIALLY_CANCELLED"})
-  void 취소된_결제의_웹훅을_취소_이벤트로_바꾼다(String tossStatus, PaymentClientResDTO.WebhookEventType expected) {
+  @CsvSource({
+    "CANCELED, 0, CANCELLED, 15000",
+    "PARTIAL_CANCELED, 10000, PARTIALLY_CANCELLED, 5000"
+  })
+  void 취소된_결제의_웹훅은_지금까지_취소된_금액을_함께_알린다(
+      String tossStatus,
+      long balance,
+      PaymentClientResDTO.WebhookEventType expected,
+      long cancelledTotal) {
     server
         .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
-        .andRespond(withSuccess(cancelled(tossStatus, 0, 14000), MediaType.APPLICATION_JSON));
+        .andRespond(withSuccess(cancelled(tossStatus, balance, 4000), MediaType.APPLICATION_JSON));
 
-    assertThat(client.parseWebhook(webhook(statusChanged("pay_test_1", tossStatus))).type())
-        .isEqualTo(expected);
+    var event = client.parseWebhook(webhook(statusChanged("pay_test_1", "DONE")));
+
+    assertThat(event.type()).isEqualTo(expected);
+    assertThat(event.cancelledTotal()).isEqualTo(Money.krw(cancelledTotal));
   }
 
   @ParameterizedTest
