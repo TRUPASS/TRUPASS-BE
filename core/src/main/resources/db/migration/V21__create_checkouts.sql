@@ -4,6 +4,7 @@
 -- 주문 한 건. public_id는 외부 호출 멱등키({public_id}:{판매자}:{단계})에 쓰는 추측하기 어려운 번호다.
 -- status: IN_PROGRESS | COMPLETED | COMPENSATING | COMPENSATED | NEEDS_MANUAL_REVIEW.
 -- lease_until: 진행을 맡은 실행자가 이 시각까지 잡고 있다. 지나면 재개 작업이 이어받는다(서버가 중간에 죽은 경우).
+-- lease_owner: 진행을 맡은 실행자의 토큰. 상태를 기록할 때마다 같은지 확인해, lease를 넘겨받힌 이전 실행자가 기록 · 보상하지 못하게 한다.
 -- 사용자 기록과 돈의 기록이라 회원 행이 지워져도 함께 지우지 않는다(탈퇴는 표시만 한다).
 CREATE TABLE checkouts
 (
@@ -17,6 +18,7 @@ CREATE TABLE checkouts
     status            VARCHAR(24)  NOT NULL,
     failure_code      VARCHAR(32),
     lease_until       TIMESTAMPTZ,
+    lease_owner       VARCHAR(36),
     created_at        TIMESTAMPTZ  NOT NULL,
     updated_at        TIMESTAMPTZ  NOT NULL,
     finished_at       TIMESTAMPTZ,

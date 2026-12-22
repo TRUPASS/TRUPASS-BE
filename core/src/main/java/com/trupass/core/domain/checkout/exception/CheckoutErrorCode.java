@@ -11,6 +11,10 @@ public enum CheckoutErrorCode implements BaseErrorCode {
   INVALID_STATUS(HttpStatus.CONFLICT, "CHECKOUT409_1", "현재 주문 상태에서 할 수 없는 요청입니다."),
   AMOUNT_MISMATCH(HttpStatus.CONFLICT, "CHECKOUT409_2", "확정된 금액과 요청 금액이 다릅니다."),
   ALREADY_RUNNING(HttpStatus.CONFLICT, "CHECKOUT409_3", "진행 중인 주문이 있습니다. 끝난 뒤 다시 시도해 주세요."),
+  PAYMENT_CANCEL_UNSUPPORTED(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "CHECKOUT503_1",
+      "지금 결제사 설정으로는 실패한 주문을 되돌릴 수 없어 주문을 시작할 수 없습니다."),
   NEEDS_MANUAL_REVIEW(
       HttpStatus.INTERNAL_SERVER_ERROR, "CHECKOUT500_1", "자동 되돌리기에 실패해 수동 확인이 필요합니다.");
 

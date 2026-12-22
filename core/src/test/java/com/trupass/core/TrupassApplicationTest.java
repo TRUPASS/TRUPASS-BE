@@ -27,7 +27,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-@SpringBootTest
+// 판매자 서버 주소를 아무도 받지 않는 포트로 둔다. 개발자가 mock-merchant를 띄워 두었거나 MOCK_MERCHANT_BASE_URL을 바꿨어도 연결 실패
+// 테스트가 흔들리지 않는다.
+@SpringBootTest(properties = "trupass.services.mock-merchant-base-url=http://127.0.0.1:1")
 @AutoConfigureMockMvc
 @Testcontainers
 class TrupassApplicationTest {
@@ -86,7 +88,7 @@ class TrupassApplicationTest {
 
   @Test
   void 판매자_서버에_닿지_못하면_502로_알린다() throws Exception {
-    // 테스트에는 mock-merchant 서버가 떠 있지 않다. 연결 실패는 판매자 오류(MERCHANT502_1)다.
+    // 판매자 서버 주소가 닿지 않는 곳이다(클래스 위 설정). 연결 실패는 판매자 오류(MERCHANT502_1)다.
     mockMvc
         .perform(
             post("/internal/tools/search-offers")

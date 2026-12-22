@@ -61,6 +61,11 @@ public class MockPgClient implements PaymentClient {
   }
 
   @Override
+  public boolean supportsCancel() {
+    return true;
+  }
+
+  @Override
   public PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request) {
     throw new UnsupportedOperationException("담당자 구현(Mock PG): 결제 승인");
   }
@@ -103,14 +108,12 @@ public class MockPgClient implements PaymentClient {
   }
 
   /**
-   * 전체 또는 부분 취소. 남은 금액보다 많이 취소하면 거절한다(PAYMENT422_2). 같은 멱등 키로 다시 보내면 처음 결과를 돌려준다. 이유가 {@code
-   * fail_}로 시작하면 PG 서버 오류(PAYMENT502_1)를 흉내 낸다.
+   * 전체 또는 부분 취소. 남은 금액보다 많이 취소하면 거절한다(PAYMENT422_2). 부분 취소 금액의 통화가 결제 통화와 다르면 거절한다(PAYMENT422_4).
+   * 같은 멱등 키로 다시 보내면 처음 결과를 돌려준다. 처음 보내는 요청의 이유가 {@code fail_}로 시작하면 PG 서버 오류(PAYMENT502_1)를 흉내
+   * 낸다(이미 끝난 요청은 처음 결과를 돌려준다).
    */
   @Override
   public PaymentClientResDTO.Cancellation cancel(PaymentClientReqDTO.Cancel request) {
-    if (request.reason() != null && request.reason().startsWith("fail_")) {
-      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
-    }
     PaymentClientResDTO.Cancellation done =
         cancellationsByIdempotencyKey.get(request.idempotencyKey().value());
     if (done != null) {
@@ -121,15 +124,21 @@ public class MockPgClient implements PaymentClient {
       if (done != null) {
         return done;
       }
+      if (request.reason() != null && request.reason().startsWith("fail_")) {
+        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+      }
       Money remaining = remainingByPaymentId.get(request.paymentId());
       if (remaining == null) {
         throw new GeneralException(PaymentErrorCode.PAYMENT_NOT_FOUND);
       }
       Money cancel = request.isPartial() ? request.cancelAmount() : remaining;
+      if (!cancel.currency().equals(remaining.currency())) {
+        throw new GeneralException(PaymentErrorCode.CANCEL_CURRENCY_MISMATCH);
+      }
       if (cancel.amount() > remaining.amount()) {
         throw new GeneralException(PaymentErrorCode.CANCEL_AMOUNT_EXCEEDED);
       }
-      Money left = new Money(remaining.amount() - cancel.amount(), remaining.currency());
+      Money left = remaining.minus(cancel);
       remainingByPaymentId.put(request.paymentId(), left);
       PaymentClientResDTO.Cancellation result =
           new PaymentClientResDTO.Cancellation(request.paymentId(), cancel, left, clock.instant());

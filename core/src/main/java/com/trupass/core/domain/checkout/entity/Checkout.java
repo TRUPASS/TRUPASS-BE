@@ -50,6 +50,10 @@ public class Checkout {
   @Column(name = "lease_until")
   private Instant leaseUntil;
 
+  /** 진행을 맡은 실행자의 토큰. 상태를 기록할 때마다 같은지 확인한다(펜싱). */
+  @Column(name = "lease_owner", length = 36)
+  private String leaseOwner;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -91,6 +95,7 @@ public class Checkout {
   public void finish(CheckoutStatus status, Instant now) {
     this.status = status;
     this.leaseUntil = null;
+    this.leaseOwner = null;
     this.updatedAt = now;
     this.finishedAt = now;
   }
@@ -141,6 +146,10 @@ public class Checkout {
 
   public Instant getLeaseUntil() {
     return leaseUntil;
+  }
+
+  public String getLeaseOwner() {
+    return leaseOwner;
   }
 
   public Instant getCreatedAt() {

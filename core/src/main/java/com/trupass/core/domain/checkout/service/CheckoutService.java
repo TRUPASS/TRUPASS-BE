@@ -91,10 +91,15 @@ public class CheckoutService {
    *   <li>항목이 비었거나 5개를 넘거나 판매자가 겹치거나 금액이 0 이하면 {@code CHECKOUT400_1}.
    *   <li>내 ACTIVE 결제수단이 아니면 {@code PAYMENT404_2}.
    *   <li>진행 중인 주문이 있으면 {@code CHECKOUT409_3}.
+   *   <li>설정된 결제사가 결제 취소를 못 하면(토스, 3단계 전) {@code CHECKOUT503_1}. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지
+   *       않는다.
    * </ul>
    */
   public CheckoutView start(StartCommand command) {
     validate(command);
+    if (!paymentChargeService.supportsCancel()) {
+      throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
+    }
     paymentChargeService.requireUsable(command.userId(), command.paymentMethodId());
     CheckoutStore.Snapshot created;
     try {

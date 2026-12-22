@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
@@ -24,6 +26,7 @@ import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -97,6 +100,7 @@ class CheckoutFlowTest {
   @Autowired CheckoutStore store;
   @Autowired CheckoutRunner runner;
   @Autowired PaymentMethodService paymentMethodService;
+  @Autowired PaymentChargeService paymentChargeService;
   @Autowired FakeMerchant merchant;
   @Autowired MutableClock clock;
   @Autowired JdbcTemplate jdbc;
@@ -288,10 +292,11 @@ class CheckoutFlowTest {
         store.create(command(FLIGHT, STAY), "co_" + UUID.randomUUID(), clock.instant());
     Long id = created.checkout().getId();
     // 실행자가 주문을 맡고 HOLD A를 부른 직후(판매자는 처리했다) 꺼졌다.
-    assertThat(store.claim(id, clock.instant(), clock.instant().plus(Duration.ofMinutes(2))))
-        .isTrue();
+    CheckoutStore.Lease dead =
+        store.claim(id, clock.instant(), clock.instant().plus(Duration.ofMinutes(2))).orElseThrow();
     var holdA = created.step(CheckoutStepType.HOLD, created.items().getFirst().getId());
-    store.attempted(holdA.getId(), clock.instant(), clock.instant().plus(Duration.ofMinutes(2)));
+    store.attempted(
+        dead, holdA.getId(), clock.instant(), clock.instant().plus(Duration.ofMinutes(2)));
     merchant.hold(
         new MerchantClientReqDTO.Hold(
             "A", "A-1", 1, new IdempotencyKey(holdA.getIdempotencyKey())));
@@ -311,13 +316,139 @@ class CheckoutFlowTest {
     assertThat(merchant.holdCount("A")).as("같은 키라 자리를 다시 잡지 않는다").isEqualTo(1);
     assertThat(store.claim(id, clock.instant(), clock.instant().plusSeconds(60)))
         .as("끝난 주문은 맡지 않는다")
-        .isFalse();
+        .isEmpty();
     assertThat(store.load(id).steps())
         .extracting(s -> s.getStatus())
         .containsOnly(CheckoutStepStatus.SUCCEEDED);
   }
 
+  @Test
+  void lease를_넘겨받힌_실행자는_완료된_주문을_실패로_적거나_되돌리지_않는다() {
+    Long id =
+        store
+            .create(command(FLIGHT, STAY), "co_" + UUID.randomUUID(), clock.instant())
+            .checkout()
+            .getId();
+    // 첫 실행자의 HOLD A 호출이 lease보다 오래 걸린다. 그사이 lease가 끝나 재개 작업이 넘겨받아 주문을 끝낸다. 그 뒤 첫 실행자의 호출이 실패로
+    // 돌아온다.
+    merchant.beforeNext(
+        Op.HOLD,
+        "A",
+        () -> {
+          clock.advance(Duration.ofMinutes(3));
+          runner.run(id);
+          throw new GeneralException(MerchantErrorCode.SOLD_OUT);
+        });
+
+    runner.run(id);
+
+    CheckoutView done = checkoutService.get(userId, id);
+    assertThat(done.status()).isEqualTo("COMPLETED");
+    assertThat(done.failureCode()).isNull();
+    assertThat(done.steps()).extracting(StepView::status).containsOnly("SUCCEEDED");
+    assertThat(merchant.calls())
+        .as("넘겨받은 실행자만 끝까지 가고, 첫 실행자는 해제 · 취소를 부르지 않는다")
+        .containsExactly("HOLD A", "HOLD A", "HOLD B", "PAY A", "PAY B", "CONFIRM A", "CONFIRM B");
+    verify(paymentClient, never()).cancel(any());
+  }
+
+  @Test
+  void lease를_잃은_실행자의_기록은_막히고_놓기는_새_실행자의_lease를_건드리지_않는다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    Long holdStepId =
+        created.step(CheckoutStepType.HOLD, created.items().getFirst().getId()).getId();
+    CheckoutStore.Lease stale =
+        store.claim(id, clock.instant(), clock.instant().plus(Duration.ofMinutes(2))).orElseThrow();
+    clock.advance(Duration.ofMinutes(3));
+    CheckoutStore.Lease fresh =
+        store.claim(id, clock.instant(), clock.instant().plus(Duration.ofMinutes(2))).orElseThrow();
+
+    assertThatThrownBy(() -> store.succeeded(stale, holdStepId, "h_x", clock.instant()))
+        .isInstanceOf(LeaseLostException.class);
+    assertThatThrownBy(() ->
+            store.startCompensation(
+                stale, CheckoutErrorCode.AMOUNT_MISMATCH.getCode(), clock.instant()))
+        .isInstanceOf(LeaseLostException.class);
+    assertThatThrownBy(() -> store.finish(stale, CheckoutStatus.COMPENSATED, clock.instant()))
+        .isInstanceOf(LeaseLostException.class);
+    store.releaseLease(stale);
+    assertThat(store.resumable(clock.instant()))
+        .as("이전 실행자가 놓아도 새 실행자의 lease는 그대로다")
+        .doesNotContain(id);
+
+    store.succeeded(fresh, holdStepId, "h_A_0", clock.instant());
+    assertThat(store.load(id).checkout().getStatus()).isEqualTo(CheckoutStatus.IN_PROGRESS);
+    assertThat(store.load(id).steps().getFirst().getStatus())
+        .isEqualTo(CheckoutStepStatus.SUCCEEDED);
+  }
+
+  @Test
+  void 결제를_부른_뒤_멈춘_주문에서_그사이_카드가_지워지면_되돌림_완료가_아니라_수동_확인에서_멈춘다() {
+    CheckoutStore.Snapshot created =
+        store.create(command(FLIGHT), "co_" + UUID.randomUUID(), clock.instant());
+    Long id = created.checkout().getId();
+    var hold = created.step(CheckoutStepType.HOLD, created.items().getFirst().getId());
+    var collect = created.step(CheckoutStepType.COLLECT, null);
+    // 첫 실행자가 HOLD를 끝내고 COLLECT를 불러 PG가 승인했지만, 결과를 적기 전에 꺼졌다.
+    CheckoutStore.Lease dead =
+        store.claim(id, clock.instant(), clock.instant().plus(Duration.ofMinutes(2))).orElseThrow();
+    store.attempted(dead, hold.getId(), clock.instant(), clock.instant().plusSeconds(60));
+    String holdId =
+        merchant
+            .hold(
+                new MerchantClientReqDTO.Hold(
+                    "A", "A-1", 1, new IdempotencyKey(hold.getIdempotencyKey())))
+            .holdId();
+    store.succeeded(dead, hold.getId(), holdId, clock.instant());
+    store.attempted(dead, collect.getId(), clock.instant(), clock.instant().plusSeconds(60));
+    paymentChargeService.charge(
+        userId,
+        paymentMethodId,
+        created.checkout().getPublicId(),
+        created.checkout().getOrderName(),
+        Money.krw(100_000),
+        new IdempotencyKey(collect.getIdempotencyKey()));
+    // 그사이 사용자가 카드를 지웠다.
+    jdbc.update("update payment_methods set status = 'DELETED' where id = ?", paymentMethodId);
+
+    clock.advance(Duration.ofMinutes(3));
+    runner.run(id);
+
+    CheckoutView done = checkoutService.get(userId, id);
+    assertThat(done.status())
+        .as("승인된 결제를 취소하지 못했으니 되돌림 완료로 닫지 않는다")
+        .isEqualTo("NEEDS_MANUAL_REVIEW");
+    assertThat(stepStatus(done, "COLLECT", "trupass")).isEqualTo("COMPENSATION_FAILED");
+    assertThat(merchant.calls()).containsExactly("HOLD A", "RELEASE A");
+  }
+
   // ---------------------------------------------------------------- 입력 · 권한
+
+  @Test
+  void 판매자가_다른_통화로_자리를_잡으면_결제_전에_멈추고_자리를_해제한다() {
+    CheckoutView done =
+        awaitEnd(
+            checkoutService
+                .start(new StartCommand(userId, paymentMethodId, "도쿄 여행", "USD", List.of(FLIGHT)))
+                .checkoutId());
+
+    assertThat(done.status()).isEqualTo("COMPENSATED");
+    assertThat(done.failureCode()).isEqualTo(CheckoutErrorCode.AMOUNT_MISMATCH.getCode());
+    assertThat(stepStatus(done, "COLLECT", "trupass")).isEqualTo("PENDING");
+    assertThat(merchant.calls()).containsExactly("HOLD A", "RELEASE A");
+    verify(paymentClient, never()).approveWithBillingKey(any());
+  }
+
+  @Test
+  void 결제사가_결제_취소를_못_하면_주문을_시작하지_않는다() {
+    doReturn(false).when(paymentClient).supportsCancel();
+
+    assertError(
+        () -> checkoutService.start(command(FLIGHT)), CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
+    assertThat(merchant.calls()).isEmpty();
+  }
 
   @Test
   void 진행_중인_주문이_있으면_새_주문을_막는다() {

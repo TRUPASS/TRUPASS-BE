@@ -54,6 +54,7 @@ final class FakeMerchant implements MerchantClient {
   private final Map<String, HoldState> holds = new ConcurrentHashMap<>();
   private final Map<String, String> bookingHolds = new ConcurrentHashMap<>();
   private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+  private final Map<String, Runnable> hooks = new ConcurrentHashMap<>();
 
   void reset() {
     prices.clear();
@@ -62,6 +63,7 @@ final class FakeMerchant implements MerchantClient {
     holds.clear();
     bookingHolds.clear();
     calls.clear();
+    hooks.clear();
   }
 
   void offer(String offerId, long amount) {
@@ -75,6 +77,14 @@ final class FakeMerchant implements MerchantClient {
     for (int i = 0; i < times; i++) {
       queue.add(new Planned(fault, code));
     }
+  }
+
+  /**
+   * 판매자 {@code merchantId}의 다음 {@code op} 호출 한 번에서, 처리하기 전에 {@code hook}을 부른다. hook이 던지면 그 호출이 그
+   * 예외로 실패한다. 호출이 오래 걸리는 사이 다른 일이 벌어지는 상황(예: lease가 끝나 다른 실행자가 넘겨받는다)을 만든다.
+   */
+  void beforeNext(Op op, String merchantId, Runnable hook) {
+    hooks.put(op + " " + merchantId, hook);
   }
 
   /** 호출 기록("HOLD A"처럼). 같은 키로 다시 부른 호출도 남는다. */
@@ -208,6 +218,10 @@ final class FakeMerchant implements MerchantClient {
   private synchronized <T> T handle(
       Op op, String merchantId, IdempotencyKey key, Supplier<T> action) {
     calls.add(op + " " + merchantId);
+    Runnable hook = hooks.remove(op + " " + merchantId);
+    if (hook != null) {
+      hook.run();
+    }
     Deque<Planned> queue = plans.get(op + " " + merchantId);
     Planned planned = queue == null ? null : queue.poll();
     Object stored = replies.get(key.value());

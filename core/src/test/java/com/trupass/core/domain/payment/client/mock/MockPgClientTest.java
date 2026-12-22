@@ -158,6 +158,31 @@ class MockPgClientTest {
         .isEqualTo(PaymentErrorCode.PG_UNAVAILABLE);
   }
 
+  @Test
+  void 부분_취소_금액의_통화가_결제와_다르면_빼지_않고_거절한다() {
+    String billingKey = issue("bln_cancel_currency").billingKey();
+    String paymentId =
+        client.approveWithBillingKey(charge(billingKey, 30_000, "idem-c3")).paymentId();
+
+    assertThatThrownBy(
+            () -> client.cancel(cancel(paymentId, new Money(10_000, "USD"), "x", "cancel-6")))
+        .extracting(e -> ((GeneralException) e).getErrorCode())
+        .isEqualTo(PaymentErrorCode.CANCEL_CURRENCY_MISMATCH);
+    assertThat(client.cancel(cancel(paymentId, null, "x", "cancel-7")).cancelledAmount())
+        .as("거절한 요청은 남은 금액을 바꾸지 않는다")
+        .isEqualTo(Money.krw(30_000));
+  }
+
+  @Test
+  void 끝난_취소는_같은_키로_실패_사유를_보내도_처음_결과를_돌려준다() {
+    String billingKey = issue("bln_cancel_replay").billingKey();
+    String paymentId =
+        client.approveWithBillingKey(charge(billingKey, 10_000, "idem-c4")).paymentId();
+    var first = client.cancel(cancel(paymentId, null, "변심", "cancel-8"));
+
+    assertThat(client.cancel(cancel(paymentId, null, "fail_pg", "cancel-8"))).isEqualTo(first);
+  }
+
   private static PaymentClientReqDTO.Cancel cancel(
       String paymentId, Money amount, String reason, String idempotencyKey) {
     return new PaymentClientReqDTO.Cancel(

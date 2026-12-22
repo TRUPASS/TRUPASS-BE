@@ -85,35 +85,40 @@ class CheckoutRunner {
    */
   void run(Long checkoutId) {
     Instant now = clock.instant();
-    if (!store.claim(checkoutId, now, now.plus(lease))) {
+    CheckoutStore.Lease held = store.claim(checkoutId, now, now.plus(lease)).orElse(null);
+    if (held == null) {
       return;
     }
     MDC.put(MDC_KEY, String.valueOf(checkoutId));
     try {
       CheckoutStore.Snapshot snapshot = store.load(checkoutId);
       if (snapshot.checkout().getStatus() == CheckoutStatus.IN_PROGRESS) {
-        String failure = forward(checkoutId);
+        String failure = forward(held);
         if (failure == null) {
-          store.finish(checkoutId, CheckoutStatus.COMPLETED, clock.instant());
+          store.finish(held, CheckoutStatus.COMPLETED, clock.instant());
           log.info("checkout completed: checkout={}", checkoutId);
           return;
         }
-        store.startCompensation(checkoutId, failure, clock.instant());
+        // 금액 불일치면 forward가 HOLD 성공과 함께 이미 적었다. 같은 값을 다시 적는다.
+        store.startCompensation(held, failure, clock.instant());
         log.info("checkout compensating: checkout={} failure={}", checkoutId, failure);
         snapshot = store.load(checkoutId);
       }
       if (snapshot.checkout().getStatus() == CheckoutStatus.COMPENSATING) {
-        CheckoutStatus end = compensate(snapshot);
-        store.finish(checkoutId, end, clock.instant());
+        CheckoutStatus end = compensate(held, snapshot);
+        store.finish(held, end, clock.instant());
         if (end == CheckoutStatus.NEEDS_MANUAL_REVIEW) {
           log.error("checkout needs manual review: checkout={}", checkoutId);
         } else {
           log.info("checkout compensated: checkout={}", checkoutId);
         }
       }
+    } catch (LeaseLostException e) {
+      // 잡은 시간이 지나 다른 실행자가 넘겨받았다. 그 실행자가 이어 가므로 기록 · 보상 없이 멈춘다(놓을 lease도 없다).
+      log.warn("checkout lease lost, stopping: checkout={}", checkoutId);
     } catch (RuntimeException e) {
       log.error("checkout run stopped unexpectedly: checkout={}", checkoutId, e);
-      store.releaseLease(checkoutId);
+      store.releaseLease(held);
     } finally {
       MDC.remove(MDC_KEY);
     }
@@ -125,9 +130,9 @@ class CheckoutRunner {
    * 남은 단계를 차례로 진행한다. 실패하면 그 에러 코드, 모두 성공하면 {@code null}. 단계마다 다시 읽는다(PAY · CONFIRM은 앞 단계가 받은 hold
    * id를 쓴다).
    */
-  private String forward(Long checkoutId) {
+  private String forward(CheckoutStore.Lease held) {
     while (true) {
-      CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+      CheckoutStore.Snapshot snapshot = store.load(held.checkoutId());
       CheckoutStep step =
           snapshot.steps().stream()
               .filter(s -> s.getStatus() != CheckoutStepStatus.SUCCEEDED)
@@ -140,7 +145,7 @@ class CheckoutRunner {
         // 실패를 적은 뒤 되돌리기로 넘어가기 전에 서버가 꺼졌다.
         return step.getErrorCode();
       }
-      String failure = execute(snapshot, step);
+      String failure = execute(held, snapshot, step);
       if (failure != null) {
         return failure;
       }
@@ -148,27 +153,42 @@ class CheckoutRunner {
   }
 
   /** 단계 하나. 실패하면 에러 코드. */
-  private String execute(CheckoutStore.Snapshot snapshot, CheckoutStep step) {
-    store.attempted(step.getId(), clock.instant(), clock.instant().plus(lease));
+  private String execute(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutStep step) {
+    // 앞선 실행이 이 단계를 불렀지만 결과를 적기 전에 멈췄다. 이번 호출이 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혀도 앞선 호출이 처리됐을 수
+    // 있으므로, 실패는 결과를 모르는 실패로 적어 되돌리기에서 같은 멱등키로 다시 확인하게 한다.
+    boolean resumed = step.getAttempts() > 0;
+    store.attempted(held, step.getId(), clock.instant(), clock.instant().plus(lease));
     Outcome<StepResult> outcome = callWithRetry(() -> forwardCall(snapshot, step));
     if (outcome.failure() != null) {
-      store.failed(step.getId(), outcome.failure(), outcome.unknown(), clock.instant());
+      boolean unknown = outcome.unknown() || resumed;
+      store.failed(held, step.getId(), outcome.failure(), unknown, clock.instant());
       log.info(
           "checkout step failed: step={} merchant={} code={} unknown={}",
           step.getType(),
           step.getMerchantId(),
           outcome.failure(),
-          outcome.unknown());
+          unknown);
       return outcome.failure();
     }
     StepResult result = outcome.value();
-    store.succeeded(step.getId(), result.externalId(), clock.instant());
     if (result.heldAmount() != null
-        && result.heldAmount().amount() > snapshot.item(step.getItemId()).getAmount()) {
-      // 자리는 잡혔지만 판매자 금액이 주문 금액보다 높다(그사이 값이 올랐다). 잡은 자리는 되돌리기에서 해제한다.
-      return CheckoutErrorCode.AMOUNT_MISMATCH.getCode();
+        && !fits(result.heldAmount(), snapshot.item(step.getItemId()), snapshot.checkout())) {
+      // 자리는 잡혔지만 판매자 금액이 주문 금액보다 높거나 통화가 다르다(그사이 값이 바뀌었다). 잡은 자리(hold id)와 되돌리기 전환을 한 번에 적어,
+      // 그 사이에 멈춰도 재개가 이 HOLD를 성공으로 보고 결제(COLLECT)로 넘어가지 않게 한다. 잡은 자리는 되돌리기에서 해제한다.
+      String failure = CheckoutErrorCode.AMOUNT_MISMATCH.getCode();
+      store.succeededThenCompensate(
+          held, step.getId(), result.externalId(), failure, clock.instant());
+      return failure;
     }
+    store.succeeded(held, step.getId(), result.externalId(), clock.instant());
     return null;
+  }
+
+  /** 판매자가 잡은 금액이 주문 항목의 통화와 같고 금액을 넘지 않는가. */
+  private static boolean fits(Money heldAmount, CheckoutItem item, Checkout checkout) {
+    return heldAmount.currency().equals(checkout.getCurrency())
+        && heldAmount.amount() <= item.getAmount();
   }
 
   /**
@@ -230,14 +250,14 @@ class CheckoutRunner {
   // ---------------------------------------------------------------- 되돌리기
 
   /** 성공한(또는 처리됐는지 모르는) 단계를 역순으로 되돌린다. 돈이 돌아오지 않은 곳이 있으면 수동 확인. */
-  private CheckoutStatus compensate(CheckoutStore.Snapshot snapshot) {
+  private CheckoutStatus compensate(CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot) {
     boolean moneyStuck = false;
     long keptByMerchants = 0;
     List<CheckoutItem> reversed = snapshot.items().reversed();
 
     // 1. 판매자에게 대금을 보낸 곳: 예약을 확정 · 취소해 돌려받는다(CONFIRM · PAY의 역순).
     for (CheckoutItem item : reversed) {
-      MerchantRefund refund = refundMerchant(snapshot, item);
+      MerchantRefund refund = refundMerchant(held, snapshot, item);
       if (refund == MerchantRefund.KEPT) {
         moneyStuck = true;
         keptByMerchants += item.getAmount();
@@ -245,13 +265,13 @@ class CheckoutRunner {
     }
 
     // 2. 사용자 결제: 판매자에게서 돌려받은 몫(과 보내지 않은 몫)만큼 취소한다.
-    if (!refundCustomer(snapshot, keptByMerchants)) {
+    if (!refundCustomer(held, snapshot, keptByMerchants)) {
       moneyStuck = true;
     }
 
     // 3. 잡아 둔 자리를 해제한다(HOLD의 역순).
     for (CheckoutItem item : reversed) {
-      releaseHold(snapshot, item);
+      releaseHold(held, snapshot, item);
     }
     return moneyStuck ? CheckoutStatus.NEEDS_MANUAL_REVIEW : CheckoutStatus.COMPENSATED;
   }
@@ -265,7 +285,8 @@ class CheckoutRunner {
     KEPT
   }
 
-  private MerchantRefund refundMerchant(CheckoutStore.Snapshot snapshot, CheckoutItem item) {
+  private MerchantRefund refundMerchant(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutItem item) {
     CheckoutStep pay = snapshot.step(CheckoutStepType.PAY, item.getId());
     CheckoutStep confirm = snapshot.step(CheckoutStepType.CONFIRM, item.getId());
     if (pay.getStatus() == CheckoutStepStatus.COMPENSATION_FAILED
@@ -281,7 +302,8 @@ class CheckoutRunner {
     String holdId = holdIdOf(snapshot, item.getId());
     CheckoutStep target = confirm.getStatus() == CheckoutStepStatus.SUCCEEDED ? confirm : pay;
     for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
-      store.compensationAttempted(target.getId(), clock.instant(), clock.instant().plus(lease));
+      store.compensationAttempted(
+          held, target.getId(), clock.instant(), clock.instant().plus(lease));
       try {
         String bookingId = confirm.getExternalId();
         if (confirm.getStatus() != CheckoutStepStatus.SUCCEEDED) {
@@ -298,7 +320,7 @@ class CheckoutRunner {
             if (e.getErrorCode() == MerchantErrorCode.REJECTED
                 && pay.getStatus() != CheckoutStepStatus.SUCCEEDED) {
               // 확정할 수 없는 hold다(대금이 가지 않았다). 자리 해제만 하면 된다.
-              store.compensated(pay.getId(), clock.instant());
+              store.compensated(held, pay.getId(), clock.instant());
               return MerchantRefund.NOTHING_PAID;
             }
             throw e;
@@ -309,9 +331,9 @@ class CheckoutRunner {
             bookingId,
             IdempotencyKey.of(snapshot.checkout().getPublicId(), item.getMerchantId(), "CANCEL"));
         Instant now = clock.instant();
-        store.compensated(pay.getId(), now);
-        store.compensated(confirm.getId(), now);
-        store.compensated(snapshot.step(CheckoutStepType.HOLD, item.getId()).getId(), now);
+        store.compensated(held, pay.getId(), now);
+        store.compensated(held, confirm.getId(), now);
+        store.compensated(held, snapshot.step(CheckoutStepType.HOLD, item.getId()).getId(), now);
         return MerchantRefund.REFUNDED;
       } catch (GeneralException e) {
         log.warn(
@@ -320,7 +342,8 @@ class CheckoutRunner {
             attempt + 1,
             e.getErrorCode().getCode());
         if (attempt == COMPENSATION_ATTEMPTS - 1) {
-          store.compensationFailed(target.getId(), e.getErrorCode().getCode(), clock.instant());
+          store.compensationFailed(
+              held, target.getId(), e.getErrorCode().getCode(), clock.instant());
           return MerchantRefund.KEPT;
         }
       }
@@ -329,7 +352,8 @@ class CheckoutRunner {
   }
 
   /** 사용자 결제를 되돌린다. 돈이 모두 정리됐으면 true. */
-  private boolean refundCustomer(CheckoutStore.Snapshot snapshot, long keptByMerchants) {
+  private boolean refundCustomer(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, long keptByMerchants) {
     Checkout checkout = snapshot.checkout();
     CheckoutStep collect = snapshot.step(CheckoutStepType.COLLECT, null);
     if (collect.getStatus() == CheckoutStepStatus.COMPENSATED) {
@@ -343,7 +367,8 @@ class CheckoutRunner {
     }
     long refundable = checkout.getTotalAmount() - keptByMerchants;
     for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
-      store.compensationAttempted(collect.getId(), clock.instant(), clock.instant().plus(lease));
+      store.compensationAttempted(
+          held, collect.getId(), clock.instant(), clock.instant().plus(lease));
       try {
         String paymentId = collect.getExternalId();
         if (collect.getStatus() != CheckoutStepStatus.SUCCEEDED) {
@@ -358,7 +383,7 @@ class CheckoutRunner {
                       new Money(checkout.getTotalAmount(), checkout.getCurrency()),
                       new IdempotencyKey(collect.getIdempotencyKey()))
                   .paymentId();
-          store.succeeded(collect.getId(), paymentId, clock.instant());
+          store.succeeded(held, collect.getId(), paymentId, clock.instant());
         }
         if (refundable > 0) {
           paymentChargeService.cancel(
@@ -369,18 +394,19 @@ class CheckoutRunner {
               "주문 되돌리기",
               IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "REFUND"));
         }
-        store.compensated(collect.getId(), clock.instant());
+        store.compensated(held, collect.getId(), clock.instant());
         return keptByMerchants == 0;
       } catch (GeneralException e) {
         if (e.getErrorCode() == PaymentErrorCode.PAYMENT_REJECTED) {
           // 다시 물었더니 결제가 승인되지 않았다(돈이 나가지 않았다).
-          store.compensated(collect.getId(), clock.instant());
+          store.compensated(held, collect.getId(), clock.instant());
           return keptByMerchants == 0;
         }
         log.warn(
             "customer refund failed: attempt={} code={}", attempt + 1, e.getErrorCode().getCode());
         if (attempt == COMPENSATION_ATTEMPTS - 1) {
-          store.compensationFailed(collect.getId(), e.getErrorCode().getCode(), clock.instant());
+          store.compensationFailed(
+              held, collect.getId(), e.getErrorCode().getCode(), clock.instant());
           return false;
         }
       }
@@ -389,7 +415,8 @@ class CheckoutRunner {
   }
 
   /** 잡아 둔 자리를 놓는다. 실패해도 돈이 걸리지 않고 판매자가 만료 시각에 풀어 주므로 기록만 한다. */
-  private void releaseHold(CheckoutStore.Snapshot snapshot, CheckoutItem item) {
+  private void releaseHold(
+      CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot, CheckoutItem item) {
     CheckoutStep hold = snapshot.step(CheckoutStepType.HOLD, item.getId());
     CheckoutStep pay = snapshot.step(CheckoutStepType.PAY, item.getId());
     if (!touched(hold)
@@ -400,7 +427,7 @@ class CheckoutRunner {
     IdempotencyKey releaseKey =
         IdempotencyKey.of(snapshot.checkout().getPublicId(), item.getMerchantId(), "RELEASE");
     for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
-      store.compensationAttempted(hold.getId(), clock.instant(), clock.instant().plus(lease));
+      store.compensationAttempted(held, hold.getId(), clock.instant(), clock.instant().plus(lease));
       try {
         String holdId = hold.getExternalId();
         if (hold.getStatus() != CheckoutStepStatus.SUCCEEDED) {
@@ -414,16 +441,16 @@ class CheckoutRunner {
                           item.getQuantity(),
                           new IdempotencyKey(hold.getIdempotencyKey())))
                   .holdId();
-          store.succeeded(hold.getId(), holdId, clock.instant());
+          store.succeeded(held, hold.getId(), holdId, clock.instant());
         }
         merchantClient.release(item.getMerchantId(), holdId, releaseKey);
-        store.compensated(hold.getId(), clock.instant());
+        store.compensated(held, hold.getId(), clock.instant());
         return;
       } catch (GeneralException e) {
         if (e.getErrorCode() == MerchantErrorCode.SOLD_OUT
             || e.getErrorCode() == MerchantErrorCode.OFFER_NOT_FOUND) {
           // 다시 물었더니 자리를 잡지 못한 것이었다.
-          store.compensated(hold.getId(), clock.instant());
+          store.compensated(held, hold.getId(), clock.instant());
           return;
         }
         if (attempt == COMPENSATION_ATTEMPTS - 1) {
@@ -431,7 +458,7 @@ class CheckoutRunner {
               "hold release failed, leaving it to expire: merchant={} code={}",
               item.getMerchantId(),
               e.getErrorCode().getCode());
-          store.compensationFailed(hold.getId(), e.getErrorCode().getCode(), clock.instant());
+          store.compensationFailed(held, hold.getId(), e.getErrorCode().getCode(), clock.instant());
         }
       }
     }

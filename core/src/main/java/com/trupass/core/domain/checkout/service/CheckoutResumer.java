@@ -1,5 +1,6 @@
 package com.trupass.core.domain.checkout.service;
 
+import com.trupass.core.domain.payment.service.PaymentChargeService;
 import java.time.Clock;
 import java.util.List;
 import org.slf4j.Logger;
@@ -24,11 +25,17 @@ class CheckoutResumer {
 
   private final CheckoutStore store;
   private final CheckoutRunner runner;
+  private final PaymentChargeService paymentChargeService;
   private final Clock clock;
 
-  CheckoutResumer(CheckoutStore store, CheckoutRunner runner, Clock clock) {
+  CheckoutResumer(
+      CheckoutStore store,
+      CheckoutRunner runner,
+      PaymentChargeService paymentChargeService,
+      Clock clock) {
     this.store = store;
     this.runner = runner;
+    this.paymentChargeService = paymentChargeService;
     this.clock = clock;
   }
 
@@ -43,6 +50,11 @@ class CheckoutResumer {
   void resume() {
     List<Long> ids = store.resumable(clock.instant());
     if (ids.isEmpty()) {
+      return;
+    }
+    if (!paymentChargeService.supportsCancel()) {
+      // Mock PG로 시작한 주문을 결제 취소를 못 하는 결제사 설정에서 이어 가면 되돌리기가 멈춘다. 설정을 되돌릴 때까지 손대지 않는다.
+      log.error("checkouts not resumed: payment client cannot cancel, pending={}", ids.size());
       return;
     }
     log.info("resuming {} checkouts", ids.size());

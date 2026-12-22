@@ -17,6 +17,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +29,12 @@ import org.springframework.transaction.annotation.Transactional;
 class CheckoutStore {
   static final Set<CheckoutStatus> RUNNING =
       EnumSet.of(CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING);
+
+  /**
+   * 진행을 맡은 실행자 한 명의 lease. 상태를 기록하는 메서드는 모두 이것을 받아, 주문 행을 잠근 뒤 {@code token}이 지금 맡은 실행자의 것인지
+   * 확인한다(펜싱). 다르면 {@link LeaseLostException}을 던진다.
+   */
+  record Lease(Long checkoutId, String token) {}
 
   /** 주문 한 건과 딸린 항목 · 단계. */
   record Snapshot(Checkout checkout, List<CheckoutItem> items, List<CheckoutStep> steps) {
@@ -131,15 +138,19 @@ class CheckoutStore {
         now);
   }
 
-  /** 진행을 맡는다. 다른 실행자가 잡고 있거나 끝난 주문이면 false. */
+  /** 진행을 맡는다. 다른 실행자가 잡고 있거나 끝난 주문이면 비어 있다. 맡으면 새 토큰을 남긴다. */
   @Transactional
-  boolean claim(Long checkoutId, Instant now, Instant leaseUntil) {
-    return checkoutRepository.claim(checkoutId, RUNNING, now, leaseUntil) == 1;
+  Optional<Lease> claim(Long checkoutId, Instant now, Instant leaseUntil) {
+    String token = UUID.randomUUID().toString();
+    return checkoutRepository.claim(checkoutId, RUNNING, now, leaseUntil, token) == 1
+        ? Optional.of(new Lease(checkoutId, token))
+        : Optional.empty();
   }
 
+  /** 진행을 놓는다. 이미 넘겨받혔으면 아무것도 하지 않는다(놓을 것이 없다). */
   @Transactional
-  void releaseLease(Long checkoutId) {
-    checkoutRepository.releaseLease(checkoutId);
+  void releaseLease(Lease lease) {
+    checkoutRepository.releaseLease(lease.checkoutId(), lease.token());
   }
 
   @Transactional(readOnly = true)
@@ -163,50 +174,87 @@ class CheckoutStore {
         stepRepository.findByCheckoutIdOrderBySeqAsc(checkout.getId()));
   }
 
-  /** 단계를 부르기 직전. 시도 수를 세고 진행을 늘린다. */
+  /**
+   * 단계를 부르기 직전. 시도 수를 세고 진행을 늘린다. 외부 호출은 늘 이 기록(또는 {@link #compensationAttempted}) 뒤에 하므로, lease를
+   * 잃은 실행자는 판매자 · PG를 새로 부르지 못한다.
+   */
   @Transactional
-  void attempted(Long stepId, Instant now, Instant leaseUntil) {
-    CheckoutStep step = stepRepository.findById(stepId).orElseThrow();
+  void attempted(Lease lease, Long stepId, Instant now, Instant leaseUntil) {
+    CheckoutStep step = fencedStep(lease, stepId);
     step.attempted(now);
-    checkoutRepository.extendLease(step.getCheckoutId(), leaseUntil);
+    checkoutRepository.extendLease(lease.checkoutId(), lease.token(), leaseUntil);
   }
 
   @Transactional
-  void succeeded(Long stepId, String externalId, Instant now) {
-    stepRepository.findById(stepId).orElseThrow().succeeded(externalId, now);
+  void succeeded(Lease lease, Long stepId, String externalId, Instant now) {
+    fencedStep(lease, stepId).succeeded(externalId, now);
   }
 
   @Transactional
-  void failed(Long stepId, String errorCode, boolean outcomeUnknown, Instant now) {
-    stepRepository.findById(stepId).orElseThrow().failed(errorCode, outcomeUnknown, now);
+  void failed(Lease lease, Long stepId, String errorCode, boolean outcomeUnknown, Instant now) {
+    fencedStep(lease, stepId).failed(errorCode, outcomeUnknown, now);
+  }
+
+  /** 단계 성공(상대가 준 번호)과 되돌리기 전환을 한 트랜잭션에 적는다. 성공했지만 결과를 받아들일 수 없을 때(HOLD 금액 불일치). */
+  @Transactional
+  void succeededThenCompensate(
+      Lease lease, Long stepId, String externalId, String failureCode, Instant now) {
+    fencedStep(lease, stepId).succeeded(externalId, now);
+    fence(lease).startCompensation(failureCode, now);
   }
 
   @Transactional
-  void startCompensation(Long checkoutId, String failureCode, Instant now) {
-    checkoutRepository.findById(checkoutId).orElseThrow().startCompensation(failureCode, now);
+  void startCompensation(Lease lease, String failureCode, Instant now) {
+    fence(lease).startCompensation(failureCode, now);
   }
 
   /** 되돌리기를 부르기 직전. */
   @Transactional
-  void compensationAttempted(Long stepId, Instant now, Instant leaseUntil) {
-    CheckoutStep step = stepRepository.findById(stepId).orElseThrow();
+  void compensationAttempted(Lease lease, Long stepId, Instant now, Instant leaseUntil) {
+    CheckoutStep step = fencedStep(lease, stepId);
     step.compensationAttempted(now);
-    checkoutRepository.extendLease(step.getCheckoutId(), leaseUntil);
+    checkoutRepository.extendLease(lease.checkoutId(), lease.token(), leaseUntil);
   }
 
   @Transactional
-  void compensated(Long stepId, Instant now) {
-    stepRepository.findById(stepId).orElseThrow().compensated(now);
+  void compensated(Lease lease, Long stepId, Instant now) {
+    fencedStep(lease, stepId).compensated(now);
   }
 
   @Transactional
-  void compensationFailed(Long stepId, String errorCode, Instant now) {
-    stepRepository.findById(stepId).orElseThrow().compensationFailed(errorCode, now);
+  void compensationFailed(Lease lease, Long stepId, String errorCode, Instant now) {
+    fencedStep(lease, stepId).compensationFailed(errorCode, now);
   }
 
+  /** 끝낸다. 잡고 있던 진행(토큰 포함)도 놓는다. */
   @Transactional
-  void finish(Long checkoutId, CheckoutStatus status, Instant now) {
-    checkoutRepository.findById(checkoutId).orElseThrow().finish(status, now);
+  void finish(Lease lease, CheckoutStatus status, Instant now) {
+    fence(lease).finish(status, now);
+  }
+
+  /**
+   * 주문 행을 잠그고 토큰을 확인한다. 잠근 동안 다른 실행자는 넘겨받지 못하므로, 확인을 통과하면 이 트랜잭션의 기록이 끝날 때까지 이 실행자가 맡은 채다.
+   *
+   * @throws LeaseLostException 다른 실행자가 넘겨받았거나 이미 끝난 주문이라 토큰이 다르면
+   */
+  private Checkout fence(Lease lease) {
+    Checkout checkout =
+        checkoutRepository
+            .findByIdForUpdate(lease.checkoutId())
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    if (!lease.token().equals(checkout.getLeaseOwner())) {
+      throw new LeaseLostException(lease.checkoutId());
+    }
+    return checkout;
+  }
+
+  private CheckoutStep fencedStep(Lease lease, Long stepId) {
+    fence(lease);
+    CheckoutStep step = stepRepository.findById(stepId).orElseThrow();
+    if (!step.getCheckoutId().equals(lease.checkoutId())) {
+      throw new IllegalArgumentException("step " + stepId + " is not in " + lease.checkoutId());
+    }
+    return step;
   }
 
   @Transactional(readOnly = true)
