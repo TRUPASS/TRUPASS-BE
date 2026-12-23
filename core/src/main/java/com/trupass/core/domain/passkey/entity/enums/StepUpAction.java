@@ -13,7 +13,9 @@ public enum StepUpAction {
   /** 패스키 삭제. 대상은 패스키 ID */
   PASSKEY_DELETE(true),
   /** 주문 승인(결제 권한의 승인 방식이 결제마다 패스키일 때). 대상은 주문 ID */
-  CHECKOUT_APPROVE(true);
+  CHECKOUT_APPROVE(true),
+  /** 예약 취소. 대상은 주문 ID */
+  BOOKING_CANCEL(true);
 
   private final boolean hasTarget;
 

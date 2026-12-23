@@ -40,6 +40,12 @@ public class DuffelMerchantClient implements MerchantClient {
   }
 
   @Override
+  public MerchantClientResDTO.CancellationQuote quoteCancellation(
+      String merchantId, String bookingId) {
+    throw new UnsupportedOperationException("Duffel 연동 예정: 취소 견적");
+  }
+
+  @Override
   public MerchantClientResDTO.Cancellation cancel(
       String merchantId, String bookingId, IdempotencyKey idempotencyKey) {
     throw new UnsupportedOperationException("Duffel 연동 예정: 예약 취소");

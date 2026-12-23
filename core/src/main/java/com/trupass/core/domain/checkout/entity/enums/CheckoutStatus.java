@@ -8,5 +8,9 @@ public enum CheckoutStatus {
   COMPLETED,
   COMPENSATING,
   COMPENSATED,
-  NEEDS_MANUAL_REVIEW
+  NEEDS_MANUAL_REVIEW,
+  /** 완료된 주문을 사용자가 취소하는 중이다. 판매자 예약을 취소하고 환불한다. 끝나면 {@link #CANCELLED}. */
+  CANCELLING,
+  /** 사용자가 취소했고 환불까지 끝났다. */
+  CANCELLED
 }

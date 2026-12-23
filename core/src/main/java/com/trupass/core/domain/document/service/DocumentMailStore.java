@@ -1,5 +1,6 @@
 package com.trupass.core.domain.document.service;
 
+import com.trupass.core.domain.checkout.event.CheckoutCancelledEvent;
 import com.trupass.core.domain.checkout.event.CheckoutCompletedEvent;
 import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.entity.DocumentMail;
@@ -38,7 +39,7 @@ class DocumentMailStore {
   private static final int BATCH = 20;
 
   /** 맡은 메일. {@code attempt}가 그대로인 동안만 결과를 적을 수 있다. */
-  record Claim(Long mailId, Long checkoutId, Long userId, int attempt) {}
+  record Claim(Long mailId, Long checkoutId, Long userId, MailReason reason, int attempt) {}
 
   private final DocumentMailRepository repository;
   private final UserService userService;
@@ -56,6 +57,14 @@ class DocumentMailStore {
   public void onCheckoutCompleted(CheckoutCompletedEvent event) {
     repository.enqueue(
         event.checkoutId(), event.userId(), MailReason.CONFIRMED.name(), clock.instant());
+  }
+
+  /** 취소를 끝내는 트랜잭션에 취소 메일을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onCheckoutCancelled(CheckoutCancelledEvent event) {
+    repository.enqueue(
+        event.checkoutId(), event.userId(), MailReason.CANCELLED.name(), clock.instant());
   }
 
   /** 가장 최근 메일. 이 기능 전에 완료된 주문은 없다. */
@@ -107,7 +116,12 @@ class DocumentMailStore {
     }
     mail.startAttempt(now.plus(LEASE));
     return Optional.of(
-        new Claim(mail.getId(), mail.getCheckoutId(), mail.getUserId(), mail.getAttempts()));
+        new Claim(
+            mail.getId(),
+            mail.getCheckoutId(),
+            mail.getUserId(),
+            mail.getReason(),
+            mail.getAttempts()));
   }
 
   @Transactional

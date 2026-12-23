@@ -27,7 +27,8 @@ public class TripController {
       description =
           "예약이 끝난(주문이 COMPLETED 인) 여행을 다가오는 여행(upcoming, 여행 중 포함, 출발이 빠른 순)과 지난 여행(past, 최근 순)으로 "
               + "나눠 준다. 없으면 빈 배열이다. 진행 중이거나 되돌린 주문은 나오지 않는다(GET /checkouts/{checkoutId} 로 본다). 완료된 뒤 "
-              + "결제가 결제사에서 취소된 주문은 status = UNDER_REVIEW 로 남는다. phase 와 daysUntilDeparture 는 한국 날짜로 센다.")
+              + "결제가 결제사에서 취소됐거나 예약 취소를 끝내지 못한 주문은 status = UNDER_REVIEW 로 남는다. 취소하는 중이면 CANCELLING 이고, "
+              + "취소한 여행은 cancelled 에 따로 준다(최근에 취소한 순). phase 와 daysUntilDeparture 는 한국 날짜로 센다.")
   public ApiResponse<TripResDTO.MyTrips> list(@LoginUserId Long userId) {
     return ApiResponse.onSuccess(tripService.list(userId));
   }
@@ -39,7 +40,8 @@ public class TripController {
           "tripId 는 주문 ID 다. 내용은 주문할 때의 값이라 검색에서 조합을 바꿔도 달라지지 않는다. schedule 은 날짜별 일정의 종류만 주고 "
               + "자세한 값은 flight · stay · places 에서 읽는다. 항공 시각은 공항 현지 시각이다. 체크인 · 체크아웃 시각은 숙소 공급사가 주지 않아 "
               + "날짜만 준다. places.count 는 예약한 숙소로 받아 둔 추천 장소 수이고 0 이면 추천을 새로 받을 수 있다. 영수증 · 확정서는 "
-              + "GET /trips/{tripId}/documents 로 받는다. 없거나 남의 여행이거나 예약이 끝나지 않은 주문이면 TRIP404_1.")
+              + "GET /trips/{tripId}/documents 로 받는다. cancellable 이면 예약 취소 버튼을 보여 준다. 취소한 여행이면 cancellation 에 환불 "
+              + "금액이 있다. 없거나 남의 여행이거나 예약이 끝나지 않은 주문이면 TRIP404_1.")
   public ApiResponse<TripResDTO.TripDetail> detail(
       @LoginUserId Long userId, @PathVariable Long tripId) {
     return ApiResponse.onSuccess(tripService.detail(userId, tripId));

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.checkout.entity;
 
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -12,6 +13,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import org.jspecify.annotations.Nullable;
 
 /** 주문 한 건. 단계(HOLD → COLLECT → PAY → CONFIRM)는 {@link CheckoutStep}에 있다. */
 @Entity
@@ -94,6 +96,32 @@ public class Checkout {
   /** 판매자에게 여행자 개인정보를 제공하는 데 동의한 시각. */
   @Column(name = "personal_info_agreed_at")
   private Instant personalInfoAgreedAt;
+
+  /** 사용자가 마지막으로 취소를 요청한 시각. */
+  @Column(name = "cancel_requested_at")
+  private Instant cancelRequestedAt;
+
+  /** 그때 사용자가 확인한 환불 금액. */
+  @Column(name = "cancel_agreed_refund")
+  private Long cancelAgreedRefund;
+
+  @Column(name = "cancel_request_count", nullable = false)
+  private int cancelRequestCount;
+
+  /** 이번 요청을 이어 간 횟수. */
+  @Column(name = "cancel_attempts", nullable = false)
+  private int cancelAttempts;
+
+  /** 마지막 취소 요청이 끝나지 못한 까닭. */
+  @Column(name = "cancel_error", length = 32)
+  private String cancelError;
+
+  /** 취소해서 사용자에게 실제로 돌려준 금액. 아직 돌려주지 않았으면 비어 있다. */
+  @Column(name = "refunded_amount")
+  private Long refundedAmount;
+
+  @Column(name = "cancelled_at")
+  private Instant cancelledAt;
 
   protected Checkout() {}
 
@@ -202,12 +230,72 @@ public class Checkout {
     this.updatedAt = now;
   }
 
+  /** 사용자가 취소를 요청했다. 완료된 주문이 아니면 부르는 쪽이 먼저 막는다. */
+  public void requestCancellation(long agreedRefund, Instant now) {
+    requireStatus(CheckoutStatus.COMPLETED);
+    this.status = CheckoutStatus.CANCELLING;
+    this.cancelRequestedAt = now;
+    this.cancelAgreedRefund = agreedRefund;
+    this.cancelRequestCount++;
+    this.cancelAttempts = 0;
+    this.cancelError = null;
+    this.updatedAt = now;
+  }
+
+  /** 취소를 한 번 이어 간다. */
+  public void cancellationAttempted(Instant now) {
+    requireStatus(CheckoutStatus.CANCELLING);
+    this.cancelAttempts++;
+    this.updatedAt = now;
+  }
+
+  /** 판매자가 취소를 거절했고 아무것도 취소되지 않았다. 완료 상태로 돌아간다. */
+  public void cancellationRejected(String errorCode, Instant now) {
+    requireStatus(CheckoutStatus.CANCELLING);
+    this.status = CheckoutStatus.COMPLETED;
+    this.cancelError = errorCode;
+    this.leaseUntil = null;
+    this.leaseOwner = null;
+    this.updatedAt = now;
+  }
+
+  /** 취소하며 사용자에게 돌려줬다(돌려줄 돈이 없었으면 0). */
+  public void refunded(long amount, Instant now) {
+    requireStatus(CheckoutStatus.CANCELLING);
+    this.refundedAmount = amount;
+    this.updatedAt = now;
+  }
+
+  /** 취소를 끝낸다. {@code errorCode}가 있으면 사람이 확인한다. 예약이 완료된 시각({@code finishedAt})은 그대로 둔다. */
+  public void finishCancellation(@Nullable String errorCode, Instant now) {
+    requireStatus(CheckoutStatus.CANCELLING);
+    this.leaseUntil = null;
+    this.leaseOwner = null;
+    this.updatedAt = now;
+    if (errorCode == null) {
+      this.status = CheckoutStatus.CANCELLED;
+      this.cancelledAt = now;
+      return;
+    }
+    this.status = CheckoutStatus.NEEDS_MANUAL_REVIEW;
+    this.failureCode = CheckoutErrorCode.CANCEL_INCOMPLETE.getCode();
+    this.cancelError = errorCode;
+  }
+
+  private void requireStatus(CheckoutStatus expected) {
+    if (status != expected) {
+      throw new IllegalStateException("checkout " + id + " is " + status);
+    }
+  }
+
   public void touch(Instant now) {
     this.updatedAt = now;
   }
 
   public boolean isRunning() {
-    return status == CheckoutStatus.IN_PROGRESS || status == CheckoutStatus.COMPENSATING;
+    return status == CheckoutStatus.IN_PROGRESS
+        || status == CheckoutStatus.COMPENSATING
+        || status == CheckoutStatus.CANCELLING;
   }
 
   /** 화면에 보여 줄 주문번호. {@code TP-}{승인한 한국 날짜 yyyyMMdd}{@code -}{id, 네 자리 이상}. 승인 전이면 만든 날짜를 쓴다. */
@@ -282,6 +370,34 @@ public class Checkout {
 
   public Instant getApprovedAt() {
     return approvedAt;
+  }
+
+  public Instant getCancelRequestedAt() {
+    return cancelRequestedAt;
+  }
+
+  public Long getCancelAgreedRefund() {
+    return cancelAgreedRefund;
+  }
+
+  public int getCancelRequestCount() {
+    return cancelRequestCount;
+  }
+
+  public int getCancelAttempts() {
+    return cancelAttempts;
+  }
+
+  public String getCancelError() {
+    return cancelError;
+  }
+
+  public Long getRefundedAmount() {
+    return refundedAmount;
+  }
+
+  public Instant getCancelledAt() {
+    return cancelledAt;
   }
 
   public Instant getPersonalInfoAgreedAt() {

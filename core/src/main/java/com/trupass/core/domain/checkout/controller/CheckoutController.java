@@ -2,6 +2,7 @@ package com.trupass.core.domain.checkout.controller;
 
 import com.trupass.core.domain.checkout.dto.CheckoutReqDTO;
 import com.trupass.core.domain.checkout.dto.CheckoutResDTO;
+import com.trupass.core.domain.checkout.service.CheckoutCancellationService;
 import com.trupass.core.domain.checkout.service.CheckoutDraftService;
 import com.trupass.core.domain.checkout.service.CheckoutService;
 import com.trupass.core.domain.passkey.service.StepUpService;
@@ -28,11 +29,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class CheckoutController {
   private final CheckoutDraftService checkoutDraftService;
   private final CheckoutService checkoutService;
+  private final CheckoutCancellationService checkoutCancellationService;
 
   public CheckoutController(
-      CheckoutDraftService checkoutDraftService, CheckoutService checkoutService) {
+      CheckoutDraftService checkoutDraftService,
+      CheckoutService checkoutService,
+      CheckoutCancellationService checkoutCancellationService) {
     this.checkoutDraftService = checkoutDraftService;
     this.checkoutService = checkoutService;
+    this.checkoutCancellationService = checkoutCancellationService;
   }
 
   @PostMapping
@@ -76,6 +81,39 @@ public class CheckoutController {
     return ApiResponse.onSuccess(checkoutService.approve(userId, checkoutId, stepUpToken));
   }
 
+  @GetMapping("/{checkoutId}/cancellation")
+  @Operation(
+      summary = "예약 취소 견적(환불 예상 금액)",
+      description =
+          "지금 취소하면 돌려받을 금액을 판매자에게 물어 돌려준다. 아무것도 바뀌지 않는다. 취소 확인 화면을 열 때 부르고, refundAmount 를 "
+              + "보여 준 뒤 POST 로 그대로 보낸다. 항공과 숙소를 함께 취소하며 출발 전날(한국 날짜)까지 할 수 있다. 내 주문이 아니면 "
+              + "CHECKOUT404_1, 완료된 주문이 아니면(취소하는 중 · 취소됨 포함) CHECKOUT409_1, 출발일이 됐으면 CHECKOUT409_7, 지금 "
+              + "결제사 설정으로 환불할 수 없으면 CHECKOUT503_2, 판매자가 취소를 받지 않으면 MERCHANT422_1, 판매자 오류는 "
+              + "MERCHANT502_1 · MERCHANT504_1.")
+  public ApiResponse<CheckoutResDTO.CheckoutCancellationQuote> cancellationQuote(
+      @LoginUserId Long userId, @PathVariable Long checkoutId) {
+    return ApiResponse.onSuccess(checkoutCancellationService.quote(userId, checkoutId));
+  }
+
+  @PostMapping("/{checkoutId}/cancellation")
+  @Operation(
+      summary = "예약 취소",
+      description =
+          "항공과 숙소를 함께 취소하고 판매자가 돌려준 만큼 결제한 카드로 환불한다. 바로 CANCELLING 으로 돌아오고, GET "
+              + "/checkouts/{checkoutId} 를 끝날 때까지 다시 읽는다(보통 몇 초, 판매자가 답하지 않으면 몇 분). 언제나 패스키 재확인(action = "
+              + "BOOKING_CANCEL, targetId = checkoutId)이 필요하다. 토큰은 X-Step-Up-Token 헤더에 싣는다. refundAmount 는 "
+              + "견적에서 본 금액이고, 지금 돌려받을 금액이 그보다 적으면 취소하지 않고 CHECKOUT409_8 을 준다(견적을 다시 받아 보여 준다. 이때 "
+              + "토큰은 쓰지 않는다). 그 밖의 오류는 견적과 같고, 재확인 문제는 PASSKEY403_* 다.")
+  public ApiResponse<CheckoutResDTO.CheckoutProgress> cancel(
+      @LoginUserId Long userId,
+      @PathVariable Long checkoutId,
+      @Valid @RequestBody CheckoutReqDTO.CancelCheckout request,
+      @RequestHeader(name = StepUpService.HEADER, required = false) @Nullable String stepUpToken) {
+    return ApiResponse.onSuccess(
+        checkoutCancellationService.cancel(
+            userId, checkoutId, request.refundAmount(), stepUpToken));
+  }
+
   @GetMapping("/{checkoutId}")
   @Operation(
       summary = "주문 진행 상태",
@@ -83,7 +121,10 @@ public class CheckoutController {
           "결제 진행 화면이 승인 뒤 다시 읽는다(1~2초 간격 권장). status 가 IN_PROGRESS · COMPENSATING 이면 진행 중, COMPLETED 면 "
               + "예약 완료, COMPENSATED 면 실패해 모두 되돌렸고(failureCode 에 원인), NEEDS_MANUAL_REVIEW 면 자동으로 되돌리지 못해 "
               + "운영자가 확인한다. steps 는 판매자별 단계(HOLD · COLLECT · PAY · CONFIRM)다. COMPLETED 뒤에도 결제가 결제사에서 "
-              + "취소되면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT409_6)로 바뀔 수 있으니, 예약 화면을 열 때 다시 읽는다. 내 주문이 아니면 CHECKOUT404_1.")
+              + "취소되면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT409_6)로 바뀔 수 있으니, 예약 화면을 열 때 다시 읽는다. 예약을 취소하면 "
+              + "CANCELLING 을 거쳐 CANCELLED 가 된다(cancellation 에 환불 금액). 판매자가 취소를 거절하면 COMPLETED 로 돌아오고 "
+              + "cancellation.errorCode 가 남는다. 취소를 끝내지 못하면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT500_3)다. "
+              + "내 주문이 아니면 CHECKOUT404_1.")
   public ApiResponse<CheckoutResDTO.CheckoutProgress> progress(
       @LoginUserId Long userId, @PathVariable Long checkoutId) {
     return ApiResponse.onSuccess(checkoutService.progress(userId, checkoutId));

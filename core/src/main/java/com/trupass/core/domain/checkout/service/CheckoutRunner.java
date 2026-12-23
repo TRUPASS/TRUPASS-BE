@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,6 +42,8 @@ import org.springframework.stereotype.Component;
  *   <li>되돌리기는 한 번 더 시도하고, 그래도 돈이 돌아오지 않은 곳이 있으면 {@code NEEDS_MANUAL_REVIEW}에서 멈춘다. 자리 해제 실패는 돈이 걸리지
  *       않고 판매자가 만료 시각에 풀어 주므로 수동 확인으로 보내지 않는다.
  * </ol>
+ *
+ * <p>완료된 주문을 사용자가 취소하면({@code CANCELLING}) 판매자 예약을 하나씩 취소하고 판매자가 돌려준 만큼 사용자에게 환불한다.
  *
  * <p>진행은 {@code lease}로 한 실행자만 맡는다. 맡은 실행자가 죽으면 {@link CheckoutResumer}가 이어받는다.
  */
@@ -60,11 +63,18 @@ class CheckoutRunner {
   /** 되돌리기 한 가지를 시도하는 횟수(처음 + 재시도 1회). */
   static final int COMPENSATION_ATTEMPTS = 2;
 
+  /**
+   * 예약 취소 한 건을 이어 가는 횟수. 상대 서버가 답하지 않으면 {@link CheckoutResumer}가 다음 차례(기본 30초)에 이어 가고, 이만큼 해도 안 되면
+   * 수동 확인으로 멈춘다. 예약하는 중과 달리 잡아 둔 자리가 만료될 일이 없어 오래 기다린다.
+   */
+  static final int CANCEL_RUNS = 20;
+
   private final CheckoutStore store;
   private final MerchantClient merchantClient;
   private final PaymentChargeService paymentChargeService;
   private final Clock clock;
   private final Duration lease;
+  private final SimpleAsyncTaskExecutor executor;
 
   CheckoutRunner(
       CheckoutStore store,
@@ -77,11 +87,18 @@ class CheckoutRunner {
     this.paymentChargeService = paymentChargeService;
     this.clock = clock;
     this.lease = lease;
+    this.executor = new SimpleAsyncTaskExecutor("checkout-");
+    this.executor.setVirtualThreads(true);
+  }
+
+  /** 뒤에서 {@link #run}을 부른다. 주문을 저장한 트랜잭션이 커밋된 뒤에 부른다. */
+  void runInBackground(Long checkoutId) {
+    executor.execute(() -> run(checkoutId));
   }
 
   /**
-   * 주문을 끝까지 진행한다(완료 · 되돌림 · 수동 확인 필요 중 하나로). 다른 실행자가 맡고 있거나 이미 끝난 주문이면 아무것도 하지 않는다. 예상하지 못한 오류가 나면
-   * 진행을 놓고 멈춘다(재개 작업이 다시 이어받는다).
+   * 주문을 끝까지 진행한다(완료 · 되돌림 · 취소 · 수동 확인 필요 중 하나로). 취소하는데 상대 서버가 답하지 않으면 놓고 멈춘다(다음 차례에 이어 간다). 다른
+   * 실행자가 맡고 있거나 이미 끝난 주문이면 아무것도 하지 않는다. 예상하지 못한 오류가 나면 진행을 놓고 멈춘다(재개 작업이 다시 이어받는다).
    */
   void run(Long checkoutId) {
     Instant now = clock.instant();
@@ -92,6 +109,10 @@ class CheckoutRunner {
     MDC.put(MDC_KEY, String.valueOf(checkoutId));
     try {
       CheckoutStore.Snapshot snapshot = store.load(checkoutId);
+      if (snapshot.checkout().getStatus() == CheckoutStatus.CANCELLING) {
+        cancel(held, snapshot);
+        return;
+      }
       if (snapshot.checkout().getStatus() == CheckoutStatus.IN_PROGRESS) {
         String failure = forward(held);
         if (failure == null) {
@@ -482,6 +503,117 @@ class CheckoutRunner {
   private static boolean touched(CheckoutStep step) {
     return step.getStatus() == CheckoutStepStatus.SUCCEEDED
         || (step.getStatus() == CheckoutStepStatus.FAILED && step.isOutcomeUnknown());
+  }
+
+  // ---------------------------------------------------------------- 사용자의 예약 취소
+
+  /**
+   * 판매자 예약을 차례로 취소하고, 판매자가 돌려준 만큼 사용자에게 환불한다. 환불은 모든 예약의 결과가 정해진 뒤 한 번만 한다.
+   *
+   * <ul>
+   *   <li>첫 예약부터 거절되면 바뀐 것이 없으므로 완료 상태로 돌아간다. 항공이 먼저라, 거절이 잦은 항공이 막히면 숙소는 건드리지 않는다.
+   *   <li>상대가 취소했는지 모르면 놓고 멈춘다. 다음 차례에 같은 멱등키로 다시 불러 결과를 받는다.
+   *   <li>일부만 취소됐으면 취소된 몫은 환불하고 수동 확인으로 닫는다.
+   * </ul>
+   */
+  private void cancel(CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot) {
+    Checkout checkout = snapshot.checkout();
+    boolean last = store.cancellationAttempted(held, clock.instant()) >= CANCEL_RUNS;
+    String merchantStep = "CANCEL_" + checkout.getCancelRequestCount();
+    boolean unresolved = false;
+    for (CheckoutItem item : snapshot.items()) {
+      if (item.isCancelled()) {
+        continue;
+      }
+      String bookingId = snapshot.step(CheckoutStepType.CONFIRM, item.getId()).getExternalId();
+      store.extendLease(held, clock.instant().plus(lease));
+      Outcome<MerchantClientResDTO.Cancellation> outcome =
+          callWithRetry(
+              held,
+              () ->
+                  merchantClient.cancel(
+                      item.getMerchantId(),
+                      bookingId,
+                      IdempotencyKey.of(
+                          checkout.getPublicId(), item.getMerchantId(), merchantStep)));
+      if (outcome.failure() == null) {
+        store.itemCancelled(
+            held, item.getId(), bookingId, outcome.value().refundedAmount(), clock.instant());
+        continue;
+      }
+      log.warn(
+          "booking cancellation failed: merchant={} code={} unknown={}",
+          item.getMerchantId(),
+          outcome.failure(),
+          outcome.unknown());
+      if (!outcome.unknown()
+          && store.rejectCancellation(held, outcome.failure(), clock.instant())) {
+        log.info("cancellation rejected, booking kept: checkout={}", checkout.getId());
+        return;
+      }
+      store.itemCancelFailed(held, item.getId(), outcome.failure());
+      unresolved |= outcome.unknown();
+    }
+    if (unresolved && !last) {
+      store.releaseLease(held);
+      return;
+    }
+
+    Outcome<Long> refund = refundCancelled(held, store.load(checkout.getId()));
+    if (refund.unknown() && !last) {
+      store.releaseLease(held);
+      return;
+    }
+    CheckoutStatus end = store.finishCancellation(held, refund.failure(), clock.instant());
+    if (end == CheckoutStatus.CANCELLED) {
+      log.info("checkout cancelled: checkout={}", checkout.getId());
+    } else {
+      log.error("cancellation needs manual review: checkout={}", checkout.getId());
+    }
+  }
+
+  /** 취소된 예약에서 돌려받은 돈을 사용자에게 돌려준다. 이미 돌려줬으면 아무것도 하지 않는다. */
+  private Outcome<Long> refundCancelled(CheckoutStore.Lease held, CheckoutStore.Snapshot snapshot) {
+    Checkout checkout = snapshot.checkout();
+    if (checkout.getRefundedAmount() != null) {
+      return new Outcome<>(checkout.getRefundedAmount(), null, false);
+    }
+    long amount =
+        snapshot.items().stream()
+            .filter(CheckoutItem::isCancelled)
+            .mapToLong(CheckoutItem::getRefundedAmount)
+            .sum();
+    if (amount == 0) {
+      store.customerRefundedByCancellation(held, null, 0, clock.instant());
+      return new Outcome<>(0L, null, false);
+    }
+    String paymentId = snapshot.step(CheckoutStepType.COLLECT, null).getExternalId();
+    store.extendLease(held, clock.instant().plus(lease));
+    Outcome<Long> outcome =
+        callWithRetry(
+            held,
+            () ->
+                paymentChargeService
+                    .cancel(
+                        paymentId,
+                        amount == checkout.getTotalAmount()
+                            ? null
+                            : new Money(amount, checkout.getCurrency()),
+                        "예약 취소",
+                        IdempotencyKey.of(
+                            checkout.getPublicId(), IdempotencyKey.PLATFORM, "CANCEL_REFUND"))
+                    .cancelled()
+                    .amount());
+    if (outcome.failure() == null) {
+      store.customerRefundedByCancellation(held, paymentId, outcome.value(), clock.instant());
+    } else {
+      log.error(
+          "customer refund failed after cancellation: checkout={} code={} unknown={}",
+          checkout.getId(),
+          outcome.failure(),
+          outcome.unknown());
+    }
+    return outcome;
   }
 
   // ---------------------------------------------------------------- 호출 도우미

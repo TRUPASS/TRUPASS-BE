@@ -107,7 +107,73 @@ class MockMerchantApiTest {
     String bookingId = extract(mockMvc.perform(post("/holds/" + holdId + "/confirm")), "bookingId");
     mockMvc
         .perform(post("/bookings/" + bookingId + "/cancel"))
-        .andExpect(jsonPath("$.status").value("CANCELLED"));
+        .andExpect(jsonPath("$.status").value("CANCELLED"))
+        .andExpect(jsonPath("$.refundAmount").value(320_000));
+  }
+
+  @Test
+  void 확정하고_24시간까지는_전액을_돌려주고_그_뒤에는_10퍼센트를_뗀다() throws Exception {
+    String bookingId = booking();
+    clock.set(clock.instant().plus(Duration.ofHours(24)));
+    mockMvc
+        .perform(get("/bookings/" + bookingId + "/cancellation"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.refundAmount").value(320_000))
+        .andExpect(jsonPath("$.feeAmount").value(0))
+        .andExpect(jsonPath("$.freeUntil").value("2026-01-02T00:00:00Z"));
+
+    clock.set(clock.instant().plusSeconds(1));
+    mockMvc
+        .perform(get("/bookings/" + bookingId + "/cancellation"))
+        .andExpect(jsonPath("$.refundAmount").value(288_000))
+        .andExpect(jsonPath("$.feeAmount").value(32_000));
+    mockMvc
+        .perform(post("/bookings/" + bookingId + "/cancel"))
+        .andExpect(jsonPath("$.refundAmount").value(288_000));
+    mockMvc
+        .perform(get("/bookings/" + bookingId + "/cancellation"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("BOOKING_CANCELLED"));
+  }
+
+  @Test
+  void 서버를_다시_띄워_예약을_잃어도_예약번호로_취소할_수_있다() throws Exception {
+    MockMerchantProperties defaults =
+        new MockMerchantProperties(
+            Duration.ofMinutes(10),
+            Duration.ofSeconds(30),
+            Duration.ofMinutes(15),
+            Duration.ofHours(24),
+            10);
+    String bookingId = booking();
+    clock.set(clock.instant().plus(Duration.ofDays(3)));
+
+    MerchantStore restarted = new MerchantStore(clock, defaults);
+    assertThat(restarted.quoteCancellation(bookingId).feeAmount()).isEqualTo(32_000);
+    assertThat(restarted.cancelBooking(bookingId).refundAmount()).isEqualTo(288_000);
+    assertThat(restarted.cancelBooking(bookingId).refundAmount())
+        .as("두 번 취소해도 처음 결과다")
+        .isEqualTo(288_000);
+  }
+
+  @Test
+  void 없는_예약은_취소하지_못한다() throws Exception {
+    for (String unknown : new String[] {"bk_unknown", "bk_Z_KRW_6ywk_t7x0a1_9f3b21c0"}) {
+      mockMvc
+          .perform(get("/bookings/" + unknown + "/cancellation"))
+          .andExpect(status().isNotFound());
+      mockMvc
+          .perform(post("/bookings/" + unknown + "/cancel"))
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.code").value("BOOKING_NOT_FOUND"));
+    }
+  }
+
+  /** 32만 원짜리 예약 하나를 확정한다. */
+  private String booking() throws Exception {
+    String holdId = extract(hold(newKey()), "holdId");
+    mockMvc.perform(payRequest(holdId)).andExpect(status().isOk());
+    return extract(mockMvc.perform(post("/holds/" + holdId + "/confirm")), "bookingId");
   }
 
   @Test

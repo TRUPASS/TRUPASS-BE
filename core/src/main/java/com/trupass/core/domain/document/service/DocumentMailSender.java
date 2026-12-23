@@ -5,7 +5,7 @@ import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedDetail
 import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedTraveler;
 import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
-import com.trupass.core.domain.document.entity.enums.DocumentType;
+import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.service.DocumentMailStore.Claim;
 import com.trupass.core.domain.trip.exception.TripErrorCode;
@@ -14,7 +14,6 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.code.GeneralErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,6 +90,16 @@ class DocumentMailSender {
         giveUp(claim, DocumentErrorCode.UNDER_REVIEW);
         return;
       }
+      if (booked.get().booked().cancelling()) {
+        // 판매자가 거절해 예약이 남을 수도, 취소가 끝날 수도 있다. 정해진 뒤에 보낸다.
+        retry(claim, DocumentErrorCode.CANCELLING);
+        return;
+      }
+      if (booked.get().booked().cancelled() && claim.reason() == MailReason.CONFIRMED) {
+        // 확정 메일이 나가기 전에 취소했다. 취소 메일이 따로 있다.
+        giveUp(claim, DocumentErrorCode.CANCELLED);
+        return;
+      }
       Optional<String> to = userService.findMailAddress(claim.userId());
       if (to.isEmpty()) {
         giveUp(claim, UserErrorCode.WITHDRAWN_USER);
@@ -118,7 +127,7 @@ class DocumentMailSender {
         text.subject(),
         text.plain(),
         text.html(),
-        Arrays.stream(DocumentType.values())
+        DocumentService.available(detail.booked()).stream()
             .map(type ->
                 new MailClientReqDTO.Attachment(
                     DocumentService.fileName(detail, type),

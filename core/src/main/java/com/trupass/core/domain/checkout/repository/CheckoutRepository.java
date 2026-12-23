@@ -62,9 +62,9 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   @Query("select c from Checkout c where c.id = :id and c.userId = :userId")
   Optional<Checkout> findOwnedForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
-  /** {@code since} 뒤에 승인한 주문 금액의 합. 결제 권한 월 한도를 센다. 되돌려 끝난 주문과 초안은 세지 않는다. */
+  /** {@code since} 뒤에 승인한 주문 금액(취소해 돌려준 돈은 뺀다)의 합. 결제 권한 월 한도를 센다. 되돌려 끝난 주문과 초안은 세지 않는다. */
   @Query(
-      "select coalesce(sum(c.totalAmount), 0) from Checkout c"
+      "select coalesce(sum(c.totalAmount - coalesce(c.refundedAmount, 0)), 0) from Checkout c"
           + " where c.userId = :userId and c.status in :counted and c.approvedAt >= :since")
   long sumApprovedSince(
       @Param("userId") Long userId,

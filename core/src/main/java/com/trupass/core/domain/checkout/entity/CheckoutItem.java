@@ -9,6 +9,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /** 주문 항목(판매자마다 하나). 금액 · 이름은 주문할 때의 값이다. */
 @Entity
@@ -47,6 +49,18 @@ public class CheckoutItem {
   @Column(name = "searched_amount")
   private Long searchedAmount;
 
+  /** 사용자가 취소해 판매자 예약이 취소된 시각. */
+  @Column(name = "cancelled_at")
+  private Instant cancelledAt;
+
+  /** 취소하며 판매자가 돌려준 금액. */
+  @Column(name = "refunded_amount")
+  private Long refundedAmount;
+
+  /** 취소하지 못했거나 결과를 받아들일 수 없는 까닭. */
+  @Column(name = "cancel_error", length = 32)
+  private String cancelError;
+
   protected CheckoutItem() {}
 
   public CheckoutItem(
@@ -80,6 +94,33 @@ public class CheckoutItem {
       long searchedAmount) {
     this(checkoutId, seq, merchantId, offerId, category, title, 1, amount);
     this.searchedAmount = searchedAmount;
+  }
+
+  /** 판매자 예약이 취소됐다. {@code errorCode}가 있으면 취소됐지만 환불을 사람이 확인해야 한다. */
+  public void cancelled(long refundedAmount, @Nullable String errorCode, Instant now) {
+    this.cancelledAt = now;
+    this.refundedAmount = refundedAmount;
+    this.cancelError = errorCode;
+  }
+
+  public void cancelFailed(String errorCode) {
+    this.cancelError = errorCode;
+  }
+
+  public boolean isCancelled() {
+    return cancelledAt != null;
+  }
+
+  public Instant getCancelledAt() {
+    return cancelledAt;
+  }
+
+  public Long getRefundedAmount() {
+    return refundedAmount;
+  }
+
+  public String getCancelError() {
+    return cancelError;
   }
 
   public Long getId() {

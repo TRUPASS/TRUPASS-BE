@@ -151,8 +151,27 @@ class MockMerchantClientTest {
             client.pay(new MerchantClientReqDTO.Pay("A", "h1", Money.krw(300_000), KEY)).amount())
         .isEqualTo(Money.krw(300_000));
     assertThat(client.confirm("A", "h1", KEY).bookingId()).isEqualTo("b1");
-    assertThat(client.cancel("A", "b1", KEY).refundedAmount()).isEqualTo(Money.krw(300_000));
+    assertThat(client.cancel("A", "b1", KEY).refundedAmount())
+        .as("예약 금액이 아니라 돌려준 금액이다")
+        .isEqualTo(Money.krw(270_000));
     client.release("A", "h1", KEY);
+    server.verify();
+  }
+
+  @Test
+  void 취소_견적은_예약을_바꾸지_않는_조회로_묻는다() {
+    server
+        .expect(requestTo(BASE + "/bookings/b1/cancellation"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(
+            withSuccess(
+                """
+                {"bookingId":"b1","refundAmount":270000,"feeAmount":30000,"currency":"KRW",
+                 "freeUntil":"2026-12-02T00:00:00Z"}
+                """,
+                MediaType.APPLICATION_JSON));
+
+    assertThat(client.quoteCancellation("A", "b1").refundAmount()).isEqualTo(Money.krw(270_000));
     server.verify();
   }
 
@@ -212,8 +231,8 @@ class MockMerchantClientTest {
   private static String booking(String status) {
     return """
     {"bookingId":"b1","holdId":"h1","merchantId":"A","status":"%s","amount":300000,
-     "currency":"KRW","updatedAt":"2026-12-01T00:05:00Z"}
+     "refundAmount":%s,"currency":"KRW","updatedAt":"2026-12-01T00:05:00Z"}
     """
-        .formatted(status);
+        .formatted(status, status.equals("CANCELLED") ? "270000" : "null");
   }
 }

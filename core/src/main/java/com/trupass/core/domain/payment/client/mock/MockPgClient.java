@@ -5,16 +5,29 @@ import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 인프로세스 Mock PG. 실제 PG 없이 결제 흐름과 실패 경로를 확인한다. 상태는 메모리에만 있어서 재시작하면 사라진다.
+ *
+ * <p>그래도 등록한 카드와 지난 결제는 재시작한 뒤에도 쓸 수 있게 한다(배포할 때마다 카드가 거절되고, 예약을 취소해도 환불하지 못하면 안 된다).
+ *
+ * <ul>
+ *   <li>billing key: 우리가 낸 모양인데 모르는 키면 재시작 전에 발급한 것으로 보고 받는다. 누구 카드인지는 부르는 쪽이 DB로 확인한다.
+ *   <li>결제 키: 금액을 담아 두고, 모르는 결제면 거기서 되살린다. 멱등 키로 만들어 같은 키로 다시 승인하면 재시작 뒤에도 같은 결제가 나온다. 재시작 전에 일부를
+ *       취소한 것은 잊는다.
+ * </ul>
  *
  * <p>빌링키 발급은 authKey 접두어로 결과를 고른다.
  *
@@ -36,11 +49,19 @@ public class MockPgClient implements PaymentClient {
   static final String PAYMENT_ID_PREFIX = "mock_pay_";
   static final long REJECT_AMOUNT = 999_999;
 
+  private static final Pattern ISSUED_BILLING_KEY =
+      Pattern.compile(BILLING_KEY_PREFIX + "[0-9a-f]{32}");
+  private static final Pattern ISSUED_PAYMENT_ID =
+      Pattern.compile(PAYMENT_ID_PREFIX + "[0-9a-f]{32}_([0-9]{1,15})([A-Z]{3})");
+
   private final Clock clock;
   private final Set<String> usedAuthKeys = ConcurrentHashMap.newKeySet();
 
   /** 폐기되지 않은 billing key → 발급받은 고객 키. 토스처럼 billing key는 발급한 고객에게만 쓸 수 있다. */
   private final Map<String, String> activeBillingKeyOwners = new ConcurrentHashMap<>();
+
+  /** 폐기한 billing key. 재시작 전에 발급한 키로 잘못 되살리지 않게 적어 둔다. */
+  private final Set<String> revokedBillingKeys = ConcurrentHashMap.newKeySet();
 
   /** 멱등 키 → 처음 결과(승인 또는 거절). 같은 키로 다시 보내면 요청 내용과 관계없이 처음 결과를 돌려준다. */
   private final Map<String, ChargeOutcome> outcomesByIdempotencyKey = new ConcurrentHashMap<>();
@@ -88,17 +109,38 @@ public class MockPgClient implements PaymentClient {
   }
 
   private ChargeOutcome charge(PaymentClientReqDTO.ApproveWithBillingKey request) {
-    String owner = activeBillingKeyOwners.get(request.billingKey());
-    if (owner == null
-        || !owner.equals(request.customerKey())
+    if (!usable(request.billingKey(), request.customerKey())
         || request.amount().amount() == REJECT_AMOUNT) {
       return ChargeOutcome.rejected(PaymentErrorCode.PAYMENT_REJECTED);
     }
-    String paymentId = PAYMENT_ID_PREFIX + UUID.randomUUID().toString().replace("-", "");
+    String paymentId = paymentId(request.idempotencyKey(), request.amount());
     remainingByPaymentId.put(paymentId, request.amount());
     return ChargeOutcome.approved(
         new PaymentClientResDTO.Approval(
             paymentId, request.checkoutId(), request.amount(), clock.instant()));
+  }
+
+  private boolean usable(String billingKey, String customerKey) {
+    String owner =
+        ISSUED_BILLING_KEY.matcher(billingKey).matches() && !revokedBillingKeys.contains(billingKey)
+            ? activeBillingKeyOwners.computeIfAbsent(billingKey, beforeRestart -> customerKey)
+            : null;
+    return customerKey.equals(owner);
+  }
+
+  /** 결제 키 {@code mock_pay_<멱등 키의 해시>_<금액><통화>}. */
+  private static String paymentId(IdempotencyKey key, Money amount) {
+    String hash =
+        UUID.nameUUIDFromBytes(key.value().getBytes(StandardCharsets.UTF_8))
+            .toString()
+            .replace("-", "");
+    return PAYMENT_ID_PREFIX + hash + "_" + amount.amount() + amount.currency();
+  }
+
+  /** 재시작 전에 승인한 결제의 금액. 우리가 낸 결제 키가 아니면 null. */
+  private static @Nullable Money amountIn(String paymentId) {
+    Matcher m = ISSUED_PAYMENT_ID.matcher(paymentId);
+    return m.matches() ? new Money(Long.parseLong(m.group(1)), m.group(2)) : null;
   }
 
   /** 자동결제 결과. 둘 중 하나만 값이 있다. */
@@ -133,6 +175,9 @@ public class MockPgClient implements PaymentClient {
         throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
       }
       Money remaining = remainingByPaymentId.get(request.paymentId());
+      if (remaining == null) {
+        remaining = amountIn(request.paymentId());
+      }
       if (remaining == null) {
         throw new GeneralException(PaymentErrorCode.PAYMENT_NOT_FOUND);
       }
@@ -194,6 +239,7 @@ public class MockPgClient implements PaymentClient {
   public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
     // 없거나 이미 폐기한 키여도 성공으로 본다.
     activeBillingKeyOwners.remove(request.billingKey());
+    revokedBillingKeys.add(request.billingKey());
   }
 
   /** 테스트용: 폐기되지 않은 billing key인지. */

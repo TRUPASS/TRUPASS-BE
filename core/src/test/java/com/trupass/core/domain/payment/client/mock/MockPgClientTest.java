@@ -183,6 +183,26 @@ class MockPgClientTest {
     assertThat(client.cancel(cancel(paymentId, null, "fail_pg", "cancel-8"))).isEqualTo(first);
   }
 
+  @Test
+  void 재시작해도_등록한_카드로_결제하고_지난_결제를_취소한다() {
+    String billingKey = issue("bln_restart").billingKey();
+    String paymentId =
+        client.approveWithBillingKey(charge(billingKey, 30_000, "idem-r1")).paymentId();
+
+    MockPgClient restarted = new MockPgClient(Clock.fixed(NOW, ZoneOffset.UTC));
+
+    assertThat(restarted.approveWithBillingKey(charge(billingKey, 30_000, "idem-r1")).paymentId())
+        .as("같은 멱등 키면 재시작한 뒤에도 같은 결제다")
+        .isEqualTo(paymentId);
+    assertThat(restarted.approveWithBillingKey(charge(billingKey, 15_000, "idem-r2")).amount())
+        .isEqualTo(Money.krw(15_000));
+
+    MockPgClient again = new MockPgClient(Clock.fixed(NOW, ZoneOffset.UTC));
+    var partial = again.cancel(cancel(paymentId, Money.krw(10_000), "변심", "cancel-r1"));
+    assertThat(partial.cancelledAmount()).isEqualTo(Money.krw(10_000));
+    assertThat(partial.remainingAmount()).isEqualTo(Money.krw(20_000));
+  }
+
   private static PaymentClientReqDTO.Cancel cancel(
       String paymentId, Money amount, String reason, String idempotencyKey) {
     return new PaymentClientReqDTO.Cancel(

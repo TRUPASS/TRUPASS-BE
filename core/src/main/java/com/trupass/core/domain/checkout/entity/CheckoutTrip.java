@@ -182,6 +182,11 @@ public class CheckoutTrip implements Persistable<Long> {
     return destinationName;
   }
 
+  /** 그날(한국 날짜) 취소할 수 있는가. 출발 전날까지다. */
+  public boolean cancellableOn(LocalDate today) {
+    return today.isBefore(startDate);
+  }
+
   public LocalDate getStartDate() {
     return startDate;
   }

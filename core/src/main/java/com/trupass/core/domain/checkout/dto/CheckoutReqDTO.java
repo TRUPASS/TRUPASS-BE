@@ -6,12 +6,20 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.util.HashSet;
 import java.util.List;
 
 public final class CheckoutReqDTO {
   private CheckoutReqDTO() {}
+
+  @Schema(description = "예약 취소")
+  public record CancelCheckout(
+      @Schema(description = "취소 확인 화면에서 본 환불 금액(견적의 refundAmount)", example = "450000")
+          @NotNull
+          @PositiveOrZero
+          Long refundAmount) {}
 
   @Schema(description = "주문 만들기(승인 화면 준비)")
   public record CreateCheckout(
