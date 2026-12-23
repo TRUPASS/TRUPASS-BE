@@ -151,4 +151,16 @@ public final class PlaceClientResDTO {
       String reason,
       @JsonProperty("fit_phrase") String fitPhrase,
       List<Integer> evidence) {}
+
+  /**
+   * 지도 서비스의 장소 평점.
+   *
+   * @param rating 1.0 ~ 5.0
+   * @param count 평점을 준 사람 수
+   * @param pageUrl 지도 서비스의 그 장소 주소. 쓸 수 없는 주소면 {@code null}
+   */
+  public record MapRating(double rating, int count, String pageUrl) {}
+
+  /** 걸어가는 실제 길. */
+  public record WalkRoute(int seconds, int meters) {}
 }

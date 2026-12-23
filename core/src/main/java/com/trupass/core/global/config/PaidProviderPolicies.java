@@ -13,6 +13,8 @@ public final class PaidProviderPolicies {
   private static final String GOOGLE_PLACES = "google_places";
   private static final String GOOGLE_PLACE_IDS = "google_place_ids";
   private static final String GOOGLE_PLACE_PHOTOS = "google_place_photos";
+  private static final String GOOGLE_PLACE_RATINGS = "google_place_ratings";
+  private static final String GOOGLE_WALK_ROUTES = "google_walk_routes";
   private static final Duration UNUSED_CACHE_TTL = Duration.ofDays(1);
 
   /** 정리 작업이 다음 실행 전에 만료될 행까지 미리 지우는 공급사. Google 약관상 좌표를 30일 넘겨 두면 안 된다. 나머지 공급사는 이미 만료된 행만 지운다. */
@@ -76,6 +78,21 @@ public final class PaidProviderPolicies {
         photo.monthlyLimit(),
         photo.dailyLimit() > 0 ? photo.dailyLimit() : Integer.MAX_VALUE,
         Integer.MAX_VALUE);
+  }
+
+  /** 추천 장소의 Google 평점 월 · 일 한도. 약관상 저장하지 않아 {@link #all}에 넣지 않는다. */
+  static Policy googlePlaceRatings(TrupassProperties.GoogleMapInfo info) {
+    return callLimit(GOOGLE_PLACE_RATINGS, info.ratingMonthlyLimit(), info.ratingDailyLimit());
+  }
+
+  /** 추천 장소까지의 Google 도보 경로 월 · 일 한도(요청 수). 약관상 저장하지 않아 {@link #all}에 넣지 않는다. */
+  static Policy googleWalkRoutes(TrupassProperties.GoogleMapInfo info) {
+    return callLimit(GOOGLE_WALK_ROUTES, info.walkMonthlyLimit(), info.walkDailyLimit());
+  }
+
+  private static Policy callLimit(String provider, int monthlyLimit, int dailyLimit) {
+    return new Policy(
+        provider, UNUSED_CACHE_TTL, Integer.MAX_VALUE, monthlyLimit, dailyLimit, Integer.MAX_VALUE);
   }
 
   /** 응답을 저장하는 모든 유료 공급사. 꺼 둔 공급사도 넣는다(끄기 전에 저장한 행도 유효기간 뒤에 지워야 한다). */

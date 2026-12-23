@@ -16,7 +16,7 @@ class PlaceSearchRulesTest {
     assertThat(WalkTime.radiusFor(5)).isEqualTo(307);
     assertThat(WalkTime.distanceText(448.4)).isEqualTo("448m");
     assertThat(WalkTime.distanceText(1234)).isEqualTo("1.2km");
-    assertThat(WalkTime.walkText(448)).isEqualTo("도보 8분");
+    assertThat(WalkTime.walkText(448)).isEqualTo("도보 약 8분");
     assertThat(PlaceSearchService.km(2000)).isEqualTo("2km");
     assertThat(PlaceSearchService.km(1500)).isEqualTo("1.5km");
     assertThat(PlaceSearchService.km(800)).isEqualTo("800m");

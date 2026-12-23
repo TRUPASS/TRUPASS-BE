@@ -65,7 +65,7 @@ public final class PlaceResDTO {
    * @param kind 한국어 종류(LLM 또는 분류 표).
    * @param why 한 줄 이유(LLM 또는 규칙 문장).
    * @param fit 이 장소와 맞는 요청 구절(LLM) 또는 요청 낱말(규칙). 화면의 "요청: …" 태그.
-   * @param walk "도보 6분"(직선거리 × 1.3, 분당 80m 어림값).
+   * @param walk "도보 약 6분"(직선거리 × 1.3, 분당 80m 어림값).
    * @param distance "450m", "1.2km"(직선거리).
    * @param mentions 이름이 나온 웹 근거 수.
    * @param evidenceNos 이름이 나온 웹 근거와 LLM이 이유에 쓴 근거의 번호.
@@ -221,7 +221,7 @@ public final class PlaceResDTO {
    * @param kind 종류(예: 미술관, 라멘집).
    * @param why 한 줄 이유.
    * @param fit 이 장소와 맞는 요청 구절(화면의 "요청: …" 태그). 없으면 {@code null}.
-   * @param walk "도보 6분"(직선거리 × 1.3, 분당 80m 어림값).
+   * @param walk "도보 약 6분"(직선거리 × 1.3, 분당 80m 어림값).
    * @param distance "450m"(직선거리).
    * @param mapUrl 구글 지도 검색 링크.
    * @param evidenceNos 이 장소가 나온 웹 근거 번호({@code sources}).
@@ -289,4 +289,24 @@ public final class PlaceResDTO {
       int webSourceCount,
       int reviewCount,
       List<String> reviewSites) {}
+
+  @Schema(description = "추천 장소의 평점과 실제 도보 시간(Google Maps). 화면에 보여 줄 때마다 받고 저장하지 않는다")
+  public record MapInfo(
+      @Schema(description = "어느 추천의 장소인지. 지금 보고 있는 추천의 recommendationNo 와 다르면 버린다")
+          int recommendationNo,
+      @Schema(description = "평점 · 도보 시간 옆에 그대로 보여야 하는 출처", example = "Google Maps")
+          String attribution,
+      @Schema(description = "도보 시간을 하나라도 보여 주면 함께 보여야 하는 안내. 도보 시간이 없으면 null", nullable = true)
+          String walkNotice,
+      @Schema(description = "값을 하나라도 찾은 장소만 들어 있다") List<PlaceMapInfo> places) {}
+
+  @Schema(description = "장소 한 곳의 평점과 도보 시간. 못 찾은 값은 null 이고, 그때는 추천 응답의 어림값(walk)을 쓴다")
+  public record PlaceMapInfo(
+      @Schema(description = "추천 응답의 places[].no") int no,
+      @Schema(description = "평점(1.0 ~ 5.0)", example = "4.5", nullable = true) Double rating,
+      @Schema(description = "평점을 준 사람 수", example = "9214", nullable = true) Integer ratingCount,
+      @Schema(description = "Google Maps 의 그 장소 주소", nullable = true) String ratingUrl,
+      @Schema(description = "실제 길로 걸어가는 시간(분, 올림)", nullable = true) Integer walkMinutes,
+      @Schema(example = "도보 8분", nullable = true) String walk,
+      @Schema(description = "실제 길의 거리", example = "652m", nullable = true) String distance) {}
 }

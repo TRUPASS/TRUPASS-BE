@@ -342,6 +342,7 @@ Ignav·SerpApi는 이미 만료된 행만 지운다(`지금 - cache-ttl`). 유�
 주기는 Google cache-ttl(기본 30일) 이하여야 하고, 더 길면 서버가 뜨지 않는다(한 번 돈 직후 저장한 좌표가 다음 실행까지 30일을 넘겨 남기 때문이다).
 서버가 꺼져 있거나 1분을 못 버티고 다시 뜨기를 되풀이하면 저장할 때의 정리(새로 저장하는 공급사의 이미 지난 행)만 남아 지난 행이 남을 수 있다. 삭제가 실패해도 로그만 남기고 요청에는 영향이 없다(그 행은 다음 실행까지 남는다).
 장소 추천 스냅샷(`place_recommendations.latitude/longitude`, nullable)에도 공급사가 준 좌표만 적고 Google이 찾은 좌표는 적지 않는다. 그 추천을 응답할 때 같은 캐시에서 좌표를 채우고, 그래도 없으면 `null`로 준다.
+같은 키로 추천 장소의 Google Maps 평점(Place Details)과 실제 도보 시간(Routes API)도 받는다(`GET /searches/{searchId}/versions/{versionNo}/places/map-info`). 약관상 저장할 수 없어 화면이 부를 때마다 Google을 부르고, 월 한도(평점 900곳, 도보 450번)는 무료 제공량 안쪽이다. 도보 시간을 쓰려면 Google Cloud 콘솔에서 Routes API를 켜고 키의 API 제한에도 넣는다. 켜지 않으면 "도보 약 N분" 어림값만 보인다. 끄려면 `TRUPASS_PLACES_GOOGLE_RATING_ENABLED=false`, `TRUPASS_PLACES_GOOGLE_WALK_ENABLED=false`.
 키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` · `trupass.search.google-places` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
 
 **사용량**

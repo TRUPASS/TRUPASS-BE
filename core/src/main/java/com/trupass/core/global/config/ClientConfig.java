@@ -19,19 +19,24 @@ import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
+import com.trupass.core.domain.place.client.PlaceRatingClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
+import com.trupass.core.domain.place.client.WalkRouteClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.exa.ExaPlaceWebSearchClient;
 import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
+import com.trupass.core.domain.place.client.google.GooglePlaceRatingClient;
+import com.trupass.core.domain.place.client.google.GoogleWalkRouteClient;
 import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
 import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
 import com.trupass.core.domain.place.client.memory.CachedLinkPreviewClient;
 import com.trupass.core.domain.place.client.memory.CachedPlaceImageClient;
 import com.trupass.core.domain.place.client.memory.CachedReviewLinkClient;
+import com.trupass.core.domain.place.client.mock.DisabledPlaceMapInfo;
 import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceWebSearchClient;
@@ -509,6 +514,61 @@ public class ClientConfig {
         PaidProviderPolicies.googlePlacePhotos(photo),
         client::available,
         clock);
+  }
+
+  /** 추천 장소의 Google 평점. 키가 없거나 꺼 두었으면 비워 둔다. 장소 ID는 사진과 같은 캐시에서 찾는다. */
+  @Bean
+  PlaceRatingClient placeRatingClient(
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<SearchProviderCallRepository> providerCalls,
+      Clock clock) {
+    TrupassProperties.GooglePlaces places = properties.search().googlePlaces();
+    TrupassProperties.GoogleMapInfo info = properties.places().googleMapInfo();
+    if (isBlank(places.apiKey()) || !info.ratingEnabled() || info.ratingMonthlyLimit() <= 0) {
+      return new DisabledPlaceMapInfo();
+    }
+    RestClient restClient =
+        searchRestClient(restClientBuilder, properties, places.baseUrl(), info.timeout());
+    GooglePlacePhotoClient search = new GooglePlacePhotoClient(restClient, places.apiKey(), clock);
+    TrupassProperties.GooglePhoto photo = properties.places().googlePhoto();
+    return new GooglePlaceRatingClient(
+        new PaidPlaceMapPhotoClient(
+            search,
+            providerCalls.getObject(),
+            PaidProviderPolicies.googlePlaceIds(photo),
+            PaidProviderPolicies.googlePlacePhotos(photo),
+            search::available,
+            clock),
+        restClient,
+        places.apiKey(),
+        providerCalls.getObject(),
+        PaidProviderPolicies.googlePlaceRatings(info),
+        clock);
+  }
+
+  /** 숙소에서 추천 장소까지의 도보 경로(Google Routes API). 키가 없거나 꺼 두었으면 비워 둔다. */
+  @Bean
+  WalkRouteClient walkRouteClient(
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      ObjectProvider<SearchProviderCallRepository> providerCalls,
+      Clock clock) {
+    String apiKey = properties.search().googlePlaces().apiKey();
+    TrupassProperties.GoogleMapInfo info = properties.places().googleMapInfo();
+    if (isBlank(apiKey) || !info.walkEnabled() || info.walkMonthlyLimit() <= 0) {
+      return new DisabledPlaceMapInfo();
+    }
+    return new GoogleWalkRouteClient(
+        searchRestClient(restClientBuilder, properties, info.routesBaseUrl(), info.timeout()),
+        apiKey,
+        providerCalls.getObject(),
+        PaidProviderPolicies.googleWalkRoutes(info),
+        clock);
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
   }
 
   /** 장소 추천의 LLM 선정. 검색 추천과 같은 agent를 부르고, 타임아웃만 따로 둔다(넘으면 규칙 순위로 고른다). */
