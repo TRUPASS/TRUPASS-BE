@@ -30,6 +30,11 @@ dependencies {
     implementation(libs.aws.sdk.s3) {
         exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
     }
+    // 예약 확정 메일(SES). s3와 같은 이유로 비동기 구현은 뺀다.
+    implementation(libs.aws.sdk.sesv2) {
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    implementation libs.pdfbox
     runtimeOnly libs.postgresql
 
     testImplementation platform(libs.spring.boot.bom)

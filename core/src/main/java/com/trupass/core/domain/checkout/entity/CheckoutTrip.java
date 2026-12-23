@@ -9,6 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import org.hibernate.annotations.Immutable;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Persistable;
@@ -156,6 +157,13 @@ public class CheckoutTrip implements Persistable<Long> {
   @Override
   public boolean isNew() {
     return true;
+  }
+
+  /** 화면과 문서에 쓰는 여행 이름. 예: "도쿄 3박 4일". 도시를 모르면 숙소 이름을 쓴다. */
+  public String title() {
+    String place = destinationName == null ? stay.hotelName() : destinationName;
+    long days = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+    return place + " " + nights + "박 " + days + "일";
   }
 
   public Long getSearchVersionId() {

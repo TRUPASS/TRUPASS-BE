@@ -26,7 +26,8 @@ public record TrupassProperties(
     @DefaultValue Places places,
     @DefaultValue Payment payment,
     @DefaultValue Crypto crypto,
-    @DefaultValue Passkey passkey) {
+    @DefaultValue Passkey passkey,
+    @DefaultValue Documents documents) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -37,7 +38,8 @@ public record TrupassProperties(
       @DefaultValue("liteapi") StaySearchClientType staySearch,
       @DefaultValue("mock") PlaceWebSearchClientType placeWebSearch,
       @DefaultValue("mock") ReviewLinkClientType reviewLink,
-      @DefaultValue("agent") PlaceSelectionClientType placeSelection) {}
+      @DefaultValue("agent") PlaceSelectionClientType placeSelection,
+      @DefaultValue("mock") MailClientType mail) {}
 
   public enum MerchantClientType {
     MOCK,
@@ -52,6 +54,12 @@ public record TrupassProperties(
   public enum AuditClientType {
     LOCALFILE,
     S3
+  }
+
+  /** 예약 확정 메일 발송. mock은 보내지 않는다. */
+  public enum MailClientType {
+    MOCK,
+    SES
   }
 
   /** 항공 검색 소스. 소스를 바꿀 때 구현체와 이 값을 하나 더한다. */
@@ -136,6 +144,27 @@ public record TrupassProperties(
      * @param region 버킷 리전
      */
     public record S3(String bucket, @DefaultValue("ap-northeast-2") String region) {}
+  }
+
+  /**
+   * 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일.
+   *
+   * @param testNotice 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지 않는다
+   * @param appUrl FE 주소(끝 슬래시 없이). 메일에 내 여행 링크를 넣는다. 비어 있으면 링크를 넣지 않는다
+   */
+  public record Documents(
+      @DefaultValue("true") boolean testNotice,
+      @DefaultValue("") String appUrl,
+      @DefaultValue Mail mail) {
+
+    /**
+     * {@code trupass.clients.mail=ses}일 때 쓴다. 자격 증명은 AWS SDK 기본 순서(환경 변수 → 프로필 → EC2 IAM 역할)로 찾는다.
+     *
+     * @param from 보내는 주소. SES에서 확인한 도메인이어야 한다. {@code ses}를 골랐는데 비어 있으면 애플리케이션이 뜨지 않는다
+     * @param region SES 리전
+     */
+    public record Mail(
+        @DefaultValue("") String from, @DefaultValue("ap-northeast-2") String region) {}
   }
 
   /**

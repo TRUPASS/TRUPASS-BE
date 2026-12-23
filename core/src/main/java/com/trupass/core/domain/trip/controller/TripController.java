@@ -38,8 +38,8 @@ public class TripController {
       description =
           "tripId 는 주문 ID 다. 내용은 주문할 때의 값이라 검색에서 조합을 바꿔도 달라지지 않는다. schedule 은 날짜별 일정의 종류만 주고 "
               + "자세한 값은 flight · stay · places 에서 읽는다. 항공 시각은 공항 현지 시각이다. 체크인 · 체크아웃 시각은 숙소 공급사가 주지 않아 "
-              + "날짜만 준다. places.count 는 예약한 숙소로 받아 둔 추천 장소 수이고 0 이면 추천을 새로 받을 수 있다. 영수증 · 확정서 문서는 아직 "
-              + "없다. 없거나 남의 여행이거나 예약이 끝나지 않은 주문이면 TRIP404_1.")
+              + "날짜만 준다. places.count 는 예약한 숙소로 받아 둔 추천 장소 수이고 0 이면 추천을 새로 받을 수 있다. 영수증 · 확정서는 "
+              + "GET /trips/{tripId}/documents 로 받는다. 없거나 남의 여행이거나 예약이 끝나지 않은 주문이면 TRIP404_1.")
   public ApiResponse<TripResDTO.TripDetail> detail(
       @LoginUserId Long userId, @PathVariable Long tripId) {
     return ApiResponse.onSuccess(tripService.detail(userId, tripId));

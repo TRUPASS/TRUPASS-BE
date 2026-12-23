@@ -139,6 +139,12 @@ public class UserService {
         ageGroup, user.getInterests().stream().sorted().toList());
   }
 
+  /** 메일을 보낼 가입 이메일(Google 계정의 주소). 없는 회원이거나 탈퇴했으면 비어 있다. */
+  @Transactional(readOnly = true)
+  public Optional<String> findMailAddress(Long userId) {
+    return userRepository.findById(userId).filter(u -> !u.isWithdrawn()).map(User::getEmail);
+  }
+
   /** 나이를 10살 단위로 내린다. 34 → 30, 9 → 0 */
   static int ageGroup(int age) {
     return Math.max(0, age) / 10 * 10;

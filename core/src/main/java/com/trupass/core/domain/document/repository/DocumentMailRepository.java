@@ -1,0 +1,55 @@
+package com.trupass.core.domain.document.repository;
+
+import com.trupass.core.domain.document.entity.DocumentMail;
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long> {
+
+  /**
+   * 보낼 메일을 적는다. 이미 보낼 메일이 있거나, 확정 메일을 적은 적이 있는데 또 확정 메일이면 아무것도 하지 않는다(부분 unique index).
+   *
+   * @return 새로 적었으면 1, 아니면 0
+   */
+  @Modifying
+  @Query(
+      value =
+          """
+          INSERT INTO document_mails (checkout_id, user_id, reason, status, attempts,
+              next_attempt_at, created_at)
+          VALUES (:checkoutId, :userId, :reason, 'PENDING', 0, :now, :now)
+          ON CONFLICT DO NOTHING
+          """,
+      nativeQuery = true)
+  int enqueue(
+      @Param("checkoutId") Long checkoutId,
+      @Param("userId") Long userId,
+      @Param("reason") String reason,
+      @Param("now") Instant now);
+
+  @Query(
+      "select m.id from DocumentMail m"
+          + " where m.status = com.trupass.core.domain.document.entity.enums.MailStatus.PENDING"
+          + " and m.nextAttemptAt <= :now order by m.nextAttemptAt, m.id")
+  List<Long> findDue(@Param("now") Instant now, Limit limit);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select m from DocumentMail m where m.id = :id")
+  Optional<DocumentMail> findByIdForUpdate(@Param("id") Long id);
+
+  Optional<DocumentMail> findFirstByCheckoutIdOrderByIdDesc(Long checkoutId);
+
+  @Query(
+      "select count(m) from DocumentMail m where m.checkoutId = :checkoutId"
+          + " and m.reason = com.trupass.core.domain.document.entity.enums.MailReason.RESEND"
+          + " and m.createdAt > :since")
+  long countResends(@Param("checkoutId") Long checkoutId, @Param("since") Instant since);
+}

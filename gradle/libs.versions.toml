@@ -11,6 +11,8 @@ jsoup = "1.24.1"
 webauthn4j = "0.31.10.RELEASE"
 # 2026-12-11 기준 최신 GA
 aws-sdk = "2.60.3"
+# 2026-12-23 기준 최신 GA
+pdfbox = "3.0.8"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -39,6 +41,10 @@ jackson-dataformat-cbor = { module = "tools.jackson.dataformat:jackson-dataforma
 aws-sdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws-sdk" }
 # 동기 HTTP 구현은 s3가 함께 끌어오는 apache5-client(Apache HttpClient 5)를 쓴다. 비동기(Netty) 구현은 core/build.gradle에서 뺀다.
 aws-sdk-s3 = { module = "software.amazon.awssdk:s3" }
+# 예약 확정 메일(Amazon SES API v2)
+aws-sdk-sesv2 = { module = "software.amazon.awssdk:sesv2" }
+# 여행 문서(영수증 · 확정서) PDF 만들기
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }

@@ -132,7 +132,7 @@ public class TripService {
     return new TripSummary(
         checkout.getId(),
         checkout.orderNo(),
-        title(trip),
+        trip.title(),
         booked.underReview() ? TripStatus.UNDER_REVIEW : TripStatus.CONFIRMED,
         phase,
         Math.max(0, ChronoUnit.DAYS.between(today, trip.getStartDate())),
@@ -145,14 +145,6 @@ public class TripService {
         trip.getStay().hotelName(),
         checkout.getTotalAmount(),
         checkout.getCurrency());
-  }
-
-  /** 예: "도쿄 3박 4일". 도시를 모르면 숙소 이름을 쓴다. */
-  private static String title(CheckoutTrip trip) {
-    String place =
-        trip.getDestinationName() == null ? trip.getStay().hotelName() : trip.getDestinationName();
-    long days = ChronoUnit.DAYS.between(trip.getStartDate(), trip.getEndDate()) + 1;
-    return place + " " + trip.getNights() + "박 " + days + "일";
   }
 
   private static @Nullable String bookingNo(BookedDetail detail, OfferCategory category) {

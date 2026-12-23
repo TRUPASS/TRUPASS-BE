@@ -2,6 +2,9 @@ package com.trupass.core.global.config;
 
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.google.GoogleIdTokenClient;
+import com.trupass.core.domain.document.client.MailClient;
+import com.trupass.core.domain.document.client.mock.MockMailClient;
+import com.trupass.core.domain.document.client.ses.SesMailClient;
 import com.trupass.core.domain.mandate.client.AuditClient;
 import com.trupass.core.domain.mandate.client.localfile.LocalFileAuditClient;
 import com.trupass.core.domain.mandate.client.s3.S3AuditClient;
@@ -74,6 +77,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sesv2.SesV2Client;
 
 /**
  * 외부 연동 구현체를 설정 한 줄로 고른다. service는 인터페이스({@code XxxClient})만 알고, 구현체는 여기서만 연결한다(ArchUnit이 검사).
@@ -82,6 +86,8 @@ import software.amazon.awssdk.services.s3.S3Client;
  *   <li>{@code trupass.clients.merchant} = mock | duffel
  *   <li>{@code trupass.clients.payment} = mock | toss (토스 자동결제 승인은 최대 60초라 read-timeout을 따로 둔다)
  *   <li>{@code trupass.clients.audit} = localfile | s3 (s3면 trupass.audit.s3.bucket이 있어야 뜬다)
+ *   <li>{@code trupass.clients.mail} = mock | ses (ses면 trupass.documents.mail.from이 있어야 뜬다. mock은
+ *       보내지 않는다)
  *   <li>{@code trupass.clients.flight-search} = duffel (기본 공급사)
  *   <li>{@code trupass.clients.stay-search} = liteapi (기본 공급사)
  *   <li>{@code trupass.clients.place-web-search} = mock | searxng | tavily | exa
@@ -153,6 +159,32 @@ public class ClientConfig {
       case LOCALFILE -> new LocalFileAuditClient(properties.audit().localDir());
       case S3 -> s3AuditClient(properties.audit().s3());
     };
+  }
+
+  @Bean
+  MailClient mailClient(TrupassProperties properties) {
+    return switch (properties.clients().mail()) {
+      case MOCK -> new MockMailClient();
+      case SES -> sesMailClient(properties.documents().mail());
+    };
+  }
+
+  /** 보내는 주소가 비어 있으면 기동을 멈춘다. 메일이 모두 실패하는 것을 배포할 때 바로 드러나게 한다. */
+  static SesMailClient sesMailClient(TrupassProperties.Documents.Mail mail) {
+    if (mail.from().isBlank()) {
+      throw new IllegalStateException(
+          "trupass.clients.mail=ses 인데 trupass.documents.mail.from(TRUPASS_DOCUMENTS_MAIL_FROM)이"
+              + " 비어 있다");
+    }
+    SesV2Client client =
+        SesV2Client.builder()
+            .region(Region.of(mail.region()))
+            // 첨부까지 올리는 시간이다. 메일을 맡은 시간(DocumentMailStore.LEASE)보다 짧아야 한다.
+            // SDK가 다시 보내면 같은 메일이 두 통 갈 수 있어 끈다. 다시 보내기는 발송 대기열이 한다.
+            .overrideConfiguration(
+                o -> o.apiCallTimeout(Duration.ofSeconds(30)).retryStrategy(r -> r.maxAttempts(1)))
+            .build();
+    return new SesMailClient(client, mail.from().strip());
   }
 
   /** 버킷이 비어 있으면 기동을 멈춘다. 감사 보관에 실패하면 결제 권한을 하나도 등록할 수 없어서, 배포할 때 바로 드러나게 한다. */
