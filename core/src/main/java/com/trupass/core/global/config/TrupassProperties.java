@@ -28,7 +28,8 @@ public record TrupassProperties(
     @DefaultValue Crypto crypto,
     @DefaultValue Passkey passkey,
     @DefaultValue Documents documents,
-    @DefaultValue Supplier supplier) {
+    @DefaultValue Supplier supplier,
+    @DefaultValue Ops ops) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -119,6 +120,19 @@ public record TrupassProperties(
       @DefaultValue("http://localhost:8001") String agentBaseUrl,
       @DefaultValue("") String agentInternalApiKey,
       @DefaultValue("30s") Duration agentReadTimeout) {}
+
+  /**
+   * 운영 알림.
+   *
+   * @param webhookUrl Slack 수신 웹훅 주소. Discord면 끝에 {@code /slack}을 붙인다. 비어 있으면 알리지 않는다. 주소 자체가 비밀이라
+   *     로그에 남기지 않는다
+   */
+  public record Ops(@DefaultValue("") String webhookUrl) {
+    @Override
+    public String toString() {
+      return "Ops[webhookUrl=" + (webhookUrl.isBlank() ? "" : "***") + "]";
+    }
+  }
 
   /** 외부 HTTP 호출 공통 타임아웃. */
   public record Http(

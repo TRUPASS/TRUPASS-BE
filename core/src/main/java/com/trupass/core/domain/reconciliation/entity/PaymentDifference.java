@@ -107,6 +107,26 @@ public class PaymentDifference {
     return paymentIds;
   }
 
+  public long getPgPaid() {
+    return pgPaid;
+  }
+
+  public long getPgRefunded() {
+    return pgRefunded;
+  }
+
+  public long getLedgerPaid() {
+    return ledgerPaid;
+  }
+
+  public long getLedgerRefunded() {
+    return ledgerRefunded;
+  }
+
+  public Instant getFoundAt() {
+    return foundAt;
+  }
+
   public @Nullable Instant getResolvedAt() {
     return resolvedAt;
   }
