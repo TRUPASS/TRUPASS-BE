@@ -116,6 +116,7 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
 TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
 TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3 (s3는 TRUPASS_AUDIT_S3_BUCKET도 필요. 아래 "감사 보관소 S3")
+TRUPASS_CLIENTS_MAIL=mock              # mock | ses (ses는 TRUPASS_DOCUMENTS_MAIL_FROM도 필요. 아래 "예약 확정 메일 SES")
 TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
 TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
 ```
@@ -282,6 +283,31 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 - 성공은 `exit=0`이고 `[s3-live]` 줄 세 개(`stored` → `retention` → `overwrite rejected OK`)가 모두 찍힌 경우뿐이다. `pipefail`이 없으면 `grep`이 앞 줄을 찾는 순간 0으로 끝나서, 뒤의 확인이 실패해도 성공처럼 보인다. 명령 전체도 같은 종료 코드로 끝난다(`echo`는 출력만 하고, 마지막 `(exit "$rc")`가 그 코드를 돌려준다).
 - 어느 확인에서 멈췄는지는 마지막으로 찍힌 `[s3-live]` 줄과 `FAILED` 줄로 본다. 실패 원인은 `core/build/reports/tests/test/index.html`에 있다.
 - 버킷 환경 변수를 빼면 테스트는 건너뛰고 `[s3-live]` 줄이 없어 `exit=1`이다.
+
+## 예약 확정 메일 SES (운영)
+
+기본은 `mock`이라 메일을 보내지 않는다(문서함의 메일 상태가 `SIMULATED`). 실제로 보내려면 Amazon SES를 먼저 준비한다.
+
+1. SES 콘솔(EC2와 같은 리전, 예: 서울 `ap-northeast-2`) → 자격 증명 → 도메인(예: `trupass.online`)을 만들고, 안내하는 DKIM 레코드를 도메인 DNS에 넣어 "확인됨"이 될 때까지 기다린다.
+2. 새 계정은 샌드박스다. 확인한 주소로만, 24시간에 200통 · 초당 1통까지 보낼 수 있다. 회원에게 보내려면 SES 콘솔에서 프로덕션 액세스를 요청한다. 그 전에는 받을 주소를 자격 증명에 추가해 시험한다.
+3. "감사 보관소 S3"의 4~8번(역할 · 방화벽 · 연결 · 홉 제한 · 확인)을 먼저 끝낸다. 방화벽 없이 권한부터 더하면 같은 호스트의 다른 컨테이너도 메일을 보낼 수 있다. 그다음 그 역할에 인라인 정책을 더한다. 보내는 주소를 하나로 제한한다.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+         "Resource": "*",
+         "Condition": { "StringEquals": { "ses:FromAddress": "no-reply@trupass.online" } }
+       }
+     ]
+   }
+   ```
+
+4. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_MAIL=ses`, `TRUPASS_DOCUMENTS_MAIL_FROM="Trupass <no-reply@trupass.online>"`, `TRUPASS_DOCUMENTS_APP_URL=https://www.trupass.online`을 넣고 core를 다시 만든다. 보내는 주소가 비어 있으면 core가 뜨지 않는다.
+5. 내 여행에서 메일을 다시 보내고 문서함의 메일 상태가 `SENT`가 되는지, 메일이 오는지 본다. `PENDING`이 이어지면 core 로그의 `SES is not available`을 본다(권한 · 도메인 확인 · 한도 문제).
 
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
