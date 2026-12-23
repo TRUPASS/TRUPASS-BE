@@ -5,7 +5,8 @@
 #
 # 옆에 새 DB를 만들어 백업을 넣고, 다 되면 지금 DB와 이름을 한 번에 바꾼다. 중간에 실패하면 지금 DB는 그대로다.
 # 지금 DB는 <이름>_before_restore로 남긴다. 확인한 뒤 손으로 지운다.
-# 백업 뒤에 일어난 일 가운데 되살아나면 안 되는 것은 새 DB에 다시 적용한다: 탈퇴, 결제 권한 해지, 로그아웃(모두 다시 로그인).
+# 백업 뒤에 일어난 일 가운데 되살아나면 안 되는 것은 새 DB에 다시 적용한다: 탈퇴, 결제 권한 해지, 끊은 일정 공유 링크,
+# 로그아웃(모두 다시 로그인), 패스키 초기화 요청 취소(모두 다시 요청).
 set -eu
 
 FILE="${BACKUP_DIR:-/backups}/${1:?백업 파일 이름을 넣는다}"
@@ -36,12 +37,18 @@ sql "$DB" -c "COPY (SELECT id, google_sub, email, withdrawn_at FROM users WHERE 
 if [ -n "$(sql "$DB" -c "SELECT to_regclass('mandates')")" ]; then
   sql "$DB" -c "COPY (SELECT id, revoked_at FROM mandates WHERE status = 'REVOKED') TO STDOUT" >"$TMP/revoked"
 fi
+: >"$TMP/shares"
+if [ -n "$(sql "$DB" -c "SELECT to_regclass('trip_shares')")" ]; then
+  sql "$DB" -c "COPY (SELECT token FROM trip_shares) TO STDOUT" >"$TMP/shares"
+fi
 
 sql "$NEW" --single-transaction <<SQL
 CREATE TEMP TABLE withdrawn (id BIGINT, google_sub TEXT, email TEXT, withdrawn_at TIMESTAMPTZ);
 \copy withdrawn FROM '$TMP/withdrawn'
 CREATE TEMP TABLE revoked (id BIGINT, revoked_at TIMESTAMPTZ);
 \copy revoked FROM '$TMP/revoked'
+CREATE TEMP TABLE open_shares (token TEXT);
+\copy open_shares FROM '$TMP/shares'
 DELETE FROM withdrawn w WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = w.id AND u.withdrawn_at IS NULL);
 
 -- 백업 뒤에 가입한 회원의 번호를 새 회원에게 다시 주지 않는다. 이전 회원의 access token이 새 회원을 가리키게 된다.
@@ -57,7 +64,7 @@ FROM withdrawn w WHERE u.id = w.id;
 DO \$\$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['user_interests', 'user_agreements', 'passkey_credentials', 'travelers'] LOOP
+  FOREACH t IN ARRAY ARRAY['user_interests', 'user_agreements', 'passkey_credentials', 'travelers', 'notifications', 'trip_shares'] LOOP
     IF to_regclass(t) IS NOT NULL THEN
       EXECUTE format('DELETE FROM %I WHERE user_id IN (SELECT id FROM withdrawn)', t);
     END IF;
@@ -66,6 +73,20 @@ BEGIN
     UPDATE checkout_travelers
     SET passport_number = NULL, passport_expires_on = NULL, passport_issuing_country = NULL
     WHERE checkout_id IN (SELECT id FROM checkouts WHERE user_id IN (SELECT id FROM withdrawn));
+  END IF;
+  -- 카드는 core가 이 표시를 보고 결제사의 토큰을 폐기한 뒤 지운다. 이미 폐기한 토큰이어도 된다. 칸이 없는 백업(V31 이전)은 Flyway가 V31에서 채운다.
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'payment_customers' AND column_name = 'withdrawn_at') THEN
+    UPDATE payment_customers c SET withdrawn_at = w.withdrawn_at
+    FROM withdrawn w WHERE c.user_id = w.id AND c.withdrawn_at IS NULL;
+  END IF;
+  IF to_regclass('trip_shares') IS NOT NULL THEN
+    DELETE FROM trip_shares s WHERE NOT EXISTS (SELECT 1 FROM open_shares o WHERE o.token = s.token);
+  END IF;
+  -- 본인이 취소한 요청이 다시 열리면, 그 요청을 한 사람이 패스키를 지울 수 있다. 백업 뒤에 무엇을 취소했는지 가리지 않고 모두 닫는다.
+  IF to_regclass('passkey_resets') IS NOT NULL THEN
+    UPDATE passkey_resets SET status = 'CANCELLED', closed_at = now(), close_reason = 'RESTORED'
+    WHERE status = 'REQUESTED';
   END IF;
   IF to_regclass('mandates') IS NOT NULL THEN
     UPDATE mandates m
