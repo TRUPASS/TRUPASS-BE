@@ -9,7 +9,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import org.hibernate.annotations.Immutable;
 
-/** 여행 일정 공유 링크(V36). 새 행은 {@code TripShareRepository#create}로만 넣는다. */
+/** 여행 일정 공유 링크(V37). 새 행은 {@code TripShareRepository#create}로만 넣는다. */
 @Entity
 @Immutable
 @Table(name = "trip_shares")

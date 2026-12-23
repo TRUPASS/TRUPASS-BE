@@ -135,7 +135,7 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V36), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
@@ -627,7 +627,7 @@ ORDER BY d.found_at;
 **일정 공유 링크:** `POST /trips/{tripId}/share`가 만든 token으로, 링크를 아는 사람은 로그인하지 않고 `GET /shared-trips/{token}`에서 일정을 본다.
 
 - 항공편 · 숙소 · 날짜만 준다. 여행자 이름 · 인원 · 예약번호 · 금액 · 카드는 주지 않는다. 테스트 예약이면 `testBooking`이 true다(`trupass.documents.test-notice`).
-- 여행마다 링크는 하나다(`trip_shares`, V36). 다시 만들기를 눌러도 같은 token이라 먼저 보낸 링크가 살아 있다. `DELETE`로 끊으면 바로 닫히고, 다시 만들면 token이 바뀐다.
+- 여행마다 링크는 하나다(`trip_shares`, V37). 다시 만들기를 눌러도 같은 token이라 먼저 보낸 링크가 살아 있다. `DELETE`로 끊으면 바로 닫히고, 다시 만들면 token이 바뀐다.
 - 여행이 끝나고 7일 뒤까지 열린다. 취소했거나 취소하는 중이거나 확인 중인 여행은 열리지 않고, 탈퇴하면 모두 끊는다. 없는 링크와 닫힌 링크는 모두 `TRIP404_2`다.
 - token은 256비트 난수다. 해시하지 않고 둔다. 이 DB를 읽을 수 있으면 token 없이도 일정을 볼 수 있고, 주인에게 같은 링크를 다시 보여 줘야 한다.
 
