@@ -116,7 +116,7 @@ public class CheckoutController {
 
   @GetMapping("/{checkoutId}")
   @Operation(
-      summary = "주문 진행 상태",
+      summary = "주문 조회(승인 전 초안 · 진행 상태)",
       description =
           "결제 진행 화면이 승인 뒤 다시 읽는다(1~2초 간격 권장). status 가 IN_PROGRESS · COMPENSATING 이면 진행 중, COMPLETED 면 "
               + "예약 완료, COMPENSATED 면 실패해 모두 되돌렸고(failureCode 에 원인), NEEDS_MANUAL_REVIEW 면 자동으로 되돌리지 못해 "
@@ -124,7 +124,9 @@ public class CheckoutController {
               + "취소되면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT409_6)로 바뀔 수 있으니, 예약 화면을 열 때 다시 읽는다. 예약을 취소하면 "
               + "CANCELLING 을 거쳐 CANCELLED 가 된다(cancellation 에 환불 금액). 판매자가 취소를 거절하면 COMPLETED 로 돌아오고 "
               + "cancellation.errorCode 가 남는다. 취소를 끝내지 못하면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT500_3)다. "
-              + "내 주문이 아니면 CHECKOUT404_1.")
+              + "items 는 판매자별 항목(이름 · 금액)이고 steps 와 merchantId 로 맞춘다. 아직 승인 전(DRAFT)이면 draft 에 POST "
+              + "/checkouts 의 응답과 같은 초안을 준다. 승인 화면을 새로고침하면 이것으로 다시 그린다. 견적이 만료됐거나(draft.expiresAt) 결제 "
+              + "권한이 바뀐 초안도 주며, 그때는 승인이 거절된다. 승인한 뒤에는 draft 가 null 이다. 내 주문이 아니면 CHECKOUT404_1.")
   public ApiResponse<CheckoutResDTO.CheckoutProgress> progress(
       @LoginUserId Long userId, @PathVariable Long checkoutId) {
     return ApiResponse.onSuccess(checkoutService.progress(userId, checkoutId));
