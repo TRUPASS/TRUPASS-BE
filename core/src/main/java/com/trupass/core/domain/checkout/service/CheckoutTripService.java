@@ -147,7 +147,11 @@ public class CheckoutTripService {
     return new BookedDetail(booked, items, paidAt);
   }
 
+  /** 여행자가 쓰는 예약번호. 판매자가 따로 준 것이 없으면 판매자 쪽 번호다. */
   private static @Nullable String bookingNo(List<CheckoutStep> steps, CheckoutItem item) {
+    if (item.getBookingReference() != null) {
+      return item.getBookingReference();
+    }
     return steps.stream()
         .filter(s -> s.getType() == CheckoutStepType.CONFIRM && item.getId().equals(s.getItemId()))
         .map(CheckoutStep::getExternalId)

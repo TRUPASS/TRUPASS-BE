@@ -114,13 +114,30 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 `.env`에서 한 줄만 바꾼다.
 
 ```dotenv
-TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
+TRUPASS_CLIENTS_MERCHANT=mock          # mock | supplier (항공 Duffel · 숙소 LiteAPI. 아래 "실제 판매자 예약")
 TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
 TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3 (s3는 TRUPASS_AUDIT_S3_BUCKET도 필요. 아래 "감사 보관소 S3")
 TRUPASS_CLIENTS_MAIL=mock              # mock | ses (ses는 TRUPASS_DOCUMENTS_MAIL_FROM도 필요. 아래 "예약 확정 메일 SES")
 TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
 TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
 ```
+
+#### 실제 판매자 예약 (Duffel · LiteAPI, 테스트 환경)
+
+항공은 Duffel 테스트 모드, 숙소는 LiteAPI 샌드박스로 예약한다. 둘 다 실제 표나 방이 나가지 않는다. 운영 키를 넣으면 core가 뜨지 않는다.
+
+```dotenv
+TRUPASS_CLIENTS_MERCHANT=supplier
+DUFFEL_ACCESS_TOKEN=duffel_test_...
+LITEAPI_SANDBOX_KEY=sand_...
+TRUPASS_SUPPLIER_CONTACT_EMAIL=         # 항공사 · 호텔이 일정 변경을 알릴 Trupass 메일
+TRUPASS_SUPPLIER_CONTACT_PHONE=         # 국제 형식. 예: +8210...
+TRUPASS_CHECKOUT_LEASE=7m               # 예약 응답을 오래 기다린다. 짧으면 core가 뜨지 않는다
+```
+
+- 검색 결과 가운데 Duffel 항공과 LiteAPI 숙소만 예약할 수 있다. Kiwi · 마이리얼트립 · Ignav · Google Hotels 상품을 고르면 `MERCHANT422_2`로 답한다.
+- Duffel 항공권은 15~30분이면 만료된다. 지나면 `MERCHANT404_1`이고 다시 검색해야 한다.
+- 처음 켤 때 확인할 것: Duffel 테스트 잔액이 있는지, LiteAPI 계정에 결제 카드가 등록돼 있는지, 예약 하나를 끝까지 만들고 취소해 두 공급사 화면의 금액과 원장이 맞는지.
 
 ### 구조와 규칙
 

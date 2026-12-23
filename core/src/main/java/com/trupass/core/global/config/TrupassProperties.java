@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * {@code trupass.*} 설정. 환경 변수로도 덮어쓸 수 있다(예: {@code TRUPASS_CLIENTS_MERCHANT=duffel}). client 값은
+ * {@code trupass.*} 설정. 환경 변수로도 덮어쓸 수 있다(예: {@code TRUPASS_CLIENTS_MERCHANT=supplier}). client 값은
  * enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
  */
 @ConfigurationProperties("trupass")
@@ -27,7 +27,8 @@ public record TrupassProperties(
     @DefaultValue Payment payment,
     @DefaultValue Crypto crypto,
     @DefaultValue Passkey passkey,
-    @DefaultValue Documents documents) {
+    @DefaultValue Documents documents,
+    @DefaultValue Supplier supplier) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -41,10 +42,27 @@ public record TrupassProperties(
       @DefaultValue("agent") PlaceSelectionClientType placeSelection,
       @DefaultValue("mock") MailClientType mail) {}
 
+  /** 예약 · 결제를 맡기는 판매자. supplier는 항공을 Duffel, 숙소를 LiteAPI(둘 다 테스트 환경)에 맡긴다. */
   public enum MerchantClientType {
     MOCK,
-    DUFFEL
+    SUPPLIER
   }
+
+  /**
+   * 실제 공급사 예약({@code trupass.clients.merchant=supplier}일 때만 쓴다). 키는 검색과 같은 것을 쓴다.
+   *
+   * @param contactEmail 항공사 · 호텔이 일정 변경을 알릴 Trupass 메일
+   * @param contactPhone 국제 형식(E.164) 전화번호
+   * @param readTimeout 조회 · 견적
+   * @param bookingTimeout 예약 · 결제 · 취소. Duffel은 130초 이상을 권한다
+   * @param liteapiBookingBaseUrl 숙소 예약 주소. 검색 주소와 다르다
+   */
+  public record Supplier(
+      @DefaultValue("") String contactEmail,
+      @DefaultValue("") String contactPhone,
+      @DefaultValue("30s") Duration readTimeout,
+      @DefaultValue("130s") Duration bookingTimeout,
+      @DefaultValue("https://book.liteapi.travel/v3.0") String liteapiBookingBaseUrl) {}
 
   public enum PaymentClientType {
     MOCK,

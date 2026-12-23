@@ -305,7 +305,7 @@ class CheckoutFlowTest {
         dead, holdA.getId(), clock.instant(), clock.instant().plus(Duration.ofMinutes(2)));
     merchant.hold(
         new MerchantClientReqDTO.Hold(
-            "A", "A-1", 1, new IdempotencyKey(holdA.getIdempotencyKey())));
+            "A", "A-1", 1, List.of(), new IdempotencyKey(holdA.getIdempotencyKey()), false));
 
     runner.run(id);
     assertThat(checkoutService.get(userId, id).status())
@@ -452,7 +452,7 @@ class CheckoutFlowTest {
         merchant
             .hold(
                 new MerchantClientReqDTO.Hold(
-                    "A", "A-1", 1, new IdempotencyKey(hold.getIdempotencyKey())))
+                    "A", "A-1", 1, List.of(), new IdempotencyKey(hold.getIdempotencyKey()), false))
             .holdId();
     store.succeeded(dead, hold.getId(), holdId, clock.instant());
     store.attempted(dead, collect.getId(), clock.instant(), clock.instant().plusSeconds(60));
@@ -664,6 +664,29 @@ class CheckoutFlowTest {
     assertThat(awaitEnd(id).status()).isEqualTo("COMPENSATED");
 
     assertThat(ledger(id)).isEmpty();
+  }
+
+  @Test
+  void 결과를_모르는_단계를_다시_부를_때는_앞서_불렀을_수_있다고_알린다() {
+    merchant.fail(Op.HOLD, "A", Fault.AFTER, null, 1);
+    merchant.fail(Op.PAY, "B", Fault.BEFORE, MerchantErrorCode.UNAVAILABLE, 1);
+    Long id = checkoutService.start(command(FLIGHT, STAY)).checkoutId();
+
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPLETED");
+    assertThat(merchant.repeats()).containsExactly("HOLD A", "PAY B");
+  }
+
+  @Test
+  void 되돌리며_취소_응답을_잃으면_확정을_다시_부르지_않고_같은_예약을_취소한다() {
+    merchant.fail(Op.CONFIRM, "A", Fault.AFTER, null, 2);
+    merchant.fail(Op.CANCEL, "A", Fault.AFTER, null, 1);
+    Long id = checkoutService.start(command(FLIGHT)).checkoutId();
+
+    assertThat(awaitEnd(id).status()).isEqualTo("COMPENSATED");
+    assertThat(merchant.calls())
+        .containsExactly(
+            "HOLD A", "PAY A", "CONFIRM A", "CONFIRM A", "CONFIRM A", "CANCEL A", "CANCEL A");
+    assertThat(ledgerService.customerDeposit(id)).isZero();
   }
 
   @Test

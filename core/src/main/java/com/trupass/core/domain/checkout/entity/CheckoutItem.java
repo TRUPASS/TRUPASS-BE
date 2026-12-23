@@ -49,6 +49,10 @@ public class CheckoutItem {
   @Column(name = "searched_amount")
   private Long searchedAmount;
 
+  /** 여행자가 항공사 · 호텔에 말하는 예약번호. 판매자가 따로 주지 않으면 비어 있고, CONFIRM 단계의 번호를 보여 준다. */
+  @Column(name = "booking_reference", length = 64)
+  private String bookingReference;
+
   /** 사용자가 취소해 판매자 예약이 취소된 시각. */
   @Column(name = "cancelled_at")
   private Instant cancelledAt;
@@ -161,5 +165,14 @@ public class CheckoutItem {
 
   public Long getSearchedAmount() {
     return searchedAmount;
+  }
+
+  public @Nullable String getBookingReference() {
+    return bookingReference;
+  }
+
+  /** 예약이 확정됐다. */
+  public void confirmed(@Nullable String bookingReference) {
+    this.bookingReference = bookingReference;
   }
 }

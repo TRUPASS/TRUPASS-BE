@@ -36,9 +36,22 @@ public class MockMerchantClient implements MerchantClient {
   private static final Logger log = LoggerFactory.getLogger(MockMerchantClient.class);
 
   private final RestClient restClient;
+  private final String flightMerchantId;
+  private final String stayMerchantId;
 
-  public MockMerchantClient(RestClient restClient) {
+  /**
+   * @param flightMerchantId 항공 주문을 맡길 판매자
+   * @param stayMerchantId 숙소 주문을 맡길 판매자
+   */
+  public MockMerchantClient(RestClient restClient, String flightMerchantId, String stayMerchantId) {
     this.restClient = restClient;
+    this.flightMerchantId = flightMerchantId;
+    this.stayMerchantId = stayMerchantId;
+  }
+
+  @Override
+  public String merchantFor(OfferCategory category) {
+    return category == OfferCategory.FLIGHT ? flightMerchantId : stayMerchantId;
   }
 
   @Override
@@ -160,7 +173,7 @@ public class MockMerchantClient implements MerchantClient {
                 .retrieve()
                 .body(BookingDto.class));
     return new MerchantClientResDTO.Booking(
-        booking.bookingId(), booking.holdId(), booking.merchantId(), booking.updatedAt());
+        booking.bookingId(), null, booking.holdId(), booking.merchantId(), booking.updatedAt());
   }
 
   @Override

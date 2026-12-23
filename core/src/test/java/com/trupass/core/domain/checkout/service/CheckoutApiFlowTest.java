@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.merchant.client.MerchantClient;
+import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
@@ -194,6 +195,7 @@ class CheckoutApiFlowTest {
   @Test
   void 예약이_끝나면_내_여행에_나오고_검색에서_조합을_바꿔도_예약한_여행은_그대로다() throws Exception {
     mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    merchant.reference("A", "7K2M9Q");
     long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
     trip(checkoutId)
         .andExpect(status().isNotFound())
@@ -201,6 +203,17 @@ class CheckoutApiFlowTest {
 
     approve(checkoutId, null).andExpect(status().isOk());
     awaitEnd(checkoutId);
+    // 판매자는 검색에서 고른 상품과 여행자의 여권 정보를 받는다.
+    assertThat(merchant.searchedOffer("A"))
+        .isEqualTo(new MerchantClientReqDTO.SearchedOffer("DUFFEL_TEST", "off_1"));
+    assertThat(merchant.searchedOffer("B"))
+        .isEqualTo(new MerchantClientReqDTO.SearchedOffer("LITEAPI_SANDBOX", "rate_1"));
+    assertThat(merchant.travelers())
+        .hasSize(2)
+        .allSatisfy(t -> {
+          assertThat(t.passportNumber()).isNotBlank();
+          assertThat(t).hasToString("Traveler[redacted]");
+        });
     // 예약한 뒤 검색에서 다른 항공으로 바꿨다.
     given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
         .willReturn(selected(combination(2), "HND"));
@@ -214,7 +227,7 @@ class CheckoutApiFlowTest {
         .andExpect(jsonPath("$.result.flight.outbound.destination").value("NRT"))
         .andExpect(jsonPath("$.result.flight.outbound.destinationName").value("나리타"))
         .andExpect(jsonPath("$.result.flight.outbound.departingAt").value("2026-12-18T09:10:00"))
-        .andExpect(jsonPath("$.result.flight.bookingNo").isNotEmpty())
+        .andExpect(jsonPath("$.result.flight.bookingNo").value("7K2M9Q"))
         .andExpect(jsonPath("$.result.stay.bookingNo").isNotEmpty())
         .andExpect(jsonPath("$.result.stay.checkOut").value("2026-12-20"))
         .andExpect(jsonPath("$.result.schedule.length()").value(3))
@@ -527,7 +540,9 @@ class CheckoutApiFlowTest {
                 roundTrip.outbound(),
                 null,
                 roundTrip.checkIn(),
-                LocalDate.of(2026, 12, 22)));
+                LocalDate.of(2026, 12, 22),
+                roundTrip.flightOffer(),
+                roundTrip.stayOffer()));
 
     createDraft(List.of(traveler(LocalDate.of(2026, 12, 21))), true)
         .andExpect(status().isBadRequest())
@@ -751,7 +766,9 @@ class CheckoutApiFlowTest {
             0,
             "KE 704"),
         LocalDate.of(2026, 12, 18),
-        LocalDate.of(2026, 12, 20));
+        LocalDate.of(2026, 12, 20),
+        new SelectedTrip.SupplierOffer("DUFFEL_TEST", "off_1"),
+        new SelectedTrip.SupplierOffer("LITEAPI_SANDBOX", "rate_1"));
   }
 
   private static SearchResDTO.Combination combination(int passengers) {

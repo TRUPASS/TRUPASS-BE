@@ -2,14 +2,15 @@ package com.trupass.core.domain.merchant.client;
 
 import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
 import com.trupass.core.domain.merchant.client.dto.MerchantClientResDTO;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.global.common.IdempotencyKey;
 import java.util.List;
 
 /**
  * 판매자(항공·숙소·체험) 연동. service는 이 인터페이스만 안다.
  *
- * <p>구현체: {@code trupass.clients.merchant=mock}(mock-merchant HTTP) | {@code duffel}(Duffel
- * 항공·Stays). 연결은 {@code global/config/ClientConfig}에서만 한다.
+ * <p>구현체: {@code trupass.clients.merchant=mock}(mock-merchant HTTP) | {@code supplier}(항공은 Duffel,
+ * 숙소는 LiteAPI). 연결은 {@code global/config/ClientConfig}에서만 한다.
  *
  * <p>공통 계약
  *
@@ -20,6 +21,9 @@ import java.util.List;
  * </ul>
  */
 public interface MerchantClient {
+
+  /** 이 종류의 새 주문을 맡는 판매자 번호. 이미 만든 주문은 적어 둔 판매자 번호로 부른다. */
+  String merchantFor(OfferCategory category);
 
   /** 조건에 맞는 상품을 찾는다. 부작용이 없으므로 멱등키가 필요 없다. */
   List<MerchantClientResDTO.Offer> searchOffers(MerchantClientReqDTO.SearchOffers request);

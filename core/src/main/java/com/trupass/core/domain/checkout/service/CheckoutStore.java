@@ -452,6 +452,15 @@ class CheckoutStore {
     recordPaid(step, externalId, now);
   }
 
+  /** 예약이 확정됐다. 여행자가 쓰는 예약번호가 따로 있으면 항목에 적는다. */
+  @Transactional
+  void confirmed(
+      Lease lease, Long stepId, String bookingId, @Nullable String reference, Instant now) {
+    CheckoutStep step = fencedStep(lease, stepId);
+    step.succeeded(bookingId, now);
+    itemRepository.findById(step.getItemId()).orElseThrow().confirmed(reference);
+  }
+
   /**
    * 성공한 COLLECT · PAY 가운데 원장에 없는 것을 단계 기록으로 채운다. 원장이 생기기 전에 결제된 주문이 빈 원장의 잔액 0으로 "정산이 맞다"고 닫히지 않게
    * 한다. 이미 있으면 아무것도 하지 않는다.

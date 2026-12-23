@@ -9,6 +9,10 @@ public enum MerchantErrorCode implements BaseErrorCode {
   SOLD_OUT(HttpStatus.CONFLICT, "MERCHANT409_1", "품절된 상품입니다."),
   HOLD_EXPIRED(HttpStatus.GONE, "MERCHANT410_1", "자리 잡기(hold)가 만료됐습니다."),
   REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "MERCHANT422_1", "판매자가 요청을 거절했습니다."),
+  NOT_BOOKABLE(
+      HttpStatus.UNPROCESSABLE_CONTENT,
+      "MERCHANT422_2",
+      "앱에서 바로 예약할 수 없는 상품입니다. 다른 항공편이나 숙소를 골라 주세요."),
   UNAVAILABLE(HttpStatus.BAD_GATEWAY, "MERCHANT502_1", "판매자 서버에 오류가 발생했습니다."),
   TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "MERCHANT504_1", "판매자 응답 시간이 초과됐습니다.");
 
