@@ -31,6 +31,7 @@ import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -293,6 +294,33 @@ class DocumentFlowTest {
         .andExpect(jsonPath("$.result.mail.status").value("SENT"))
         .andExpect(jsonPath("$.result.mail.sentAt").value("2026-12-01T00:00:00Z"));
     assertThat(mail("provider_message_id")).isEqualTo("m-1");
+  }
+
+  @Test
+  void 읽지_못하는_메일은_미루고_나머지는_보낸다() {
+    long other = bookings.trip(session.userId(), "COMPLETED", null, "2026-12-18", 3);
+    jdbc.update(
+        """
+        INSERT INTO document_mails (checkout_id, user_id, reason, status, attempts,
+            next_attempt_at, created_at)
+        VALUES (?, ?, 'FROM_NEWER_CORE', 'PENDING', 0, TIMESTAMPTZ '2026-11-30T00:00:00Z', now())
+        """,
+        other,
+        session.userId());
+    complete();
+
+    sender.sendDue();
+
+    verify(mailClient, times(1)).send(any());
+    assertThat(
+            jdbc.queryForList("SELECT reason || ' ' || status FROM document_mails", String.class))
+        .containsExactlyInAnyOrder("FROM_NEWER_CORE PENDING", "CONFIRMED SENT");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT next_attempt_at FROM document_mails WHERE reason = 'FROM_NEWER_CORE'",
+                OffsetDateTime.class))
+        .as("다음 차례의 앞자리를 차지하지 않게 미룬다")
+        .isEqualTo(OffsetDateTime.parse("2026-12-01T00:10:00Z"));
   }
 
   @Test

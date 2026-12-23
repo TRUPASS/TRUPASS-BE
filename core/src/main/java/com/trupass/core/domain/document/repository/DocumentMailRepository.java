@@ -49,6 +49,13 @@ public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long
   List<DocumentMail> findByStatusAndErrorCodeNotInOrderByIdDesc(
       MailStatus status, Collection<String> errorCodes, Limit limit);
 
+  /** 행을 읽지 않고 다음 차례만 미룬다. 읽지 못하는 행에도 쓴다. */
+  @Modifying
+  @Query(
+      "update DocumentMail m set m.nextAttemptAt = :at where m.id = :id"
+          + " and m.status = com.trupass.core.domain.document.entity.enums.MailStatus.PENDING")
+  int postpone(@Param("id") Long id, @Param("at") Instant at);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select m from DocumentMail m where m.id = :id")
   Optional<DocumentMail> findByIdForUpdate(@Param("id") Long id);
