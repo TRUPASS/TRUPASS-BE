@@ -94,6 +94,16 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   @Query("select c from Checkout c where c.publicId = :publicId")
   Optional<Checkout> findByPublicIdForUpdate(@Param("publicId") String publicId);
 
+  /** 승인 기한이 {@code before}보다 앞선 초안을 오래된 것부터 지운다. 지금 누가 잠근 초안(승인하는 중)은 건너뛴다. 딸린 행은 DB가 함께 지운다. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      nativeQuery = true,
+      value =
+          "delete from checkouts where id in (select id from checkouts"
+              + " where status = 'DRAFT' and expires_at < :before"
+              + " order by expires_at limit :limit for update skip locked)")
+  int deleteExpiredDrafts(@Param("before") Instant before, @Param("limit") int limit);
+
   /** 결제한 내 주문(결제 키를 받은 주문)과 결제됐는지 확인 중인 주문을 최근 순으로. */
   @Query(
       "select c from Checkout c where c.userId = :userId and c.id < :before"

@@ -27,11 +27,14 @@ import com.trupass.core.domain.traveler.service.TravelerService;
 import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +50,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -99,6 +103,8 @@ class CheckoutApiFlowTest {
   @Autowired PaymentMethodService paymentMethodService;
   @Autowired TravelerService travelerService;
   @Autowired CheckoutStore store;
+  @Autowired CheckoutDraftCleaner draftCleaner;
+  @Autowired TransactionTemplate transaction;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean SearchQueryService searchQueryService;
@@ -423,6 +429,73 @@ class CheckoutApiFlowTest {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CHECKOUT409_4"));
     assertThat(merchant.calls()).containsExactly("QUOTE A", "QUOTE B");
+  }
+
+  @Test
+  void 승인하지_않은_초안은_만료되고_하루가_지나면_여행자_정보까지_지운다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    long approved = checkoutId(createDraft(travelers, true));
+    approve(approved, null).andExpect(status().isOk());
+    awaitEnd(approved);
+    long expired = checkoutId(createDraft(travelers, true));
+    clock.advance(Duration.ofMinutes(1));
+    long later = checkoutId(createDraft(travelers, true));
+
+    // expired의 승인 기한(10분) + 24시간. 딱 그 시각에는 아직 남는다.
+    clock.advance(Duration.ofMinutes(9).plusHours(24));
+    draftCleaner.purge();
+    assertThat(rows("checkout_travelers", expired)).isEqualTo(2);
+
+    clock.advance(Duration.ofSeconds(1));
+    draftCleaner.purge();
+    clock.set(ClockOverride.T0); // 로그인 토큰이 유효한 시각으로 되돌려 조회한다
+    mockMvc
+        .perform(get("/checkouts/" + expired).header("Authorization", session.bearer()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("CHECKOUT404_1"));
+    for (String table :
+        List.of("checkout_travelers", "checkout_items", "checkout_steps", "checkout_trips")) {
+      assertThat(rows(table, expired)).as(table).isZero();
+      assertThat(rows(table, later)).as("기한이 덜 지난 초안의 " + table).isPositive();
+      assertThat(rows(table, approved)).as("승인한 주문의 " + table).isPositive();
+    }
+  }
+
+  @Test
+  void 만료된_초안이_한_묶음보다_많아도_모두_지우고_잠긴_초안은_다음에_지운다() {
+    Timestamp expiredAt = Timestamp.from(clock.instant().minus(Duration.ofDays(2)));
+    jdbc.update(
+        "INSERT INTO checkouts (public_id, user_id, payment_method_id, payment_provider, order_name,"
+            + " total_amount, currency, status, expires_at, created_at, updated_at)"
+            + " SELECT 'purge-' || g, ?, ?, 'mock', '초안', 1000, 'KRW', 'DRAFT', ?, ?, ?"
+            + " FROM generate_series(1, ?) g",
+        session.userId(),
+        cardId,
+        expiredAt,
+        expiredAt,
+        expiredAt,
+        CheckoutDraftCleaner.BATCH + 5);
+
+    transaction.executeWithoutResult(tx -> {
+      jdbc.queryForList("SELECT id FROM checkouts WHERE public_id = 'purge-1' FOR UPDATE");
+      CompletableFuture.runAsync(draftCleaner::purge).orTimeout(20, TimeUnit.SECONDS).join();
+    });
+    assertThat(
+            jdbc.queryForList(
+                "SELECT public_id FROM checkouts WHERE public_id LIKE 'purge-%'", String.class))
+        .containsExactly("purge-1");
+
+    draftCleaner.purge();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM checkouts WHERE public_id LIKE 'purge-%'", Integer.class))
+        .isZero();
+  }
+
+  private int rows(String table, long checkoutId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM " + table + " WHERE checkout_id = ?", Integer.class, checkoutId);
   }
 
   @Test
