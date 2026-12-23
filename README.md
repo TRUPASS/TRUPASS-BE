@@ -459,6 +459,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - 파일에는 회원 · 여행자 정보가 들어 있다. root만 읽을 수 있게 만든다. 여권 · 결제 토큰은 암호문 그대로라, 복구하려면 같은 `TRUPASS_ENCRYPTION_KEY`가 있어야 한다. 키는 백업과 다른 곳에 따로 보관한다.
 - **탈퇴한 회원의 정보도 백업이 지워질 때까지 남는다(하루 백업은 약 7일, 배포 전 백업은 배포 7번 동안).** 개인정보 처리방침에 이 기간을 적는다.
 - **같은 디스크에 있어서 서버나 디스크를 통째로 잃으면 함께 사라진다.** AWS 콘솔에서 EC2의 EBS 볼륨에 매일 스냅샷(Data Lifecycle Manager)을 걸어 두면 막을 수 있다. 아직 하지 않았다.
+- 하루 백업이 26시간 넘게 성공하지 못했거나 백업 컨테이너가 멈추면 팀 메신저로 알린다. `TRUPASS_OPS_WEBHOOK_URL`을 넣어야 켜진다. 서버가 통째로 멈추면 알리지 못한다.
 - 손으로 백업(서버에서): `cd /opt/trupass && docker compose -f docker-compose.prod.yml run --rm --no-deps db-backup once manual`
 
 **복구(서버에서).** 백업한 뒤에 생긴 가입 · 주문은 사라진다. 결제사와 판매자에는 남아 있으므로, 그 사이 끝난 주문이 있는지 먼저 확인한다. `pg-restore.sh`는 옆에 새 DB를 만들어 넣은 뒤 이름을 한 번에 바꾸므로, 중간에 실패하면 지금 DB가 그대로 남는다.

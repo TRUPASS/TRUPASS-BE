@@ -144,7 +144,7 @@ payment/
 | `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 브라우저 푸시 |
 | `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
-| `ops` | `OpsAlerter`(확인이 필요한 일 알리기), `OpsIssueSource`(checkout · reconciliation · document가 구현), `OpsAlertStore`, `OpsAlert`(V35), `OpsAlertClient` → `WebhookOpsAlertClient` / `DisabledOpsAlertClient` | 배포 · 백업 실패 알림 |
+| `ops` | `OpsAlerter`(확인이 필요한 일 알리기), `OpsIssueSource`(checkout · reconciliation · document와 `BackupOpsIssues`가 구현), `OpsAlertStore`, `OpsAlert`(V35), `BackupStatus`(V38), `OpsAlertClient` → `WebhookOpsAlertClient` / `DisabledOpsAlertClient` | 배포 실패 알림 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
 | `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제, 주문용 `snapshots`), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | |
@@ -677,7 +677,8 @@ ORDER BY d.found_at;
 
 사람이 확인해야 하는 일을 5분마다(`trupass.ops.alert-interval`) 찾아 팀 메신저로 보낸다. `TRUPASS_OPS_WEBHOOK_URL`에 Slack 수신 웹훅 주소를 넣으면 켜진다. Discord면 웹훅 주소 끝에 `/slack`을 붙인다. 비어 있으면 보내지 않는다.
 
-- **알리는 일:** 자동으로 되돌리지 못해 멈춘 주문(`NEEDS_MANUAL_REVIEW`), 1시간 넘게 끝나지 않는 주문, 결제사와 원장이 다른 주문(`payment_differences`. 취소하는 중이면 잠깐 다를 수 있어 한 번 더 봐도 다른 것만), 끝내 보내지 못한 메일. 취소 · 탈퇴처럼 보내지 않기로 한 메일은 뺀다.
+- **알리는 일:** 자동으로 되돌리지 못해 멈춘 주문(`NEEDS_MANUAL_REVIEW`), 1시간 넘게 끝나지 않는 주문, 결제사와 원장이 다른 주문(`payment_differences`. 취소하는 중이면 잠깐 다를 수 있어 한 번 더 봐도 다른 것만), 끝내 보내지 못한 메일, 26시간 넘게 성공하지 못했거나 멈춘 하루 백업. 취소 · 탈퇴처럼 보내지 않기로 한 메일은 뺀다.
+- 백업은 서버의 `db-backup` 컨테이너가 한다. 10분마다 상태를 `backup_status`(V38)에 적고, core는 읽기만 한다. 적힌 상태가 없으면(로컬) 알리지 않는다.
 - 도메인마다 `OpsIssueSource`로 열려 있는 일을 준다. `ops`는 다른 도메인을 모른다.
 - 새로 생긴 일만 한 글로 묶어 보낸다. 보낸 다음에 `ops_alerts`(V35)에 적으므로, 보내지 못하면 다음 차례에 다시 보내고 드물게 두 번 갈 수 있다. 풀렸다가 다시 생긴 일은 다시 알린다.
 - 주문번호 · 오류 코드 · 금액만 보낸다. 이름 · 이메일 · 카드 정보는 넣지 않는다.
