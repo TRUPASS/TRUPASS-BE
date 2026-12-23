@@ -78,22 +78,24 @@ class DocumentMailSender {
     }
   }
 
+  /** 예약 · 주소를 읽지 못한 것도 발송 실패와 같이 다룬다. 정한 간격으로 다시 보내고, 나머지 메일은 이어서 보낸다. */
   private void send(Claim claim) {
-    Optional<BookedDetail> booked = checkoutTripService.booked(claim.userId(), claim.checkoutId());
-    if (booked.isEmpty()) {
-      giveUp(claim, TripErrorCode.TRIP_NOT_FOUND);
-      return;
-    }
-    if (booked.get().booked().underReview()) {
-      giveUp(claim, DocumentErrorCode.UNDER_REVIEW);
-      return;
-    }
-    Optional<String> to = userService.findMailAddress(claim.userId());
-    if (to.isEmpty()) {
-      giveUp(claim, UserErrorCode.WITHDRAWN_USER);
-      return;
-    }
     try {
+      Optional<BookedDetail> booked =
+          checkoutTripService.booked(claim.userId(), claim.checkoutId());
+      if (booked.isEmpty()) {
+        giveUp(claim, TripErrorCode.TRIP_NOT_FOUND);
+        return;
+      }
+      if (booked.get().booked().underReview()) {
+        giveUp(claim, DocumentErrorCode.UNDER_REVIEW);
+        return;
+      }
+      Optional<String> to = userService.findMailAddress(claim.userId());
+      if (to.isEmpty()) {
+        giveUp(claim, UserErrorCode.WITHDRAWN_USER);
+        return;
+      }
       store.sent(claim, mailClient.send(mail(to.get(), booked.get())));
     } catch (GeneralException e) {
       if (e.getErrorCode() == DocumentErrorCode.MAIL_REJECTED) {

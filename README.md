@@ -309,6 +309,8 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 4. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_MAIL=ses`, `TRUPASS_DOCUMENTS_MAIL_FROM="Trupass <no-reply@trupass.online>"`, `TRUPASS_DOCUMENTS_APP_URL=https://www.trupass.online`을 넣고 core를 다시 만든다. 보내는 주소가 비어 있으면 core가 뜨지 않는다.
 5. 내 여행에서 메일을 다시 보내고 문서함의 메일 상태가 `SENT`가 되는지, 메일이 오는지 본다. `PENDING`이 이어지면 core 로그의 `SES is not available`을 본다(권한 · 도메인 확인 · 한도 문제).
 
+SES에 문제가 생겨도 `mock`으로 되돌리지 않는다. 보내려고 기다리던 메일이 실제로 나가지 않은 채 `SIMULATED`로 끝나고 저절로 다시 보내지 않는다. 그대로 두면 정한 간격으로 다시 보낸다.
+
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
 토스페이먼츠 같은 PG는 공인 URL로만 웹훅을 보낸다. 로컬 core(8080)를 잠깐 외부에 연다.

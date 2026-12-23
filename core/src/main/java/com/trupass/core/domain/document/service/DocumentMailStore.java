@@ -7,6 +7,7 @@ import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.document.entity.enums.MailStatus;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.repository.DocumentMailRepository;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Duration;
@@ -40,10 +41,12 @@ class DocumentMailStore {
   record Claim(Long mailId, Long checkoutId, Long userId, int attempt) {}
 
   private final DocumentMailRepository repository;
+  private final UserService userService;
   private final Clock clock;
 
-  DocumentMailStore(DocumentMailRepository repository, Clock clock) {
+  DocumentMailStore(DocumentMailRepository repository, UserService userService, Clock clock) {
     this.repository = repository;
+    this.userService = userService;
     this.clock = clock;
   }
 
@@ -64,10 +67,13 @@ class DocumentMailStore {
   /**
    * 다시 보낼 메일을 적는다. 이미 보낼 메일이 있으면 새로 적지 않고 그것을 돌려준다.
    *
+   * <p>회원 행을 먼저 잠가 같은 회원의 요청을 한 줄로 세운다. 잠그지 않으면 횟수를 센 뒤 다른 요청이 적은 메일이 바로 보내져 한도를 넘길 수 있다.
+   *
    * @throws GeneralException 24시간 안에 이미 {@value #RESENDS_PER_DAY}번 다시 보냈으면 {@code DOCUMENT429_1}
    */
   @Transactional
   public DocumentMail requestResend(Long userId, Long checkoutId) {
+    userService.lockActiveUser(userId);
     Instant now = clock.instant();
     Optional<DocumentMail> latest = repository.findFirstByCheckoutIdOrderByIdDesc(checkoutId);
     if (latest.isPresent() && latest.get().getStatus() == MailStatus.PENDING) {
@@ -76,7 +82,7 @@ class DocumentMailStore {
     if (repository.countResends(checkoutId, now.minus(Duration.ofDays(1))) >= RESENDS_PER_DAY) {
       throw new GeneralException(DocumentErrorCode.RESEND_LIMIT);
     }
-    // 동시에 눌렀으면 하나만 들어간다. 나머지는 먼저 들어간 것을 읽는다.
+    // 주문이 막 완료돼 확정 메일이 먼저 들어갔으면 적지 않고 그것을 읽는다.
     repository.enqueue(checkoutId, userId, MailReason.RESEND.name(), now);
     return repository.findFirstByCheckoutIdOrderByIdDesc(checkoutId).orElseThrow();
   }

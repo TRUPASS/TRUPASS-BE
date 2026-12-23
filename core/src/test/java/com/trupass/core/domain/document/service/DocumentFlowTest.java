@@ -1,6 +1,7 @@
 package com.trupass.core.domain.document.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
@@ -19,6 +20,7 @@ import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
 import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.support.BookedTripTestSupport;
 import com.trupass.core.support.ClockOverride;
@@ -33,6 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -89,6 +92,7 @@ class DocumentFlowTest {
   @Autowired TransactionTemplate transaction;
   @Autowired DocumentMailSender sender;
   @Autowired DocumentMailStore store;
+  @Autowired UserService userService;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean MailClient mailClient;
@@ -380,6 +384,38 @@ class DocumentFlowTest {
     clock.advance(Duration.ofDays(1));
     session = stepUp.verifiedLogin(sub);
     resend().andExpect(status().isOk());
+  }
+
+  @Test
+  void 동시에_온_요청이_그사이_보낸_메일을_빼고_세어_한도를_넘기지_않는다() throws Exception {
+    for (int i = 1; i < DocumentMailStore.RESENDS_PER_DAY; i++) {
+      resend().andExpect(status().isOk());
+      sender.sendDue();
+    }
+
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      // 앞 요청이 다섯 번째 메일을 적었고 이미 보내기까지 끝났지만 아직 커밋하지 않았다.
+      Future<Integer> late =
+          transaction.execute(tx -> {
+            userService.lockActiveUser(session.userId());
+            jdbc.update(
+                """
+                INSERT INTO document_mails (checkout_id, user_id, reason, status, attempts,
+                    next_attempt_at, created_at, finished_at)
+                SELECT checkout_id, user_id, reason, status, attempts,
+                    next_attempt_at, created_at, finished_at
+                FROM document_mails ORDER BY id DESC LIMIT 1
+                """);
+            Future<Integer> second =
+                executor.submit(() -> resend().andReturn().getResponse().getStatus());
+            assertThatThrownBy(() -> second.get(1, TimeUnit.SECONDS))
+                .isInstanceOf(TimeoutException.class);
+            return second;
+          });
+
+      assertThat(late.get(20, TimeUnit.SECONDS)).isEqualTo(429);
+    }
+    assertThat(mails()).isEqualTo(DocumentMailStore.RESENDS_PER_DAY);
   }
 
   @Test
