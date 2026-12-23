@@ -3,6 +3,7 @@ package com.trupass.core.domain.passkey.controller;
 import com.trupass.core.domain.passkey.dto.PasskeyReqDTO;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.passkey.service.PasskeyResetService;
 import com.trupass.core.domain.passkey.service.PasskeyService;
 import com.trupass.core.domain.passkey.service.StepUpService;
 import com.trupass.core.global.apiPayload.ApiResponse;
@@ -29,10 +30,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class PasskeyController {
   private final PasskeyService passkeyService;
   private final StepUpService stepUpService;
+  private final PasskeyResetService passkeyResetService;
 
-  public PasskeyController(PasskeyService passkeyService, StepUpService stepUpService) {
+  public PasskeyController(
+      PasskeyService passkeyService,
+      StepUpService stepUpService,
+      PasskeyResetService passkeyResetService) {
     this.passkeyService = passkeyService;
     this.stepUpService = stepUpService;
+    this.passkeyResetService = passkeyResetService;
   }
 
   @GetMapping
@@ -96,6 +102,48 @@ public class PasskeyController {
     stepUpService.require(
         userId, StepUpAction.PASSKEY_DELETE, String.valueOf(passkeyId), stepUpToken);
     passkeyService.delete(userId, passkeyId);
+    return ApiResponse.onSuccess(null);
+  }
+
+  @GetMapping("/reset")
+  @Operation(
+      summary = "패스키 초기화 상태",
+      description =
+          "패스키를 모두 잃었을 때 쓰는 초기화 요청의 상태다. available 이 false 면 이 서버에서는 요청할 수 없으니 버튼을 숨긴다. status 는 NONE(요청 "
+              + "없음) · WAITING(기다리는 중, availableAt 부터 가능) · READY(지금 초기화할 수 있다, expiresAt 까지)다.")
+  public ApiResponse<PasskeyResDTO.Reset> resetState(@LoginUserId Long userId) {
+    return ApiResponse.onSuccess(passkeyResetService.state(userId));
+  }
+
+  @PostMapping("/reset")
+  @Operation(
+      summary = "패스키 초기화 요청",
+      description =
+          "방금(10분 이내) Google 로 로그인한 세션이어야 하고, 아니면 PASSKEY403_7 이다(다시 로그인하게 한다). 가입한 메일과 알림으로 알린 뒤 "
+              + "72시간을 기다려야 초기화할 수 있다. 이미 요청해 두었으면 그것을 돌려준다. 등록한 패스키가 없으면 PASSKEY403_1, 하루 3번을 넘으면 "
+              + "PASSKEY429_1, 메일을 보내지 못하면 PASSKEY503_4(요청은 남지 않는다), 이 서버에서 초기화를 열지 않았으면 PASSKEY503_3 이다.")
+  public ApiResponse<PasskeyResDTO.Reset> requestReset(@LoginUserId Long userId) {
+    return ApiResponse.onSuccess(passkeyResetService.request(userId));
+  }
+
+  @DeleteMapping("/reset")
+  @Operation(
+      summary = "패스키 초기화 취소",
+      description = "로그인만 되어 있으면 된다. 요청이 없어도 성공이다. 기다리는 동안 등록한 패스키로 한 번 인증해도 저절로 취소된다.")
+  public ApiResponse<PasskeyResDTO.Reset> cancelReset(@LoginUserId Long userId) {
+    return ApiResponse.onSuccess(passkeyResetService.cancel(userId));
+  }
+
+  @PostMapping("/reset/complete")
+  @Operation(
+      summary = "패스키 초기화 끝내기",
+      description =
+          "상태가 READY 일 때 부른다. 방금(10분 이내) Google 로 로그인한 세션이어야 한다(아니면 PASSKEY403_7). 등록한 패스키와 카드를 모두 지우고 "
+              + "결제 권한을 폐기한다. 끝나면 이어서 첫 패스키를 등록할 수 있다(POST /passkeys/registration/options). 요청이 없거나 기한이 지났으면 "
+              + "PASSKEY404_2, 아직 기다려야 하면 PASSKEY409_3 이다. 결제사에서 카드를 지우지 못하면 결제 에러를 주고 패스키는 그대로 남는다. "
+              + "그때는 다시 부르면 된다.")
+  public ApiResponse<Void> completeReset(@LoginUserId Long userId) {
+    passkeyResetService.complete(userId);
     return ApiResponse.onSuccess(null);
   }
 }

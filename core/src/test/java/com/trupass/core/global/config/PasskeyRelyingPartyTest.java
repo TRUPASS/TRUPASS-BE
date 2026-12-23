@@ -150,6 +150,7 @@ class PasskeyRelyingPartyTest {
         Duration.ofMinutes(10),
         Duration.ofMinutes(5),
         Duration.ofHours(72),
-        10);
+        10,
+        new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true));
   }
 }

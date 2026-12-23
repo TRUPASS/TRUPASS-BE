@@ -217,6 +217,13 @@ trupass:
     rp-id: localhost
     rp-name: Trupass
     allowed-origins: http://localhost:5173
+    # 패스키를 모두 잃은 사용자의 초기화. 메일이 실제로 나갈 때(clients.mail=ses)만 열린다. mock이면 주인이 요청을 알 길이 없어 닫혀 있다(PASSKEY503_3).
+    reset:
+      # 요청하고 이 시간이 지나야 초기화할 수 있다. 그동안 취소할 수 있고, 등록한 패스키를 쓰면 저절로 취소된다.
+      wait-time: 72h
+      # 기다린 뒤 이 기간 안에 끝내야 한다.
+      window: 7d
+      mail-required: true
   # DB 필드 암호화(결제 토큰 등). base64 32바이트, 생성: openssl rand -base64 32
   crypto:
     encryption-key: ${TRUPASS_ENCRYPTION_KEY:}
@@ -236,6 +243,11 @@ trupass:
   cors:
     # allowed-origins와 합쳐서 연다. .env의 TRUPASS_CORS_ALLOWED_ORIGINS가 allowed-origins를 덮어도(비어 있거나 운영 주소만 있어도) 로컬 FE는 열린다.
     local-origins: http://localhost:5173
+  passkey:
+    reset:
+      # 로컬은 메일을 보내지 않아도(mock) 초기화 화면을 볼 수 있게 연다. 기다리는 시간도 짧게 둔다.
+      wait-time: ${TRUPASS_PASSKEY_RESET_WAIT:1m}
+      mail-required: false
   auth:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.

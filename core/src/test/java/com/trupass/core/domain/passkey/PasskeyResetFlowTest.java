@@ -1,0 +1,377 @@
+package com.trupass.core.domain.passkey;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import com.trupass.core.domain.auth.client.GoogleAuthClient;
+import com.trupass.core.domain.document.client.MailClient;
+import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
+import com.trupass.core.domain.document.client.dto.MailClientResDTO;
+import com.trupass.core.domain.document.exception.DocumentErrorCode;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.payment.client.PaymentClient;
+import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.domain.payment.service.PaymentMethodService;
+import com.trupass.core.domain.user.service.UserService;
+import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.support.ClockOverride;
+import com.trupass.core.support.MutableClock;
+import com.trupass.core.support.PasskeyTestAuthenticator;
+import com.trupass.core.support.StepUpTestSupport;
+import com.trupass.core.support.StepUpTestSupport.Session;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * 패스키를 모두 잃은 사용자의 초기화(U303). 메일이 실제로 나가는 설정(ses)에서 발송만 가짜로 바꾼다. mock 설정에서 닫히는 것은 {@link
+ * PasskeyFlowTest}가 본다.
+ */
+@SpringBootTest(
+    properties = {
+      "trupass.clients.mail=ses",
+      // 테스트는 local 프로필로 떠서, 운영 값을 다시 적는다
+      "trupass.passkey.reset.wait-time=72h",
+      "trupass.passkey.reset.mail-required=true"
+    })
+@AutoConfigureMockMvc
+@Testcontainers
+@Import({ClockOverride.class, StepUpTestSupport.class})
+class PasskeyResetFlowTest {
+  private static final Path AUDIT_DIR = tempDir();
+
+  @Container @ServiceConnection
+  static final PostgreSQLContainer postgres =
+      new PostgreSQLContainer(
+          DockerImageName.parse("pgvector/pgvector:0.8.7-pg18")
+              .asCompatibleSubstituteFor("postgres"));
+
+  @Container
+  @ServiceConnection(name = "redis")
+  static final GenericContainer<?> redis =
+      new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
+
+  @DynamicPropertySource
+  static void auditDir(DynamicPropertyRegistry registry) {
+    registry.add("trupass.audit.local-dir", AUDIT_DIR::toString);
+  }
+
+  @Autowired MockMvc mockMvc;
+  @Autowired MutableClock clock;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired StepUpTestSupport stepUp;
+  @Autowired PaymentMethodService paymentMethodService;
+  @Autowired UserService userService;
+
+  @MockitoBean GoogleAuthClient googleAuthClient;
+  @MockitoBean MailClient mailClient;
+  @MockitoSpyBean PaymentClient paymentClient;
+
+  private final PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+  private String sub;
+  private Session session;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    clock.set(ClockOverride.T0);
+    reset(mailClient);
+    given(mailClient.send(any())).willReturn(new MailClientResDTO.Accepted("mail-1", true));
+    sub = "reset-" + UUID.randomUUID();
+    session = stepUp.verifiedLogin(sub);
+    stepUp.registerPasskey(session, device, null);
+  }
+
+  @Test
+  void 메일로_알리고_72시간_뒤에_패스키와_카드와_결제_권한을_모두_없앤다() throws Exception {
+    long cardId = registerCard("bln_reset_ok");
+    long mandateId = registerMandate(cardId);
+
+    request()
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.available").value(true))
+        .andExpect(jsonPath("$.result.status").value("WAITING"))
+        .andExpect(jsonPath("$.result.requestedAt").value("2026-12-01T00:00:00Z"))
+        .andExpect(jsonPath("$.result.availableAt").value("2026-12-04T00:00:00Z"))
+        .andExpect(jsonPath("$.result.expiresAt").value("2026-12-11T00:00:00Z"));
+    ArgumentCaptor<MailClientReqDTO.Mail> mail =
+        ArgumentCaptor.forClass(MailClientReqDTO.Mail.class);
+    verify(mailClient).send(mail.capture());
+    assertThat(mail.getValue().to()).isEqualTo(sub + "@example.com");
+    assertThat(mail.getValue().subject()).isEqualTo("[Trupass] 패스키 초기화를 요청했습니다");
+    assertThat(mail.getValue().text()).contains("2026년 12월 4일 09:00부터", "취소");
+    assertThat(notices()).containsExactly("PASSKEY_RESET_REQUESTED");
+
+    // 다시 눌러도 요청은 하나이고 메일도 다시 가지 않는다
+    clock.advance(Duration.ofMinutes(5));
+    request().andExpect(jsonPath("$.result.availableAt").value("2026-12-04T00:00:00Z"));
+    verify(mailClient, times(1)).send(any());
+    expectError(complete(), 409, "PASSKEY409_3");
+
+    clock.set(ClockOverride.T0.plus(Duration.ofHours(72)).minusSeconds(1));
+    session = stepUp.verifiedLogin(sub);
+    state().andExpect(jsonPath("$.result.status").value("WAITING"));
+    expectError(complete(), 409, "PASSKEY409_3");
+    assertThat(passkeys()).isEqualTo(1);
+    assertThat(mandateStatus(mandateId)).isEqualTo("ACTIVE");
+
+    clock.advance(Duration.ofSeconds(1));
+    state().andExpect(jsonPath("$.result.status").value("READY"));
+    complete().andExpect(status().isOk());
+
+    assertThat(passkeys()).isZero();
+    assertThat(mandateStatus(mandateId)).isEqualTo("REVOKED");
+    assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+    verify(paymentClient).revokeBillingKey(any());
+    verify(mailClient, times(2)).send(any());
+    assertThat(notices()).containsExactly("PASSKEY_RESET_REQUESTED", "PASSKEY_RESET_COMPLETED");
+    mockMvc
+        .perform(get("/notifications").header("Authorization", session.bearer()))
+        .andExpect(jsonPath("$.result.items[0].type").value("PASSKEY_RESET_COMPLETED"))
+        .andExpect(jsonPath("$.result.items[0].checkoutId").isEmpty());
+    state().andExpect(jsonPath("$.result.status").value("NONE"));
+    expectError(complete(), 404, "PASSKEY404_2");
+    // 이어서 새 패스키를 등록한다
+    stepUp.registerPasskey(session, new PasskeyTestAuthenticator(), null);
+    assertThat(passkeys()).isEqualTo(1);
+  }
+
+  @Test
+  void 기다리는_동안_패스키를_쓰면_요청이_취소된다() throws Exception {
+    request().andExpect(status().isOk());
+
+    stepUp.stepUp(session, device, StepUpAction.PASSKEY_REGISTER, null);
+
+    state().andExpect(jsonPath("$.result.status").value("NONE"));
+    assertThat(closed()).containsExactly("CANCELLED/PASSKEY_USED");
+    clock.advance(Duration.ofHours(72));
+    session = stepUp.verifiedLogin(sub);
+    expectError(complete(), 404, "PASSKEY404_2");
+    assertThat(passkeys()).isEqualTo(1);
+  }
+
+  @Test
+  void 어느_세션에서든_취소할_수_있고_하루에_세_번까지_요청한다() throws Exception {
+    for (int i = 0; i < 3; i++) {
+      request().andExpect(status().isOk());
+      session = stepUp.verifiedLogin(sub);
+      cancel().andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("NONE"));
+    }
+    // 요청이 없어도 취소는 성공이다
+    cancel().andExpect(status().isOk());
+    expectError(request(), 429, "PASSKEY429_1");
+    assertThat(closed()).containsExactly("CANCELLED/USER", "CANCELLED/USER", "CANCELLED/USER");
+
+    clock.advance(Duration.ofHours(24).plusSeconds(1));
+    session = stepUp.verifiedLogin(sub);
+    request().andExpect(status().isOk());
+  }
+
+  @Test
+  void 방금_로그인한_세션이_아니면_요청도_완료도_할_수_없다() throws Exception {
+    Session old = session;
+    clock.advance(Duration.ofMinutes(11));
+    expectError(request(), 403, "PASSKEY403_7");
+    verify(mailClient, never()).send(any());
+
+    session = stepUp.verifiedLogin(sub);
+    request().andExpect(status().isOk());
+    session = old;
+    expectError(request(), 403, "PASSKEY403_7");
+
+    clock.advance(Duration.ofHours(72));
+    session = stepUp.verifiedLogin(sub);
+    clock.advance(Duration.ofMinutes(11));
+    expectError(complete(), 403, "PASSKEY403_7");
+    assertThat(passkeys()).isEqualTo(1);
+  }
+
+  @Test
+  void 메일을_보내지_못하면_요청을_남기지_않는다() throws Exception {
+    willThrow(new GeneralException(DocumentErrorCode.MAIL_UNAVAILABLE))
+        .given(mailClient)
+        .send(any());
+
+    expectError(request(), 503, "PASSKEY503_4");
+
+    state().andExpect(jsonPath("$.result.status").value("NONE"));
+    assertThat(notices()).isEmpty();
+  }
+
+  @Test
+  void 기한이_지나면_요청이_사라지고_다시_요청할_수_있다() throws Exception {
+    request().andExpect(status().isOk());
+
+    clock.advance(Duration.ofHours(72).plusDays(7));
+    session = stepUp.verifiedLogin(sub);
+    state().andExpect(jsonPath("$.result.status").value("NONE"));
+    expectError(complete(), 404, "PASSKEY404_2");
+    request().andExpect(jsonPath("$.result.status").value("WAITING"));
+    assertThat(closed()).containsExactly("CANCELLED/EXPIRED", "REQUESTED/null");
+  }
+
+  @Test
+  void 결제사에서_카드를_지우지_못하면_패스키가_남고_다시_부르면_끝난다() throws Exception {
+    registerCard("bln_reset_pg");
+    request().andExpect(status().isOk());
+    clock.advance(Duration.ofHours(72));
+    session = stepUp.verifiedLogin(sub);
+    willThrow(new GeneralException(PaymentErrorCode.PG_UNAVAILABLE))
+        .given(paymentClient)
+        .revokeBillingKey(any());
+
+    complete().andExpect(status().is5xxServerError());
+    assertThat(passkeys()).isEqualTo(1);
+    state().andExpect(jsonPath("$.result.status").value("READY"));
+
+    reset(paymentClient);
+    complete().andExpect(status().isOk());
+    assertThat(passkeys()).isZero();
+  }
+
+  @Test
+  void 패스키가_없으면_요청할_수_없고_탈퇴하면_요청을_닫는다() throws Exception {
+    request().andExpect(status().isOk());
+    userService.withdraw(session.userId());
+    assertThat(closed()).containsExactly("CANCELLED/WITHDRAWN");
+
+    session = stepUp.verifiedLogin("reset-none-" + UUID.randomUUID());
+    expectError(request(), 403, "PASSKEY403_1");
+  }
+
+  private ResultActions state() throws Exception {
+    return mockMvc.perform(get("/passkeys/reset").header("Authorization", session.bearer()));
+  }
+
+  private ResultActions request() throws Exception {
+    return mockMvc.perform(post("/passkeys/reset").header("Authorization", session.bearer()));
+  }
+
+  private ResultActions cancel() throws Exception {
+    return mockMvc.perform(delete("/passkeys/reset").header("Authorization", session.bearer()));
+  }
+
+  private ResultActions complete() throws Exception {
+    return mockMvc.perform(
+        post("/passkeys/reset/complete").header("Authorization", session.bearer()));
+  }
+
+  private static void expectError(ResultActions result, int httpStatus, String code)
+      throws Exception {
+    result.andExpect(status().is(httpStatus)).andExpect(jsonPath("$.code").value(code));
+  }
+
+  private int passkeys() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM passkey_credentials WHERE user_id = ?",
+        Integer.class,
+        session.userId());
+  }
+
+  private String mandateStatus(long mandateId) {
+    return jdbc.queryForObject("SELECT status FROM mandates WHERE id = ?", String.class, mandateId);
+  }
+
+  private List<String> notices() {
+    return jdbc.queryForList(
+        "SELECT notification_type FROM notifications WHERE user_id = ? ORDER BY id",
+        String.class,
+        session.userId());
+  }
+
+  private List<String> closed() {
+    return jdbc.queryForList(
+        "SELECT status || '/' || coalesce(close_reason, 'null') FROM passkey_resets"
+            + " WHERE user_id = ? ORDER BY id",
+        String.class,
+        session.userId());
+  }
+
+  private long registerCard(String authKey) {
+    String customerKey = paymentMethodService.customerKey(session.userId());
+    return paymentMethodService
+        .register(session.userId(), new PaymentMethodReqDTO.Register(authKey, customerKey))
+        .paymentMethodId();
+  }
+
+  private long registerMandate(long cardId) throws Exception {
+    String options =
+        mockMvc
+            .perform(
+                post("/mandates/signing-options")
+                    .header("Authorization", session.bearer())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"paymentMethodId\":"
+                            + cardId
+                            + ",\"perPaymentLimit\":300000,\"monthlyLimit\":1000000"
+                            + ",\"allowFlight\":true,\"allowStay\":true,\"allowExperience\":false"
+                            + ",\"termType\":\"ONE_YEAR\",\"approvalMode\":\"PASSKEY_EVERY_PAYMENT\"}"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String registered =
+        mockMvc
+            .perform(
+                post("/mandates")
+                    .header("Authorization", session.bearer())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"signingRequestId\":\""
+                            + JsonPath.read(options, "$.result.signingRequestId")
+                            + "\",\"credential\":"
+                            + device.assertWith(options)
+                            + "}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return ((Number) JsonPath.read(registered, "$.result.mandateId")).longValue();
+  }
+
+  private static Path tempDir() {
+    try {
+      return Files.createTempDirectory("trupass-audit-");
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+}

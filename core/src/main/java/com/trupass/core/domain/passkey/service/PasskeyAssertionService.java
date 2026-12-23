@@ -5,6 +5,7 @@ import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyCredential;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.repository.PasskeyCredentialRepository;
+import com.trupass.core.domain.passkey.repository.PasskeyResetRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import org.jspecify.annotations.Nullable;
@@ -26,14 +27,17 @@ public class PasskeyAssertionService {
   private static final Logger log = LoggerFactory.getLogger(PasskeyAssertionService.class);
 
   private final PasskeyCredentialRepository passkeyCredentialRepository;
+  private final PasskeyResetRepository passkeyResetRepository;
   private final WebAuthnVerifier webAuthnVerifier;
   private final Clock clock;
 
   public PasskeyAssertionService(
       PasskeyCredentialRepository passkeyCredentialRepository,
+      PasskeyResetRepository passkeyResetRepository,
       WebAuthnVerifier webAuthnVerifier,
       Clock clock) {
     this.passkeyCredentialRepository = passkeyCredentialRepository;
+    this.passkeyResetRepository = passkeyResetRepository;
     this.webAuthnVerifier = webAuthnVerifier;
     this.clock = clock;
   }
@@ -100,6 +104,10 @@ public class PasskeyAssertionService {
     // 서명은 유효했다. 부르는 쪽에서 뒤에 거절하더라도 사용 기록은 남긴다.
     passkeyCredentialRepository.recordUse(
         passkey.getId(), result.signCount(), result.backedUp(), clock.instant());
+    // 패스키를 쓸 수 있으니 잃어버린 것이 아니다. 기다리던 초기화 요청이 있으면 취소한다.
+    if (passkeyResetRepository.cancelOpen(userId, "PASSKEY_USED", clock.instant()) > 0) {
+      log.warn("패스키를 사용해 초기화 요청을 취소했다. userId={}, passkeyId={}", userId, passkey.getId());
+    }
     return new Verified(passkey.getId(), assertionJson, passkey.getAttestedCredentialData());
   }
 }
