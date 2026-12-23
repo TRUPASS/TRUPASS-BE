@@ -41,6 +41,9 @@ class DocumentMailStore {
   static final int RESENDS_PER_DAY = 5;
   private static final int BATCH = 20;
 
+  /** 맡지 못한 메일을 미루는 시간. */
+  static final Duration POSTPONE = Duration.ofMinutes(10);
+
   private static final Set<MailReason> REMINDERS =
       EnumSet.of(MailReason.REMIND_WEEK, MailReason.REMIND_DAY);
 
@@ -140,6 +143,12 @@ class DocumentMailStore {
             mail.getUserId(),
             mail.getReason(),
             mail.getAttempts()));
+  }
+
+  /** 맡지 못한 메일을 뒤로 미룬다. 먼저 온 차례에 남아 있으면 뒤의 메일이 묶음에 들지 못한다. */
+  @Transactional
+  public void postpone(Long mailId) {
+    repository.postpone(mailId, clock.instant().plus(POSTPONE));
   }
 
   @Transactional

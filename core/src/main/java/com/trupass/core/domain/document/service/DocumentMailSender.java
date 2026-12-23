@@ -81,7 +81,13 @@ class DocumentMailSender {
     }
     try {
       for (Long mailId : store.due()) {
-        store.claim(mailId).ifPresent(this::send);
+        try {
+          store.claim(mailId).ifPresent(this::send);
+        } catch (RuntimeException e) {
+          // 읽지 못하는 메일(이전 버전이 모르는 종류 등) 하나가 나머지를 막지 않게 한다.
+          log.error("trip mail could not be handled, postponed: mail={}", mailId, e);
+          store.postpone(mailId);
+        }
       }
     } finally {
       sending.set(false);
