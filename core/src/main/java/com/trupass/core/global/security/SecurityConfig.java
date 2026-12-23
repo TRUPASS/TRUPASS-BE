@@ -24,6 +24,7 @@ public class SecurityConfig implements WebMvcConfigurer {
     "/auth/**",
     "/internal/**",
     "/webhooks/**",
+    "/terms",
     "/actuator/health",
     "/actuator/health/**",
     "/actuator/info",

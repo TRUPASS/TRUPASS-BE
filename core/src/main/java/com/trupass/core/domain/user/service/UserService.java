@@ -103,11 +103,9 @@ public class UserService {
     events.publishEvent(new UserWithdrawnEvent(userId));
   }
 
-  /** 약관마다 지금 판. 회원 정보 입력 · 재동의 화면에 쓴다. */
+  /** 약관마다 지금 판. 회원 정보 입력 · 재동의 화면과 푸터에 쓴다. */
   public List<UserResDTO.TermsInfo> currentTerms() {
-    return Arrays.stream(TermsType.values())
-        .map(type -> new UserResDTO.TermsInfo(type, type.isRequired(), type.currentVersion()))
-        .toList();
+    return Arrays.stream(TermsType.values()).map(UserResDTO.TermsInfo::from).toList();
   }
 
   /**

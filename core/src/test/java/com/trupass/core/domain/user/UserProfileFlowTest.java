@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -231,17 +232,39 @@ class UserProfileFlowTest {
   }
 
   @Test
-  void 약관마다_필수_여부와_지금_판을_준다() throws Exception {
-    String accessToken = accessToken("sub-terms-list");
-
+  void 로그인하지_않아도_약관마다_제목과_필수_여부와_지금_판을_준다() throws Exception {
     mockMvc
-        .perform(get("/terms").header("Authorization", "Bearer " + accessToken))
+        .perform(get("/terms"))
         .andExpect(status().isOk())
         .andExpect(
             jsonPath("$.result[*].type")
                 .value(contains("TERMS_OF_SERVICE", "PRIVACY_COLLECTION", "MARKETING")))
         .andExpect(jsonPath("$.result[*].required").value(contains(true, true, false)))
-        .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")));
+        .andExpect(
+            jsonPath("$.result[*].title")
+                .value(contains("Trupass 이용약관", "개인정보 수집 · 이용", "여행 혜택 · 알림 수신")))
+        .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")))
+        // 본문 페이지가 아직 없다. 칸은 빠지지 않고 null로 내려간다
+        .andExpect(
+            jsonPath("$.result[*].contentUrl")
+                .value(contains(nullValue(), nullValue(), nullValue())));
+  }
+
+  @Test
+  void 로그인한_회원도_약관을_조회하고_잘못된_토큰을_보내면_401이다() throws Exception {
+    mockMvc
+        .perform(get("/terms").header("Authorization", "Bearer " + accessToken("sub-terms-list")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.length()").value(3));
+    mockMvc
+        .perform(get("/terms").header("Authorization", "Bearer wrong-token"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401_1"));
+  }
+
+  @Test
+  void 약관을_열어도_내_정보는_로그인해야_본다() throws Exception {
+    mockMvc.perform(get("/users/me")).andExpect(status().isUnauthorized());
   }
 
   @Test

@@ -178,7 +178,7 @@ FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh to
 FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
-- 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
+- 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, `/terms`, health, Swagger. 나머지는 모두 로그인이 필요하다.
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
 - 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소). 패스키 재확인은 `TRUPASS_PASSKEY_RP_ID`(스킴 · 포트 · 경로 없는 호스트), `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(패스키를 받을 FE origin. CORS 허용 origin에도 있어야 하고 호스트가 RP ID와 같거나 그 하위여야 한다). 없으면 탈퇴 · 결제수단 변경 · 패스키 API가 `PASSKEY503_2`다.
@@ -264,7 +264,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - `user_agreements.version`은 회원이 동의한 판, `user_agreement_histories.version`은 그 줄에서 동의한 판(거둔 줄이면 거둔 동의의 판)이다(V20). V20 전에 받은 동의는 첫 판 `v1`로 채웠다.
 - `GET /users/me`(와 로그인 응답의 `user`)의 `agreements.outdated`는 지금 판이 아닌 판에 동의한 약관, `agreements.reconsentRequired`는 회원 정보 입력을 마친 회원의 필수 약관 중 하나라도 `outdated`면 true다. 선택 약관만 바뀌면 재동의를 강제하지 않는다.
 - 다시 동의하려면 `PUT /users/me/profile`로 그 약관을 true로 보낸다. 지금 판으로 바꾸고 동의 시각을 새로 남기며 이력에 한 줄을 더한다.
-- `GET /terms`(로그인 필요)는 약관마다 필수 여부와 지금 판을 준다.
+- `GET /terms`(로그인 없이 조회)는 약관마다 제목 · 필수 여부 · 지금 판 · 본문 주소(`contentUrl`)를 준다. 본문 페이지가 아직 없어 `contentUrl`은 모두 null이다. 페이지가 생기면 `TermsType`에 주소를 채운다.
 
 ### 회원 탈퇴 (`DELETE /users/me`)
 
