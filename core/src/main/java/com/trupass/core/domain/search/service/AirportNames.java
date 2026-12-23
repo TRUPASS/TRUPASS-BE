@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -50,6 +51,10 @@ public final class AirportNames {
           Map.entry("DAD", List.of("DAD")));
 
   private AirportNames() {}
+
+  static Set<String> codes() {
+    return NAMES.keySet();
+  }
 
   /** 공항의 한국어 이름(예: ICN → 인천). 모르는 공항이면 null. */
   public static @Nullable String nameOf(String airportCode) {
