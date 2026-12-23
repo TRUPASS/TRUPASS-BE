@@ -28,7 +28,8 @@ public record TrupassProperties(
     @DefaultValue Crypto crypto,
     @DefaultValue Passkey passkey,
     @DefaultValue Documents documents,
-    @DefaultValue Supplier supplier) {
+    @DefaultValue Supplier supplier,
+    @DefaultValue Ops ops) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -120,6 +121,19 @@ public record TrupassProperties(
       @DefaultValue("") String agentInternalApiKey,
       @DefaultValue("30s") Duration agentReadTimeout) {}
 
+  /**
+   * 운영 알림.
+   *
+   * @param webhookUrl Slack 수신 웹훅 주소. Discord면 끝에 {@code /slack}을 붙인다. 비어 있으면 알리지 않는다. 주소 자체가 비밀이라
+   *     로그에 남기지 않는다
+   */
+  public record Ops(@DefaultValue("") String webhookUrl) {
+    @Override
+    public String toString() {
+      return "Ops[webhookUrl=" + (webhookUrl.isBlank() ? "" : "***") + "]";
+    }
+  }
+
   /** 외부 HTTP 호출 공통 타임아웃. */
   public record Http(
       @DefaultValue("2s") Duration connectTimeout, @DefaultValue("5s") Duration readTimeout) {}
@@ -167,7 +181,8 @@ public record TrupassProperties(
   /**
    * 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일.
    *
-   * @param testNotice 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지 않는다
+   * @param testNotice 문서 · 메일 · 캘린더 파일 · 공유한 일정에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지
+   *     않는다
    * @param appUrl FE 주소(끝 슬래시 없이). 메일에 내 여행 링크를 넣는다. 비어 있으면 링크를 넣지 않는다
    */
   public record Documents(

@@ -144,4 +144,41 @@ public final class TripResDTO {
 
   @Schema(description = "결제 항목")
   public record TripPaymentItem(OfferCategory category, String title, long amount) {}
+
+  @Schema(description = "여행의 공유 상태")
+  public record TripShareStatus(
+      @Schema(description = "지금 열려 있는 링크. 만들지 않았거나 닫혔으면 null", nullable = true)
+          @Nullable TripShareLink link) {}
+
+  @Schema(description = "일정 공유 링크")
+  public record TripShareLink(
+      @Schema(description = "공유 화면 주소에 넣을 값. GET /shared-trips/{token} 으로 일정을 읽는다") String token,
+      @Schema(description = "이 날(한국 날짜)까지 열린다") LocalDate openUntil) {}
+
+  @Schema(description = "공유받은 일정. 여행자 이름 · 인원 · 예약번호 · 금액은 없다")
+  public record SharedTrip(
+      @Schema(description = "실제 항공권 · 숙소 예약이 아니면 true. 화면에 알려야 한다") boolean testBooking,
+      @Schema(example = "도쿄 3박 4일") String title,
+      @Schema(example = "도쿄") String destinationName,
+      LocalDate startDate,
+      LocalDate endDate,
+      int nights,
+      SharedFlight flight,
+      SharedStay stay,
+      @Schema(description = "날짜별 일정. 날짜 순") List<TripDay> schedule) {}
+
+  @Schema(description = "항공. 시각은 공항 현지 시각이다")
+  public record SharedFlight(
+      String airlineName,
+      TripFlightLeg outbound,
+      @Schema(description = "오는 편. 편도면 null", nullable = true) @Nullable TripFlightLeg inbound) {}
+
+  @Schema(description = "숙소")
+  public record SharedStay(
+      String hotelName,
+      @Schema(nullable = true) @Nullable String address,
+      @Schema(nullable = true) @Nullable Double latitude,
+      @Schema(nullable = true) @Nullable Double longitude,
+      LocalDate checkIn,
+      LocalDate checkOut) {}
 }

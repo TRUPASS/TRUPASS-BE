@@ -11,6 +11,8 @@ public enum DocumentErrorCode implements BaseErrorCode {
   CANCELLING(HttpStatus.CONFLICT, "DOCUMENT409_2", "취소하는 중이라 지금은 문서를 받을 수 없습니다."),
   /** 취소한 여행의 확정서를 달라고 했다. */
   CANCELLED(HttpStatus.CONFLICT, "DOCUMENT409_3", "취소한 여행은 결제 영수증만 받을 수 있습니다."),
+  /** 출발 전 안내 메일을 보내지 못한 채 출발했다. API 응답으로는 나가지 않는다. */
+  REMINDER_TOO_LATE(HttpStatus.CONFLICT, "DOCUMENT409_4", "이미 출발한 여행입니다."),
   RESEND_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "DOCUMENT429_1", "메일은 하루에 5번까지 다시 보낼 수 있습니다."),
   /** 발송 서비스가 이 메일을 거절했다. 다시 보내도 같다. */
   MAIL_REJECTED(HttpStatus.BAD_GATEWAY, "DOCUMENT502_1", "메일 발송이 거절됐습니다."),

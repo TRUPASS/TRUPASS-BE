@@ -12,6 +12,10 @@ public enum NotificationType {
   BOOKING_CANCELLED,
   /** 판매자가 취소를 거절해 예약이 그대로다. */
   CANCELLATION_REJECTED,
+  /** 여행이 일주일 안으로 다가왔다. */
+  DEPARTURE_SOON,
+  /** 내일 떠난다. */
+  DEPARTURE_TOMORROW,
   /** 패스키 초기화를 요청했다. 본인이 아니면 취소해야 한다. */
   PASSKEY_RESET_REQUESTED,
   /** 패스키를 초기화했다. */

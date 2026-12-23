@@ -117,5 +117,7 @@ jobs:
             docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
             # Caddyfile은 바인드 마운트라 컨테이너가 그대로면 바뀐 설정을 다시 읽어야 한다.
             docker compose -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+            # 백업 스크립트도 바인드 마운트라, 계속 떠 있는 컨테이너는 다시 띄워야 바뀐 스크립트를 쓴다.
+            docker compose -f docker-compose.prod.yml restart db-backup
             docker compose -f docker-compose.prod.yml ps
             docker image prune -f

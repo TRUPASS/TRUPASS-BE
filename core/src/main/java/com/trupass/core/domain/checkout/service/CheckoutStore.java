@@ -415,6 +415,12 @@ class CheckoutStore {
     return travelerRepository.findByCheckoutIdOrderBySeqAsc(checkoutId);
   }
 
+  /** 주문한 여행의 복사본. V25 전에 만든 주문은 없다. */
+  @Transactional(readOnly = true)
+  Optional<CheckoutTrip> trip(Long checkoutId) {
+    return tripRepository.findById(checkoutId);
+  }
+
   /** 탈퇴한 회원의 끝난 주문에서 여권 정보를 지운다. 탈퇴 트랜잭션 안에서 돈다. */
   @Transactional
   void clearPassports(Long userId) {
@@ -848,6 +854,16 @@ class CheckoutStore {
   @Transactional(readOnly = true)
   List<Long> resumable(Instant now) {
     return checkoutRepository.findResumable(RUNNING, now, paymentChargeService.provider());
+  }
+
+  /**
+   * 승인 기한이 {@code before}보다 앞선 초안을 많아야 {@code limit}개 지운다. 항목 · 단계 · 여행자 · 여행도 함께 지워진다.
+   *
+   * @return 지운 초안 수
+   */
+  @Transactional
+  int purgeDrafts(Instant before, int limit) {
+    return checkoutRepository.deleteExpiredDrafts(before, limit);
   }
 
   /** 진행 중인데 지금 설정한 결제사가 아니라 이어 갈 수 없는 주문 수. */

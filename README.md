@@ -407,12 +407,13 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - **1단계:** EC2 한 대 + `infra/docker-compose.prod.yml` + Caddy 자동 TLS(`infra/caddy/Caddyfile`). 이미지는 main 머지 시 `ghcr.io/trupass/trupass-{core,mock-merchant,agent}`로 push된다. FE는 Vercel.
 - 운영 주소: API `https://api.trupass.online`(EC2, Caddy), FE `https://www.trupass.online`(Vercel).
 - main에 머지되면 `docker-publish.yml`이 이미지를 push한 뒤 `deploy` job이 EC2에 SSH로 접속해 `infra/` 파일을 맞추고 `docker compose pull` → `up -d --wait`로 배포한다.
+  - core가 다시 뜨는 40초쯤 동안 조회(GET)는 Caddy가 최대 60초 기다렸다가 보낸다. 결제 승인 같은 쓰기는 바로 502로 끝난다. 사용자가 떠난 뒤에 실행되지 않게 하려는 것이다.
   - repository secrets: `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`(배포 전용 키)
   - 서버에 미리 해 둘 것: `/opt/trupass/.env`(`.env.example`의 운영 키 포함), `docker login ghcr.io`(`read:packages` PAT)
 - **패스키 재확인(#56)을 머지하기 전에:** main에 머지하면 바로 운영에 올라가고 자동 롤백은 없다. 설정이 없어도 서버는 뜨지만 탈퇴 · 결제수단 등록 · 삭제 · 패스키 API가 `PASSKEY503_2`로 닫힌다(로그인 · 검색은 그대로다).
   1. 운영 서버 `/opt/trupass/.env`에 `TRUPASS_PASSKEY_RP_ID`(예: `trupass.online`)와 `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(예: `https://www.trupass.online`)를 넣는다. RP ID는 한 번 정하면 바꾸기 어렵다. 바꾸면 등록된 패스키를 모두 쓸 수 없게 된다.
   2. `TRUPASS_PASSKEY_ALLOWED_ORIGINS`의 각 origin이 `TRUPASS_CORS_ALLOWED_ORIGINS`에도 그대로 있는지, 호스트가 RP ID와 같거나 그 하위인지 확인한다.
-  3. `infra/caddy/Caddyfile`(액세스 로그에서 `X-Step-Up-Token` 헤더를 지운다)은 `deploy` job이 서버에 복사하고 `caddy reload`까지 한다. 손으로 배포할 때는 이 파일도 함께 반영한다.
+  3. `infra/caddy/Caddyfile`(로그에서 `X-Step-Up-Token` 헤더와 일정 공유 링크의 token을 지운다)은 `deploy` job이 서버에 복사하고 `caddy reload`까지 한다. 손으로 배포할 때는 이 파일도 함께 반영한다.
   4. 배포 뒤 core 로그에 `패스키 설정 확인` INFO 한 줄이 있고 패스키 설정 ERROR가 없는지 본다.
 - **결제 권한 등록(#68)을 머지하기 전에:** 감사 보관소 볼륨(`audit-data`)이 이미 있으면 root 소유라 core(`ubuntu`)가 쓰지 못하고 결제 권한 등록이 `MANDATE500_1`로 실패한다. 새 이미지는 마운트 지점을 `ubuntu` 소유로 만들지만, 이미 만들어진 볼륨에는 적용되지 않는다. 서버(`/opt/trupass`)와 로컬에서 한 번 소유권을 바꾼다.
   - 운영: `docker compose -f docker-compose.prod.yml run --rm --no-deps --user root --entrypoint chown core -R ubuntu:ubuntu /app/data/audit`
@@ -444,6 +445,16 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
   - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
   - 탈퇴한 회원의 카드 지우기(V31) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴를 `payment_customers`에 적지 않는다. 다시 올린 뒤 `UPDATE payment_customers c SET withdrawn_at = u.withdrawn_at FROM users u WHERE u.id = c.user_id AND u.withdrawn_at IS NOT NULL AND c.withdrawn_at IS NULL;`을 한 번 실행한다. 그러면 1분마다 도는 작업의 대상에 들어가 한 번에 20장씩 지운다(주문이 쓰는 카드는 주문이 끝난 뒤에, 결제사가 실패한 카드는 나중에 다시). 이전 이미지는 V31이 비운 카드 행을 읽어도 문제가 없다(삭제한 카드라 쓰지 않는다).
+  - 출발 전 안내(V34) 이전 이미지로 되돌릴 때: 이전 이미지는 새 알림 · 메일 종류를 읽지 못한다. 그대로 두면 안내를 받은 회원의 알림 목록이 500이 되고, 보내지 못한 안내 메일이 하나라도 있으면 예약 확정 메일까지 모두 멈춘다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 아래를 실행한 뒤 이전 이미지를 띄운다. 이미 보낸 안내는 `trip_reminders`에 남아 있어, 다시 올려도 두 번 가지 않는다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    DELETE FROM notifications WHERE notification_type IN ('DEPARTURE_SOON', 'DEPARTURE_TOMORROW');
+    DELETE FROM document_mails WHERE reason IN ('REMIND_WEEK', 'REMIND_DAY');
+    SQL
+    ```
+
+  - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
 
 ## DB 백업과 복구
 
@@ -459,6 +470,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - 파일에는 회원 · 여행자 정보가 들어 있다. root만 읽을 수 있게 만든다. 여권 · 결제 토큰은 암호문 그대로라, 복구하려면 같은 `TRUPASS_ENCRYPTION_KEY`가 있어야 한다. 키는 백업과 다른 곳에 따로 보관한다.
 - **탈퇴한 회원의 정보도 백업이 지워질 때까지 남는다(하루 백업은 약 7일, 배포 전 백업은 배포 7번 동안).** 개인정보 처리방침에 이 기간을 적는다.
 - **같은 디스크에 있어서 서버나 디스크를 통째로 잃으면 함께 사라진다.** AWS 콘솔에서 EC2의 EBS 볼륨에 매일 스냅샷(Data Lifecycle Manager)을 걸어 두면 막을 수 있다. 아직 하지 않았다.
+- 하루 백업이 26시간 넘게 성공하지 못했거나 백업 컨테이너가 멈추면 팀 메신저로 알린다. `TRUPASS_OPS_WEBHOOK_URL`을 넣어야 켜진다. 서버가 통째로 멈추면 알리지 못한다.
 - 손으로 백업(서버에서): `cd /opt/trupass && docker compose -f docker-compose.prod.yml run --rm --no-deps db-backup once manual`
 
 **복구(서버에서).** 백업한 뒤에 생긴 가입 · 주문은 사라진다. 결제사와 판매자에는 남아 있으므로, 그 사이 끝난 주문이 있는지 먼저 확인한다. `pg-restore.sh`는 옆에 새 DB를 만들어 넣은 뒤 이름을 한 번에 바꾸므로, 중간에 실패하면 지금 DB가 그대로 남는다.
@@ -485,7 +497,8 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
    ```
 5. 서비스가 정상인 것을 확인한 뒤 `<DB 이름>_before_restore` DB를 지운다. 남아 있으면 다음 복구가 시작되지 않는다.
 
-- 백업한 뒤에 한 탈퇴와 결제 권한 해지는 다시 적용하고, 모든 로그인을 끊는다(다시 로그인해야 한다). 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
+- 백업한 뒤에 한 탈퇴 · 결제 권한 해지 · 일정 공유 끊기는 다시 적용한다. 모든 로그인을 끊고(다시 로그인해야 한다), 열려 있던 패스키 초기화 요청도 모두 닫는다(다시 요청해야 한다). 탈퇴하지 않은 회원이 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
+- 탈퇴할 때 지우는 표를 새로 만들면 `pg-restore.sh`에도 넣는다.
 - 백업한 뒤에 가입한 회원의 번호는 다시 쓰지 않는다. 그 사람은 다시 로그인하면 새로 가입한다.
 
 ## CI

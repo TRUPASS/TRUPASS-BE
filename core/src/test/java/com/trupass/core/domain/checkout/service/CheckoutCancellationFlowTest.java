@@ -467,6 +467,7 @@ class CheckoutCancellationFlowTest {
             902L,
             "TYO",
             "도쿄",
+            false,
             2,
             1,
             "대한항공",

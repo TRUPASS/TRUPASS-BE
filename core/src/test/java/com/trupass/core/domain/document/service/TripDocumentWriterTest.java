@@ -154,6 +154,7 @@ class TripDocumentWriterTest {
             2L,
             "TYO",
             "도쿄",
+            false,
             3,
             2,
             "대한항공",

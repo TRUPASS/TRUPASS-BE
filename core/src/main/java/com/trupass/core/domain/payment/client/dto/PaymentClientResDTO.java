@@ -16,6 +16,16 @@ public final class PaymentClientResDTO {
   public record Cancellation(
       String paymentId, Money cancelledAmount, Money remainingAmount, Instant cancelledAt) {}
 
+  /**
+   * 거래(승인 또는 취소) 하나가 속한 결제. 금액은 {@code totals}로 읽는다.
+   *
+   * @param checkoutId 승인할 때 보낸 주문번호
+   */
+  public record Transaction(String paymentId, String checkoutId) {}
+
+  /** 결제 하나에서 지금까지 승인된 금액과 취소된 금액. 승인되지 않은 결제면 둘 다 0이다. */
+  public record PaymentTotals(String paymentId, String checkoutId, Money paid, Money cancelled) {}
+
   public enum WebhookEventType {
     APPROVED,
     CANCELLED,

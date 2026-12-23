@@ -32,4 +32,5 @@ Trupass 백엔드는 성격이 다른 두 가지 일을 한다.
 - core ↔ agent 계약은 core의 OpenAPI(`/v3/api-docs`)와 agent의 Pydantic 스키마(camelCase JSON)로 맞춘다.
 - 버전 고정 중 생긴 예외(2026-11-10):
   - AP2 SDK(커밋 `e1ea56d`)가 `pydantic==2.12.5`, `pytest==9.0.2`를 정확히 고정하고 있다. 그래서 최신(2.14.3 / 9.2.0) 대신 이 버전을 따른다.
+    - 2026-12-23: AP2 SDK가 고정한 `cryptography==46.0.5`, `jwcrypto==1.5.6`, `pytest==9.0.2`에 알려진 취약점이 있다. 이 셋은 `agent/pyproject.toml`의 `override-dependencies`로 고쳐진 버전을 쓴다. `pydantic`은 그대로 따른다.
   - `google-adk==2.14.0`이 `google-genai<3`을 요구한다. 그래서 `google-genai`는 3.0.0이 아니라 2.x 최신인 2.34.0으로 고정한다.

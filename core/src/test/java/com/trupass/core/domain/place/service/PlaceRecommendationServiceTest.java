@@ -580,6 +580,7 @@ class PlaceRecommendationServiceTest {
         null,
         null,
         null,
+        null,
         null);
   }
 }
