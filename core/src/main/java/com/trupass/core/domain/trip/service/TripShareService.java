@@ -20,7 +20,6 @@ import java.time.ZoneId;
 import java.util.Base64;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -114,7 +113,7 @@ public class TripShareService {
 
   /** 탈퇴하면 그 회원이 만든 링크를 모두 끊는다. */
   @EventListener
-  @Transactional(propagation = Propagation.MANDATORY)
+  @Transactional
   public void onUserWithdrawn(UserWithdrawnEvent event) {
     repository.deleteAllByUserId(event.userId());
   }
