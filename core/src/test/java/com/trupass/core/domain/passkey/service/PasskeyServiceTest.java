@@ -72,7 +72,8 @@ class PasskeyServiceTest {
             defaults.recentLoginWindow(),
             defaults.loginTokenMaxAge(),
             defaults.deleteApprovalMinAge(),
-            defaults.maxPerUser());
+            defaults.maxPerUser(),
+            defaults.reset());
 
     assertThatThrownBy(() -> service(notConfigured).authenticationOptions(7L, new byte[32]))
         .isInstanceOf(GeneralException.class)

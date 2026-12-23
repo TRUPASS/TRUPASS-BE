@@ -405,10 +405,10 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
   - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
   - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
-- **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
-  1. 본인인지 확인한다. 방법은 아직 정하지 않았다(예: 가입한 Google 계정 메일로 온 요청만 받고 며칠 유예를 둔다). 느슨하면 이 절차가 계정 탈취 경로가 된다.
-  2. `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`
-  3. 사용자가 다시 로그인해 10분 안에 첫 패스키를 등록한다.
+- **패스키를 모두 잃은 사용자의 초기화:** 사용자가 화면에서 직접 한다(`/passkeys/reset`). 요청하면 메일과 알림으로 알리고 72시간을 기다린 뒤 초기화한다. 카드와 결제 권한도 함께 없앤다. 자세한 내용은 `docs/architecture.md`의 "패스키 초기화".
+  - **메일이 실제로 나가는 서버(`TRUPASS_CLIENTS_MAIL=ses`)에서만 열린다.** `mock`이면 주인이 요청을 알 길이 없어 `PASSKEY503_3`으로 닫혀 있고, 화면에도 버튼이 나오지 않는다.
+  - 처리 기록은 `passkey_resets`에 남는다. 누가 언제 요청했고 왜 닫혔는지 볼 수 있다.
+  - 메일을 켜기 전이라 손으로 해야 하면, 가입한 Google 계정 메일로 온 요청인지 확인하고 며칠 기다린 뒤 한다. 카드와 결제 권한을 남긴 채 패스키만 지우면, Google 계정을 빼앗은 사람이 새 패스키로 그 카드를 쓸 수 있다. 결제 권한을 먼저 폐기하고 카드를 지운 다음 `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`를 실행한다.
 - 수동 배포·롤백(EC2에서): `cd /opt/trupass && IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`
   - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 위 수동 배포 명령으로 이전 이미지를 띄운다(`IMAGE_TAG=sha-<이전 커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`). 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다. Google 좌표 캐시를 넣기 전 이미지는 `google_places` 행을 저장도 정리도 하지 않아 30일이 지나도 남으므로, 그런 이미지로 되돌릴 때는 core를 멈춘 같은 때에 `DELETE FROM search_provider_responses WHERE provider='google_places';`도 실행한다.
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.

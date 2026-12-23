@@ -489,6 +489,24 @@ public record TrupassProperties(
   }
 
   /**
+   * 패스키 초기화.
+   *
+   * @param waitTime 요청한 뒤 초기화할 수 있을 때까지 기다리는 시간. 주인이 메일 · 알림을 보고 취소할 시간이다
+   * @param window 기다린 뒤 초기화를 끝낼 수 있는 기간. 지나면 다시 요청해야 한다
+   * @param mailRequired true면 메일이 실제로 나갈 때(clients.mail=ses)만 초기화를 연다. local 프로필에서만 끈다
+   */
+  public record PasskeyReset(
+      @DefaultValue("72h") Duration waitTime,
+      @DefaultValue("7d") Duration window,
+      @DefaultValue("true") boolean mailRequired) {
+
+    public PasskeyReset {
+      Passkey.requirePositive(waitTime, "trupass.passkey.reset.wait-time");
+      Passkey.requirePositive(window, "trupass.passkey.reset.window");
+    }
+  }
+
+  /**
    * 패스키(WebAuthn) 재확인. {@code rpId} · {@code allowedOrigins}가 맞는지는 여기서 보지 않는다. 비어 있어도 애플리케이션은 떠야
    * 하고, 대신 {@link PasskeyRelyingParty}가 패스키 기능과 민감 동작을 닫는다.
    *
@@ -501,6 +519,7 @@ public record TrupassProperties(
    * @param loginTokenMaxAge 로그인에 쓴 Google ID 토큰의 발급 시각이 이보다 오래됐으면 "검증된 최근 로그인"으로 치지 않는다
    * @param deleteApprovalMinAge 나중에 등록한 패스키가 먼저 등록한 패스키의 삭제를 승인하려면 등록 뒤 이만큼 지나야 한다. 0이면 제약이 없다
    * @param maxPerUser 한 사용자가 등록할 수 있는 패스키 수
+   * @param reset 패스키를 모두 잃은 사용자의 초기화
    */
   public record Passkey(
       @DefaultValue("localhost") String rpId,
@@ -511,7 +530,8 @@ public record TrupassProperties(
       @DefaultValue("10m") Duration recentLoginWindow,
       @DefaultValue("5m") Duration loginTokenMaxAge,
       @DefaultValue("72h") Duration deleteApprovalMinAge,
-      @DefaultValue("10") int maxPerUser) {
+      @DefaultValue("10") int maxPerUser,
+      @DefaultValue PasskeyReset reset) {
 
     public Passkey {
       requirePositive(challengeTtl, "trupass.passkey.challenge-ttl");

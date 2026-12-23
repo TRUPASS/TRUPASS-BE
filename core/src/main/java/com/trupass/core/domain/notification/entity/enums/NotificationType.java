@@ -11,5 +11,9 @@ public enum NotificationType {
   /** 예약을 취소했고 환불까지 끝났다. */
   BOOKING_CANCELLED,
   /** 판매자가 취소를 거절해 예약이 그대로다. */
-  CANCELLATION_REJECTED
+  CANCELLATION_REJECTED,
+  /** 패스키 초기화를 요청했다. 본인이 아니면 취소해야 한다. */
+  PASSKEY_RESET_REQUESTED,
+  /** 패스키를 초기화했다. */
+  PASSKEY_RESET_COMPLETED
 }

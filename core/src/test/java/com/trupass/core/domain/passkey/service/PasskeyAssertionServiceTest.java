@@ -16,6 +16,7 @@ import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyCredential;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.repository.PasskeyCredentialRepository;
+import com.trupass.core.domain.passkey.repository.PasskeyResetRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.support.MutableClock;
 import java.time.Instant;
@@ -32,7 +33,8 @@ class PasskeyAssertionServiceTest {
   private final PasskeyCredentialRepository repository = mock(PasskeyCredentialRepository.class);
   private final WebAuthnVerifier verifier = mock(WebAuthnVerifier.class);
   private final PasskeyAssertionService service =
-      new PasskeyAssertionService(repository, verifier, new MutableClock(NOW));
+      new PasskeyAssertionService(
+          repository, mock(PasskeyResetRepository.class), verifier, new MutableClock(NOW));
 
   @Test
   void 내_패스키로_한_서명이면_패스키_ID를_주고_사용_기록을_남긴다() {

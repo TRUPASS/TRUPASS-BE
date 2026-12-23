@@ -5,6 +5,7 @@ import com.trupass.core.domain.notification.dto.NotificationResDTO;
 import com.trupass.core.domain.notification.entity.Notification;
 import com.trupass.core.domain.notification.entity.enums.NotificationType;
 import com.trupass.core.domain.notification.repository.NotificationRepository;
+import com.trupass.core.domain.passkey.event.PasskeyResetNoticeEvent;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import java.time.Clock;
 import java.util.List;
@@ -36,6 +37,22 @@ public class NotificationService {
             type(event.notice()),
             event.checkoutId(),
             event.orderName(),
+            clock.instant()));
+  }
+
+  /** 패스키 초기화 요청 · 완료를 적는 트랜잭션에 알림을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onPasskeyReset(PasskeyResetNoticeEvent event) {
+    repository.save(
+        new Notification(
+            event.userId(),
+            switch (event.stage()) {
+              case REQUESTED -> NotificationType.PASSKEY_RESET_REQUESTED;
+              case COMPLETED -> NotificationType.PASSKEY_RESET_COMPLETED;
+            },
+            null,
+            "패스키 초기화",
             clock.instant()));
   }
 

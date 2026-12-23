@@ -28,8 +28,9 @@ public class Notification {
   @Column(name = "notification_type", nullable = false, length = 32)
   private NotificationType type;
 
-  @Column(name = "checkout_id", nullable = false)
-  private Long checkoutId;
+  /** 주문 알림이 아니면 null이다. */
+  @Column(name = "checkout_id")
+  private @Nullable Long checkoutId;
 
   @Column(nullable = false, length = 100)
   private String subject;
@@ -43,7 +44,11 @@ public class Notification {
   protected Notification() {}
 
   public Notification(
-      Long userId, NotificationType type, Long checkoutId, String subject, Instant createdAt) {
+      Long userId,
+      NotificationType type,
+      @Nullable Long checkoutId,
+      String subject,
+      Instant createdAt) {
     this.userId = userId;
     this.type = type;
     this.checkoutId = checkoutId;
@@ -63,7 +68,7 @@ public class Notification {
     return type;
   }
 
-  public Long getCheckoutId() {
+  public @Nullable Long getCheckoutId() {
     return checkoutId;
   }
 
