@@ -89,6 +89,7 @@ core/src/main/java/com/trupass/core/
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
 │   ├── reconciliation/ 결제사 기록과 원장을 하루 단위로 맞춰 보기
 │   ├── document/    여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일
+│   ├── ops/         운영 알림: 확인이 필요한 일을 팀 메신저로 보내기
 │   ├── user/        사용자 (Google 계정으로 가입)
 │   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
 │   └── auth/        Google 로그인, access/refresh token 발급
@@ -143,6 +144,7 @@ payment/
 | `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 브라우저 푸시 |
 | `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
+| `ops` | `OpsAlerter`(확인이 필요한 일 알리기), `OpsIssueSource`(checkout · reconciliation · document가 구현), `OpsAlertStore`, `OpsAlert`(V35), `OpsAlertClient` → `WebhookOpsAlertClient` / `DisabledOpsAlertClient` | 배포 · 백업 실패 알림 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
 | `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제, 주문용 `snapshots`), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | |
@@ -662,6 +664,16 @@ ORDER BY d.found_at;
 - 종류(`type`)와 주문 이름(`subject`)만 준다. 문장과 이동할 곳은 화면이 정한다.
 - 목록을 읽는 것만으로는 읽음이 되지 않는다. 화면이 보여 준 가장 최근 알림까지 `POST /notifications/read`로 알린다. 그사이 새로 온 알림은 읽지 않은 채 남는다.
 - 실시간으로 밀어 주지 않는다. 화면이 옮겨질 때 읽지 않은 수를 다시 읽는다. 탈퇴하면 모두 지운다.
+
+### 운영 알림 (`ops`)
+
+사람이 확인해야 하는 일을 5분마다(`trupass.ops.alert-interval`) 찾아 팀 메신저로 보낸다. `TRUPASS_OPS_WEBHOOK_URL`에 Slack 수신 웹훅 주소를 넣으면 켜진다. Discord면 웹훅 주소 끝에 `/slack`을 붙인다. 비어 있으면 보내지 않는다.
+
+- **알리는 일:** 자동으로 되돌리지 못해 멈춘 주문(`NEEDS_MANUAL_REVIEW`), 1시간 넘게 끝나지 않는 주문, 결제사와 원장이 다른 주문(`payment_differences`. 취소하는 중이면 잠깐 다를 수 있어 한 번 더 봐도 다른 것만), 끝내 보내지 못한 메일. 취소 · 탈퇴처럼 보내지 않기로 한 메일은 뺀다.
+- 도메인마다 `OpsIssueSource`로 열려 있는 일을 준다. `ops`는 다른 도메인을 모른다.
+- 새로 생긴 일만 한 글로 묶어 보낸다. 보낸 다음에 `ops_alerts`(V35)에 적으므로, 보내지 못하면 다음 차례에 다시 보내고 드물게 두 번 갈 수 있다. 풀렸다가 다시 생긴 일은 다시 알린다.
+- 주문번호 · 오류 코드 · 금액만 보낸다. 이름 · 이메일 · 카드 정보는 넣지 않는다.
+- 웹훅 주소는 비밀이다. 호출 로그를 남기는 공통 HTTP 클라이언트를 쓰지 않고, 실패해도 상태 코드나 예외 종류만 남긴다.
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

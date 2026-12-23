@@ -2,6 +2,7 @@ package com.trupass.core.domain.document.repository;
 
 import com.trupass.core.domain.document.entity.DocumentMail;
 import com.trupass.core.domain.document.entity.enums.MailReason;
+import com.trupass.core.domain.document.entity.enums.MailStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -43,6 +44,10 @@ public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long
           + " where m.status = com.trupass.core.domain.document.entity.enums.MailStatus.PENDING"
           + " and m.nextAttemptAt <= :now order by m.nextAttemptAt, m.id")
   List<Long> findDue(@Param("now") Instant now, Limit limit);
+
+  /** 그 상태의 메일 중 그 오류가 아닌 것을 최근 것부터(운영 알림). */
+  List<DocumentMail> findByStatusAndErrorCodeNotInOrderByIdDesc(
+      MailStatus status, Collection<String> errorCodes, Limit limit);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select m from DocumentMail m where m.id = :id")
