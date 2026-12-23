@@ -212,7 +212,7 @@ public class TripService {
         .orElse(null);
   }
 
-  private static TripResDTO.TripFlightLeg leg(CheckoutTrip.Leg leg) {
+  static TripResDTO.TripFlightLeg leg(CheckoutTrip.Leg leg) {
     return new TripResDTO.TripFlightLeg(
         leg.flightNo(),
         leg.origin(),
