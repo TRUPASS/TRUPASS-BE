@@ -139,6 +139,12 @@ TRUPASS_CHECKOUT_LEASE=7m               # 예약 응답을 오래 기다린다. 
 - Duffel 항공권은 15~30분이면 만료된다. 지나면 `MERCHANT404_1`이고 다시 검색해야 한다.
 - 처음 켤 때 확인할 것: Duffel 테스트 잔액이 있는지, LiteAPI 계정에 결제 카드가 등록돼 있는지, 예약 하나를 끝까지 만들고 취소해 두 공급사 화면의 금액과 원장이 맞는지.
 
+켜기 전에 공급사 연동만 따로 확인한다. 검색 → 예약 → 다시 부르기 → 취소를 실제로 보낸다. 위 값을 `.env`에 넣고 레포 루트에서 실행한다(한쪽만 보려면 `DUFFEL_LIVE`나 `LITEAPI_LIVE` 하나만 넣는다).
+
+```bash
+(set -o pipefail; set -a; source .env; set +a; DUFFEL_LIVE=1 LITEAPI_LIVE=1 ./gradlew :core:test --tests '*SupplierBookingLiveTest*' -i | grep -E '\[(duffel|liteapi)-live\]|FAILED'); rc=$?; echo "exit=$rc"; (exit "$rc")
+```
+
 ### 구조와 규칙
 
 `core`는 기능(도메인)별 폴더(`trip`, `merchant`, `checkout`, `payment`, `mandate`, `ledger`) 안을 `controller / service / repository / entity / dto / exception / client`로 나눈다.
@@ -211,7 +217,7 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 
 ## 토스 자동결제 테스트 (FE 없이)
 
-`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
+`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 일부 취소 · 나머지 취소 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
 
 ## 감사 보관소 S3 (운영)
 
@@ -322,6 +328,12 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
        }
      ]
    }
+   ```
+
+   서버에 켜기 전에 도메인과 권한이 맞는지 내 컴퓨터에서 한 통을 보내 본다. 프로필 · 보내는 주소 · 받을 주소를 바꿔 넣는다.
+
+   ```bash
+   (set -o pipefail; AWS_PROFILE=<프로필> TRUPASS_SES_LIVE_FROM='Trupass <no-reply@trupass.online>' TRUPASS_SES_LIVE_TO=<받을 주소> ./gradlew :core:test --tests '*SesMailClientLiveTest*' -i | grep -E '\[ses-live\]|FAILED'); rc=$?; echo "exit=$rc"; (exit "$rc")
    ```
 
 4. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_MAIL=ses`, `TRUPASS_DOCUMENTS_MAIL_FROM="Trupass <no-reply@trupass.online>"`, `TRUPASS_DOCUMENTS_APP_URL=https://www.trupass.online`을 넣고 core를 다시 만든다. 보내는 주소가 비어 있으면 core가 뜨지 않는다.
