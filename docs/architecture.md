@@ -135,7 +135,7 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
@@ -584,7 +584,7 @@ ORDER BY d.found_at;
    - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`.
 3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태와 항목 이름 · 금액 `items`).
    - 승인 전(`DRAFT`)이면 `draft`에 `POST /checkouts` 응답과 같은 초안을 준다(`CheckoutDraftService.restore`). 승인 화면을 새로고침해도 이어진다. 저장한 값(`checkouts` · `checkout_items` · `checkout_travelers` · `checkout_trips`)으로만 만들고 판매자 견적 · 검색 · 한도를 다시 보지 않는다. 만료됐거나 결제 권한이 바뀐 초안도 조회되고, 승인할 때 거절한다.
-   - 여권 만료 알림을 처음과 같게 계산하려고 국내 여행인지(`checkout_trips.domestic`, V32)를 초안을 만들 때 적어 둔다.
+   - 여권 만료 알림을 처음과 같게 계산하려고 국내 여행인지(`checkout_trips.domestic`, V36)를 초안을 만들 때 적어 둔다.
 
 ### 예약 취소와 환불 (`checkout`)
 
@@ -623,6 +623,13 @@ ORDER BY d.found_at;
 - V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
 
 **캘린더 파일:** `GET /trips/{tripId}/calendar`가 가는 편 · 오는 편과 숙소(종일)를 iCalendar로 준다. 확정된 여행만 준다(`TRIP409_1`). 공급사가 준 공항 현지 시각을 공항 시간대(`AirportZones`)로 UTC로 바꿔 적고, 출발 공항의 시간대를 모르면 현지 시각 그대로 적는다. 캘린더는 함께 보는 일이 많아 예약번호 · 이름 · 금액은 넣지 않고, 테스트 예약이면 제목과 설명에 적는다(`trupass.documents.test-notice`). UID는 여행마다 같다. 다시 담을 때 일정이 바뀌는지 하나 더 생기는지는 캘린더 앱에 달렸다.
+
+**일정 공유 링크:** `POST /trips/{tripId}/share`가 만든 token으로, 링크를 아는 사람은 로그인하지 않고 `GET /shared-trips/{token}`에서 일정을 본다.
+
+- 항공편 · 숙소 · 날짜만 준다. 여행자 이름 · 인원 · 예약번호 · 금액 · 카드는 주지 않는다. 테스트 예약이면 `testBooking`이 true다(`trupass.documents.test-notice`).
+- 여행마다 링크는 하나다(`trip_shares`, V37). 다시 만들기를 눌러도 같은 token이라 먼저 보낸 링크가 살아 있다. `DELETE`로 끊으면 바로 닫히고, 다시 만들면 token이 바뀐다.
+- 여행이 끝나고 7일 뒤까지 열린다. 취소했거나 취소하는 중이거나 확인 중인 여행은 열리지 않고, 탈퇴하면 모두 끊는다. 없는 링크와 닫힌 링크는 모두 `TRIP404_2`다.
+- token은 256비트 난수다. 해시하지 않고 둔다. 이 DB를 읽을 수 있으면 token 없이도 일정을 볼 수 있고, 주인에게 같은 링크를 다시 보여 줘야 한다.
 
 **출발 전 안내:** `DepartureReminder`가 10분마다(`trupass.trip.reminder-interval`) 곧 떠나는 여행을 찾아 출발 일주일 전과 하루 전에 한 번씩 알린다.
 

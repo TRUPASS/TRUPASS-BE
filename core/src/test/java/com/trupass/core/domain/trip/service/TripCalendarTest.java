@@ -149,6 +149,7 @@ class TripCalendarTest {
         2L,
         "BKK",
         "방콕",
+        false,
         3,
         2,
         "대한항공",
