@@ -1,6 +1,7 @@
 package com.trupass.core.domain.payment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.clearInvocations;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
+import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.support.ClockOverride;
@@ -22,6 +24,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +39,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -65,6 +73,7 @@ class WithdrawnCardEraserFlowTest {
   @Autowired UserService userService;
   @Autowired MutableClock clock;
   @Autowired JdbcTemplate jdbc;
+  @Autowired TransactionTemplate transaction;
   @Autowired DataSource dataSource;
 
   @MockitoSpyBean PaymentClient paymentClient;
@@ -217,6 +226,43 @@ class WithdrawnCardEraserFlowTest {
     eraser.eraseDue();
 
     assertErased(late);
+  }
+
+  @Test
+  void 탈퇴한_회원에게는_고객_키를_새로_만들지_않는다() {
+    long user = newUser();
+    userService.withdraw(user);
+
+    assertThatThrownBy(() -> paymentMethodService.customerKey(user))
+        .hasMessage(UserErrorCode.WITHDRAWN_USER.getMessage());
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM payment_customers WHERE user_id = ?", Integer.class, user))
+        .isZero();
+  }
+
+  @Test
+  void 고객_키를_만드는_중이면_탈퇴가_기다렸다가_그_고객까지_표시한다() throws Exception {
+    long user = newUser();
+    try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+      Future<?> withdrawal =
+          transaction.execute(status -> {
+            paymentMethodService.customerKey(user);
+            Future<?> started = executor.submit(() -> userService.withdraw(user));
+            assertThatThrownBy(() -> started.get(500, TimeUnit.MILLISECONDS))
+                .isInstanceOf(TimeoutException.class);
+            return started;
+          });
+      withdrawal.get(10, TimeUnit.SECONDS);
+    }
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT withdrawn_at IS NOT NULL FROM payment_customers WHERE user_id = ?",
+                Boolean.class,
+                user))
+        .isTrue();
   }
 
   @Test
