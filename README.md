@@ -413,6 +413,50 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
   - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
 
+## DB 백업과 복구
+
+운영 DB는 EC2 한 대의 컨테이너다. `infra/backup/pg-backup.sh`가 서버의 `/opt/trupass/backups`에 백업한다.
+
+| 언제 | 파일 | 보관 |
+| --- | --- | --- |
+| 배포할 때마다, 새 이미지를 올리기 직전 | `before-deploy-<UTC 시각>.dump` | 최근 7개 |
+| 하루에 한 번(`db-backup` 서비스) | `daily-<UTC 시각>.dump` | 최근 7개 |
+
+- 배포 전 백업이 실패하면 배포가 멈추고, 떠 있던 서비스는 그대로다.
+- 파일에는 회원 · 여행자 정보가 들어 있다. root만 읽을 수 있게 만든다. 여권 · 결제 토큰은 암호문 그대로라, 복구하려면 같은 `TRUPASS_ENCRYPTION_KEY`가 있어야 한다. 키는 백업과 다른 곳에 따로 보관한다.
+- **탈퇴한 회원의 정보도 백업이 지워질 때까지 남는다(하루 백업은 약 7일, 배포 전 백업은 배포 7번 동안).** 개인정보 처리방침에 이 기간을 적는다.
+- **같은 디스크에 있어서 서버나 디스크를 통째로 잃으면 함께 사라진다.** AWS 콘솔에서 EC2의 EBS 볼륨에 매일 스냅샷(Data Lifecycle Manager)을 걸어 두면 막을 수 있다. 아직 하지 않았다.
+- 손으로 백업(서버에서): `cd /opt/trupass && docker compose -f docker-compose.prod.yml run --rm --no-deps db-backup once manual`
+
+**복구(서버에서).** 백업한 뒤에 생긴 가입 · 주문은 사라진다. 결제사와 판매자에는 남아 있으므로, 그 사이 끝난 주문이 있는지 먼저 확인한다. 지금 DB는 지우지 않고 이름만 바꿔 둔다.
+
+1. DB를 쓰는 서비스를 멈춘다.
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml stop core agent
+   ```
+2. 복구할 파일을 고른다.
+
+   ```bash
+   FILE=$(sudo ls -1 backups | grep '^before-deploy-' | tail -n 1) && echo "$FILE"
+   ```
+3. 지금 DB의 이름을 바꾸고 빈 DB를 만든다.
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_before_restore\"" -c "CREATE DATABASE \"$POSTGRES_DB\""'
+   ```
+4. 백업을 넣는다. DB 이름이 `trupass`가 아니면 `-d` 뒤를 바꾼다.
+
+   ```bash
+   docker compose -f docker-compose.prod.yml run --rm --no-deps -T --entrypoint pg_restore db-backup --exit-on-error --single-transaction --no-password -d trupass "/backups/$FILE"
+   ```
+5. 백업한 때의 이미지로 띄운다. 커밋은 그 전 배포 job 로그의 `IMAGE_TAG`다. 새 이미지를 띄우면 DB 구조가 다시 바뀐다.
+
+   ```bash
+   IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait
+   ```
+6. 서비스가 정상인 것을 확인한 뒤 `trupass_before_restore` DB를 지운다.
+
 ## CI
 
 - `ci.yml`: PR마다 경로 필터로 바뀐 부분만 검사한다.

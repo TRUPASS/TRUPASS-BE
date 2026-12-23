@@ -17,6 +17,9 @@ hs_err_pid*
 # core 로컬 감사 로그(LocalFileAuditClient)
 data/
 
+# 운영 DB 백업(infra/backup/pg-backup.sh). 개인정보가 들어 있다
+backups/
+
 # --- Python / uv ---
 __pycache__/
 *.py[cod]
