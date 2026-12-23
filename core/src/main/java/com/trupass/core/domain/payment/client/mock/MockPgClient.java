@@ -237,6 +237,10 @@ public class MockPgClient implements PaymentClient {
 
   @Override
   public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
+    // 다른 결제사(토스)가 발급한 토큰은 여기서 폐기할 수 없다. 성공으로 답하면 부르는 쪽이 토큰을 지워, 그 결제사에 남은 토큰을 아무도 폐기하지 못한다.
+    if (!ISSUED_BILLING_KEY.matcher(request.billingKey()).matches()) {
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
     // 없거나 이미 폐기한 키여도 성공으로 본다.
     activeBillingKeyOwners.remove(request.billingKey());
     revokedBillingKeys.add(request.billingKey());

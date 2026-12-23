@@ -43,6 +43,9 @@ public interface PaymentClient {
    */
   PaymentClientResDTO.BillingKey issueBillingKey(PaymentClientReqDTO.IssueBillingKey request);
 
-  /** 결제 토큰을 폐기한다. 이미 폐기된 토큰이어도 성공으로 본다(여러 번 불러도 결과가 같다). */
+  /**
+   * 결제 토큰을 폐기한다. 이미 폐기된 토큰이어도 성공으로 본다(여러 번 불러도 결과가 같다). 성공하면 부르는 쪽이 토큰을 지우므로, 폐기하지 못했으면 PG_TIMEOUT
+   * · PG_UNAVAILABLE로 실패해야 한다.
+   */
   void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request);
 }

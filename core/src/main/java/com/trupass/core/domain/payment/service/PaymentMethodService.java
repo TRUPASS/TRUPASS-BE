@@ -12,6 +12,7 @@ import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
 import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -20,7 +21,9 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 결제수단(카드) 등록. PG 호출은 {@link PaymentClient}로만 한다.
@@ -36,22 +39,33 @@ public class PaymentMethodService {
   private final PaymentClient paymentClient;
   private final PaymentCustomerRepository customerRepository;
   private final PaymentMethodRepository paymentMethodRepository;
+  private final UserService userService;
+  private final TransactionTemplate transaction;
   private final Clock clock;
 
   public PaymentMethodService(
       PaymentClient paymentClient,
       PaymentCustomerRepository customerRepository,
       PaymentMethodRepository paymentMethodRepository,
+      UserService userService,
+      PlatformTransactionManager transactionManager,
       Clock clock) {
     this.paymentClient = paymentClient;
     this.customerRepository = customerRepository;
     this.paymentMethodRepository = paymentMethodRepository;
+    this.userService = userService;
+    this.transaction = new TransactionTemplate(transactionManager);
     this.clock = clock;
   }
 
   /**
    * 사용자의 PG 고객 키. 없으면 만든다. FE는 이 값으로 카드 등록창을 열고, 등록 요청에 다시 보낸다({@code GET /payment-methods}에서
    * 내려준다).
+   *
+   * <p>만들 때는 회원 행을 잠근다. 잠그지 않으면 탈퇴가 고객에 탈퇴를 적은 뒤({@link WithdrawnCardStore}) 표시가 없는 고객이 새로 생기고, 그
+   * 고객의 카드는 지워지지 않는다.
+   *
+   * @throws GeneralException 만들어야 하는데 탈퇴한 회원이면 {@code USER401_1}
    */
   public String customerKey(Long userId) {
     return customerRepository
@@ -59,8 +73,11 @@ public class PaymentMethodService {
         .map(PaymentCustomer::getCustomerKey)
         .orElseGet(() -> {
           PaymentCustomer created = PaymentCustomer.create(userId, clock.instant());
-          customerRepository.insertIfAbsent(
-              userId, created.getCustomerKey(), created.getCreatedAt());
+          transaction.executeWithoutResult(status -> {
+            userService.lockActiveUser(userId);
+            customerRepository.insertIfAbsent(
+                userId, created.getCustomerKey(), created.getCreatedAt());
+          });
           // 동시에 만든 요청이 있으면 먼저 들어간 값이 남는다. 다시 읽어 그 값을 돌려준다.
           return customerRepository
               .findById(userId)

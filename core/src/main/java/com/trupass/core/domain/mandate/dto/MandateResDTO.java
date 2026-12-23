@@ -80,12 +80,16 @@ public final class MandateResDTO {
           MandateStatus status,
       Instant signedAt,
       @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt,
-      @Schema(description = "이번 달(한국 날짜) 이 권한으로 결제한 누적 금액(원). 결제 기능 전까지는 0", example = "0")
+      @Schema(
+              description =
+                  "이번 달(한국 시간)에 승인한 결제 금액의 합(원). 월 한도를 검사하는 값과 같다. 권한을 새로 등록해도 이어서 세고, 취소해 돌려준 "
+                      + "돈은 뺀다",
+              example = "500000")
           long monthlyUsedAmount) {
 
     /**
      * @param today 한국 날짜. 유효기간이 지났는지 볼 때 쓴다
-     * @param monthlyUsedAmount 이번 달 이 권한으로 결제한 누적 금액(원)
+     * @param monthlyUsedAmount 이번 달 회원이 승인한 결제 금액의 합(원)
      */
     public static Mandate of(
         com.trupass.core.domain.mandate.entity.Mandate mandate,
@@ -136,7 +140,11 @@ public final class MandateResDTO {
           MandateStatus status,
       Instant signedAt,
       @Schema(description = "폐기 시각. 폐기하지 않았으면 null") @Nullable Instant revokedAt,
-      @Schema(description = "이번 달(한국 날짜) 이 권한으로 결제한 누적 금액(원). 결제 기능 전까지는 0", example = "0")
+      @Schema(
+              description =
+                  "이번 달(한국 시간)에 승인한 결제 금액의 합(원). 월 한도를 검사하는 값과 같다. 권한을 새로 등록해도 이어서 세고, 취소해 돌려준 "
+                      + "돈은 뺀다",
+              example = "500000")
           long monthlyUsedAmount,
       @Schema(description = "서명에 쓴 패스키의 기기 이름. 패스키에 이름을 저장하지 않아 지금은 항상 null")
           @Nullable String passkeyDeviceName,

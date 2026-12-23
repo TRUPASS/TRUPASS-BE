@@ -53,6 +53,14 @@ class MockPgClientTest {
   }
 
   @Test
+  void 다른_결제사가_발급한_토큰은_폐기했다고_답하지_않는다() {
+    assertThatThrownBy(() ->
+            client.revokeBillingKey(
+                new PaymentClientReqDTO.RevokeBillingKey("Z_t5vOvQxrj4499PeiJcjen28", "tp_cus_1")))
+        .hasMessage(PaymentErrorCode.PG_UNAVAILABLE.getMessage());
+  }
+
+  @Test
   void 폐기는_여러_번_불러도_성공한다() {
     String billingKey = issue("bln_revoke").billingKey();
     var revoke = new PaymentClientReqDTO.RevokeBillingKey(billingKey, "tp_cus_1");

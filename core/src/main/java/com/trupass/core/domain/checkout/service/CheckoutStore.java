@@ -58,8 +58,8 @@ class CheckoutStore {
       EnumSet.of(
           CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING, CheckoutStatus.CANCELLING);
 
-  /** 예약하거나 되돌리는 중이라 판매자에게 여행자 여권 정보가 필요할 수 있는 상태. */
-  private static final Set<CheckoutStatus> BOOKING =
+  /** 예약하거나 되돌리는 중이라 판매자에게 여행자 여권 정보가, 결제사에 카드의 결제 토큰이 필요할 수 있는 상태. */
+  static final Set<CheckoutStatus> BOOKING =
       EnumSet.of(CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING);
 
   /**

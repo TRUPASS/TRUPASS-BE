@@ -300,6 +300,9 @@ class CheckoutApiFlowTest {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CHECKOUT409_1"));
     // 월 한도 90만 원에서 취소한 주문은 수수료 3만 원만 센다.
+    mockMvc
+        .perform(get("/mandates/me").header("Authorization", session.bearer()))
+        .andExpect(jsonPath("$.result.mandate.monthlyUsedAmount").value(30_000));
     approve(second, null).andExpect(status().isOk());
     awaitEnd(second);
   }
@@ -472,6 +475,40 @@ class CheckoutApiFlowTest {
     createDraft(travelers, true)
         .andExpect(status().isUnprocessableContent())
         .andExpect(jsonPath("$.code").value("MANDATE422_3"));
+  }
+
+  @Test
+  void 결제_권한의_이번_달_사용액은_승인한_금액이고_권한을_바꿔도_이어지며_지난달_결제는_세지_않는다() throws Exception {
+    long first = mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    assertMonthlyUsed(first, 0);
+
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitEnd(checkoutId);
+    assertMonthlyUsed(first, 500_000);
+
+    jdbc.update("UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE id = ?", first);
+    long second = mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    assertMonthlyUsed(second, 500_000);
+
+    // 승인 시각을 지난달 마지막 순간(KST 2026-11-30 23:59:59)으로 옮기면 이번 달에 세지 않는다.
+    jdbc.update(
+        "UPDATE checkouts SET approved_at = TIMESTAMPTZ '2026-11-30T14:59:59Z' WHERE id = ?",
+        checkoutId);
+    assertMonthlyUsed(second, 0);
+  }
+
+  /** 내 결제 권한과 권한 증명서가 같은 사용액을 준다. */
+  private void assertMonthlyUsed(long mandateId, int expected) throws Exception {
+    mockMvc
+        .perform(get("/mandates/me").header("Authorization", session.bearer()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.mandate.mandateId").value(mandateId))
+        .andExpect(jsonPath("$.result.mandate.monthlyUsedAmount").value(expected));
+    mockMvc
+        .perform(get("/mandates/" + mandateId).header("Authorization", session.bearer()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.monthlyUsedAmount").value(expected));
   }
 
   // ---------------------------------------------------------------- 입력

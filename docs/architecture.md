@@ -136,7 +136,7 @@ payment/
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
-| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
+| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | 결제사 정산 내역과의 기간별 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 출발 전 알림, 브라우저 푸시 |
@@ -272,7 +272,15 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - `google_sub`를 `withdrawn:{id}`로 바꿔 Google 계정과의 연결을 끊는다. 같은 Google 계정으로 다시 로그인하면 새 회원으로 가입된다.
 - `UserWithdrawnEvent`를 같은 트랜잭션에서 발행하고, auth(`RefreshTokenService`)가 받아 그 회원의 refresh token을 모두 폐기한다.
 - 이미 발급한 access token은 인증 단계에서 `COMMON401_1`로 막힌다(위 "access token 폐기"). Redis 장애로 그 기록이 없을 때도 탈퇴한 회원으로 오는 요청은 서비스에서 `USER401_1`로 거절한다. FE는 401을 받으면 재발급을 시도하고, refresh token이 폐기돼 있어 로그아웃된다.
-- FE에는 아직 탈퇴 화면이 없다.
+- 등록한 카드도 지운다. 결제사 호출은 탈퇴 트랜잭션에서 하지 않는다. 결제사가 멈춰 있어도 탈퇴는 끝난다.
+  - 탈퇴할 때 `payment_customers.withdrawn_at`만 적고(`WithdrawnCardStore`), `WithdrawnCardEraser`가 1분마다(`trupass.payment.withdrawn-card-erase-interval`) 지울 카드를 찾는다. 카드가 아니라 고객에 적으므로, 탈퇴와 겹친 등록이 뒤늦게 저장한 카드도 지운다.
+  - 결제사에서 결제 토큰(billing key)을 폐기한 뒤 토큰 · 카드사 · 끝 네 자리 · 유효기간을 비운다. 행은 남긴다(`mandates` · `checkouts`가 가리킨다). 탈퇴 전에 이미 삭제한 카드는 결제사를 부르지 않고 남은 정보만 비운다.
+  - 결제사가 실패하면 1분 · 5분 · 30분 · 2시간 · 6시간 뒤에 다시 하고, 그 뒤로는 6시간마다 성공할 때까지 한다. 다섯 번째 실패부터 에러 로그(`withdrawn card token still not revoked`)를 남긴다.
+  - 예약하거나 되돌리는 중인 주문(`IN_PROGRESS` · `COMPENSATING`)이 쓰는 카드는 주문이 끝난 뒤에 지운다. 주문 쪽이 `PaymentMethodUsage`를 구현해 답한다(결제 → 주문 의존을 만들지 않는다). 취소 · 환불은 결제 키로 하므로 기다리지 않는다.
+  - 토큰을 발급한 결제사가 폐기했을 때만 지운다. Mock PG는 자기가 낸 모양이 아닌 토큰(토스 카드)의 폐기를 `PAYMENT502_1`로 거절한다. 결제사 설정을 토스로 되돌리면 이어서 지운다. 회원이 직접 카드를 지울 때도 같다.
+  - 고객 키를 처음 만들 때는 회원 행을 잠근다(`UserService.lockActiveUser`). 탈퇴와 겹쳐도 탈퇴 표시가 없는 고객이 남지 않는다.
+  - V31이 그 전에 탈퇴한 회원도 표시하므로, 배포한 뒤 첫 실행부터 그 카드도 한 번에 20장씩 지운다.
+  - 결제 권한 서명 기록(`mandates`)과 결제 기록(`checkout_trips`)에 적힌 카드사 · 끝 네 자리는 거래 기록이라 남는다. 토큰은 없어 결제에 쓸 수 없다.
 
 ### 패스키 초기화 (`/passkeys/reset`)
 
