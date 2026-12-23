@@ -7,7 +7,6 @@ import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
-import org.jspecify.annotations.Nullable;
 
 public final class UserResDTO {
   private UserResDTO() {}
@@ -73,20 +72,16 @@ public final class UserResDTO {
    *
    * @param title 화면에 보여 줄 약관 이름
    * @param version 지금 약관의 판(예: v1). 바뀌면 이전 판에 동의한 회원은 다시 동의해야 한다.
-   * @param contentUrl 약관 본문 주소. 본문 페이지가 없으면 null
    */
   public record TermsInfo(
       TermsType type,
       @Schema(description = "화면에 보여 줄 약관 이름", example = "Trupass 이용약관") String title,
       @Schema(description = "필수 동의 여부") boolean required,
       @Schema(description = "지금 약관의 판. 바뀌면 이전 판에 동의한 회원은 다시 동의해야 한다", example = "v1")
-          String version,
-      @Schema(description = "약관 본문 주소([보기]). 본문 페이지가 없으면 null", nullable = true)
-          @Nullable String contentUrl) {
+          String version) {
 
     public static TermsInfo from(TermsType type) {
-      return new TermsInfo(
-          type, type.title(), type.isRequired(), type.currentVersion(), type.contentUrl());
+      return new TermsInfo(type, type.title(), type.isRequired(), type.currentVersion());
     }
   }
 

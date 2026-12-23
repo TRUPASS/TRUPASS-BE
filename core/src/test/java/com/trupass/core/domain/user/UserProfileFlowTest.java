@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
-import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -243,11 +242,7 @@ class UserProfileFlowTest {
         .andExpect(
             jsonPath("$.result[*].title")
                 .value(contains("Trupass 이용약관", "개인정보 수집 · 이용", "여행 혜택 · 알림 수신")))
-        .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")))
-        // 본문 페이지가 아직 없다. 칸은 빠지지 않고 null로 내려간다
-        .andExpect(
-            jsonPath("$.result[*].contentUrl")
-                .value(contains(nullValue(), nullValue(), nullValue())));
+        .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")));
   }
 
   @Test
