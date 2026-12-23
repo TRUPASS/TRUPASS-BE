@@ -407,6 +407,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - **1단계:** EC2 한 대 + `infra/docker-compose.prod.yml` + Caddy 자동 TLS(`infra/caddy/Caddyfile`). 이미지는 main 머지 시 `ghcr.io/trupass/trupass-{core,mock-merchant,agent}`로 push된다. FE는 Vercel.
 - 운영 주소: API `https://api.trupass.online`(EC2, Caddy), FE `https://www.trupass.online`(Vercel).
 - main에 머지되면 `docker-publish.yml`이 이미지를 push한 뒤 `deploy` job이 EC2에 SSH로 접속해 `infra/` 파일을 맞추고 `docker compose pull` → `up -d --wait`로 배포한다.
+  - core가 다시 뜨는 40초쯤 동안 조회(GET)는 Caddy가 최대 60초 기다렸다가 보낸다. 결제 승인 같은 쓰기는 바로 502로 끝난다. 사용자가 떠난 뒤에 실행되지 않게 하려는 것이다.
   - repository secrets: `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`(배포 전용 키)
   - 서버에 미리 해 둘 것: `/opt/trupass/.env`(`.env.example`의 운영 키 포함), `docker login ghcr.io`(`read:packages` PAT)
 - **패스키 재확인(#56)을 머지하기 전에:** main에 머지하면 바로 운영에 올라가고 자동 롤백은 없다. 설정이 없어도 서버는 뜨지만 탈퇴 · 결제수단 등록 · 삭제 · 패스키 API가 `PASSKEY503_2`로 닫힌다(로그인 · 검색은 그대로다).
@@ -444,6 +445,16 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
   - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
   - 탈퇴한 회원의 카드 지우기(V31) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴를 `payment_customers`에 적지 않는다. 다시 올린 뒤 `UPDATE payment_customers c SET withdrawn_at = u.withdrawn_at FROM users u WHERE u.id = c.user_id AND u.withdrawn_at IS NOT NULL AND c.withdrawn_at IS NULL;`을 한 번 실행한다. 그러면 1분마다 도는 작업의 대상에 들어가 한 번에 20장씩 지운다(주문이 쓰는 카드는 주문이 끝난 뒤에, 결제사가 실패한 카드는 나중에 다시). 이전 이미지는 V31이 비운 카드 행을 읽어도 문제가 없다(삭제한 카드라 쓰지 않는다).
+  - 출발 전 안내(V34) 이전 이미지로 되돌릴 때: 이전 이미지는 새 알림 · 메일 종류를 읽지 못한다. 그대로 두면 안내를 받은 회원의 알림 목록이 500이 되고, 보내지 못한 안내 메일이 하나라도 있으면 예약 확정 메일까지 모두 멈춘다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 아래를 실행한 뒤 이전 이미지를 띄운다. 이미 보낸 안내는 `trip_reminders`에 남아 있어, 다시 올려도 두 번 가지 않는다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    DELETE FROM notifications WHERE notification_type IN ('DEPARTURE_SOON', 'DEPARTURE_TOMORROW');
+    DELETE FROM document_mails WHERE reason IN ('REMIND_WEEK', 'REMIND_DAY');
+    SQL
+    ```
+
+  - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
 
 ## DB 백업과 복구
 
