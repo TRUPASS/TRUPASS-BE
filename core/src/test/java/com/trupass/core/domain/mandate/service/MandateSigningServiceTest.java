@@ -160,7 +160,7 @@ class MandateSigningServiceTest {
         null,
         null,
         List.of(),
-        new UserResDTO.AgreementStatus(true, true, false, null),
+        new UserResDTO.AgreementStatus(true, true, false, null, List.of(), false),
         true,
         NOW);
   }

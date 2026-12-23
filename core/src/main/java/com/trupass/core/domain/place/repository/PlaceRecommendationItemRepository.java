@@ -7,4 +7,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface PlaceRecommendationItemRepository
     extends JpaRepository<PlaceRecommendationItem, Long> {
   List<PlaceRecommendationItem> findByRecommendationIdOrderByDisplayNoAsc(Long recommendationId);
+
+  int countByRecommendationId(Long recommendationId);
 }

@@ -15,6 +15,7 @@ import com.trupass.core.domain.passkey.entity.PasskeyCredential;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.repository.PasskeyCredentialRepository;
+import com.trupass.core.domain.passkey.repository.PasskeyResetRepository;
 import com.trupass.core.domain.passkey.service.StepUpTokenStore.Grant;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.service.UserService;
@@ -128,7 +129,8 @@ class StepUpServiceTest {
             Duration.ofMinutes(10),
             Duration.ofMinutes(5),
             MIN_AGE,
-            10);
+            10,
+            new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true));
     StepUpService closed = service(unconfigured);
 
     assertError(
@@ -293,7 +295,10 @@ class StepUpServiceTest {
         userService,
         repository,
         new PasskeyAssertionService(
-            repository, mock(WebAuthnVerifier.class), new MutableClock(NOW)),
+            repository,
+            mock(PasskeyResetRepository.class),
+            mock(WebAuthnVerifier.class),
+            new MutableClock(NOW)),
         challengeStore,
         tokenStore,
         recentLoginGate,

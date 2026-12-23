@@ -27,10 +27,10 @@ public class StepUpController {
   @Operation(
       summary = "본인 재확인 시작",
       description =
-          "민감 동작(회원 탈퇴 · 결제수단 등록 · 삭제 · 패스키 추가 · 삭제) 직전에 부른다. 브라우저의 패스키 확인창에 넘길 옵션을 준다. FE 는 "
+          "민감 동작(회원 탈퇴 · 결제수단 등록 · 삭제 · 패스키 추가 · 삭제 · 결제 승인 · 예약 취소) 직전에 부른다. 브라우저의 패스키 확인창에 넘길 옵션을 준다. FE 는 "
               + "result.publicKey 를 startAuthentication({ optionsJSON }) 에 그대로 넘기고, 돌려받은 값을 expiresIn(초) 안에 "
               + "POST /step-up/verify 로 보낸다. targetId 는 PAYMENT_METHOD_DELETE 면 paymentMethodId, PASSKEY_DELETE 면 "
-              + "passkeyId 의 십진 문자열이고, 그 밖의 action 에서는 보내지 않는다. 이 규칙에 맞지 않으면 400 이다(COMMON400 / "
+              + "passkeyId, CHECKOUT_APPROVE · BOOKING_CANCEL 이면 checkoutId 의 십진 문자열이고, 그 밖의 action 에서는 보내지 않는다. 이 규칙에 맞지 않으면 400 이다(COMMON400 / "
               + "COMMON400_1). allowCredentials 는 내 패스키 전부인데, PASSKEY_DELETE 면 그 삭제를 승인할 수 있는 패스키만 담는다. "
               + "등록한 패스키가 없으면 PASSKEY403_1(패스키 등록을 안내한다), PASSKEY_DELETE 의 대상이 없거나 남의 것이면 PASSKEY404_1, "
               + "본인 확인 저장소를 쓸 수 없으면 PASSKEY503_1, 서버에 패스키 설정이 없으면 PASSKEY503_2 다.")

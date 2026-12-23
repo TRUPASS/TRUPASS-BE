@@ -20,7 +20,8 @@ public final class StepUpReqDTO {
       @NotNull StepUpAction action,
       @Schema(
               description =
-                  "PAYMENT_METHOD_DELETE 는 paymentMethodId, PASSKEY_DELETE 는 passkeyId 의 십진 표기. "
+                  "PAYMENT_METHOD_DELETE 는 paymentMethodId, PASSKEY_DELETE 는 passkeyId, CHECKOUT_APPROVE · "
+                      + "BOOKING_CANCEL 은 checkoutId 의 십진 표기. "
                       + "그 밖의 action 에서는 보내지 않는다",
               nullable = true)
           @Nullable

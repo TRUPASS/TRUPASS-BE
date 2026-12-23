@@ -17,6 +17,7 @@ import com.trupass.core.domain.search.repository.SearchFlightStayRepository;
 import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +46,10 @@ public class SearchQueryService {
           "HK", "홍콩",
           "SG", "싱가포르",
           "VN", "베트남");
+
+  /** 최근 검색에서 다시 열 수 있는 버전의 상태. 실패 · 취소한 버전은 열 화면이 없다. */
+  private static final List<SearchStatus> REOPENABLE =
+      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS);
 
   private final SearchVersionFinder finder;
   private final SearchConditionRepository conditionRepository;
@@ -161,6 +167,69 @@ public class SearchQueryService {
    */
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public SearchResDTO.Combination combination(Long userId, Long searchId, int versionNo) {
+    return combination(selected(userId, searchId, versionNo));
+  }
+
+  /**
+   * 지금 고른 여행 전체(조합과 항공 · 숙소 일정). 주문이 여행을 복사해 둘 때 쓴다. 실패는 {@link #combination}과 같다. 숙소 좌표는 공급사가 준 것만
+   * 담는다(없으면 null).
+   *
+   * <p>예전에 저장한 숙소라 체크인 · 체크아웃 날짜가 없으면 가는 편 도착일부터 숙박 수만큼으로 본다.
+   */
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  public SelectedTrip selectedTrip(Long userId, Long searchId, int versionNo) {
+    Selected selected = selected(userId, searchId, versionNo);
+    SearchVersion v = selected.version();
+    SearchFlightOffer flight = selected.flight();
+    SearchStayOffer stay = selected.stay();
+    LocalDate checkIn =
+        stay.getCheckinDate() != null
+            ? stay.getCheckinDate()
+            : flight.getOutbound().arrivingAt().toLocalDate();
+    LocalDate checkOut =
+        stay.getCheckoutDate() != null
+            ? stay.getCheckoutDate()
+            : checkIn.plusDays(stay.getNights());
+    return new SelectedTrip(
+        // 이름으로 좌표를 찾아 채우지 않는다. 주문에 오래 남는 값인데, Google Places로 찾은 좌표는 30일까지만 저장할 수 있다.
+        SearchResponseMapper.combination(v, selected.combination(), flight, stay),
+        v.getId(),
+        v.getDestinationCityCode(),
+        cities
+            .byCode(v.getDestinationCityCode())
+            .map(CityCatalog.City::nameKo)
+            .orElse(v.getDestinationText()),
+        domestic(v),
+        SearchResponseMapper.leg(flight.getOutbound()),
+        flight.getInbound() == null ? null : SearchResponseMapper.leg(flight.getInbound()),
+        checkIn,
+        checkOut,
+        new SelectedTrip.SupplierOffer(flight.getSource(), flight.getExternalOfferId()),
+        new SelectedTrip.SupplierOffer(stay.getSource(), stay.getExternalOfferId()));
+  }
+
+  private boolean domestic(SearchVersion v) {
+    Optional<String> origin =
+        cities.byCode(v.getOriginCityCode()).map(CityCatalog.City::countryCode);
+    return origin.isPresent()
+        && origin.equals(
+            cities.byCode(v.getDestinationCityCode()).map(CityCatalog.City::countryCode));
+  }
+
+  /** 한 번에 읽은 조합과 그 항공 · 숙소. */
+  private record Selected(
+      SearchVersion version,
+      SearchCombination combination,
+      SearchFlightOffer flight,
+      SearchStayOffer stay) {}
+
+  private SearchResDTO.Combination combination(Selected s) {
+    return stayGeocoder.fill(
+        SearchResponseMapper.combination(s.version(), s.combination(), s.flight(), s.stay()),
+        s.version().getDestinationCityCode());
+  }
+
+  private Selected selected(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
     SearchCombination combination =
         combinationRepository
@@ -174,8 +243,7 @@ public class SearchQueryService {
         stayOfferRepository
             .findByIdAndSearchVersionId(combination.getStayOfferId(), v.getId())
             .orElseThrow(() -> new GeneralException(CombinationErrorCode.COMBINATION_NOT_FOUND));
-    return stayGeocoder.fill(
-        SearchResponseMapper.combination(v, combination, flight, stay), v.getDestinationCityCode());
+    return new Selected(v, combination, flight, stay);
   }
 
   /**
@@ -215,6 +283,28 @@ public class SearchQueryService {
                 v.getRevisionRequest(),
                 v.getStartedAt(),
                 v.getCompletedAt()))
+        .toList();
+  }
+
+  /** 새 검색 화면의 최근 검색. 검색마다 다시 열 버전 하나를 최근에 시작한 것부터 준다. 실패 · 취소한 버전만 있는 검색은 뺀다. */
+  public List<SearchResDTO.RecentSearch> recent(Long userId, int limit) {
+    return versionRepository
+        .findLatestPerSearchByUserIdAndStatusIn(userId, REOPENABLE, Limit.of(limit))
+        .stream()
+        .map(v ->
+            new SearchResDTO.RecentSearch(
+                v.getSearchId(),
+                v.getVersionNo(),
+                v.getStatus().name(),
+                v.getFlightSentence(),
+                v.getStaySentence(),
+                v.getExperienceSentence(),
+                v.getDestinationText(),
+                v.getDepartureDate(),
+                v.getReturnDate(),
+                v.getNights(),
+                v.getAdultCount(),
+                v.getStartedAt()))
         .toList();
   }
 

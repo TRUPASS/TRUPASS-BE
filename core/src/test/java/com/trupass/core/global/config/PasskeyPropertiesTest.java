@@ -79,7 +79,8 @@ class PasskeyPropertiesTest {
                 FIVE_MINUTES,
                 FIVE_MINUTES,
                 Duration.ofHours(72),
-                10))
+                10,
+                new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true)))
         .doesNotThrowAnyException();
     assertThatCode(() ->
             new TrupassProperties.Passkey(
@@ -91,7 +92,8 @@ class PasskeyPropertiesTest {
                 FIVE_MINUTES,
                 FIVE_MINUTES,
                 Duration.ofHours(72),
-                10))
+                10,
+                new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true)))
         .doesNotThrowAnyException();
   }
 
@@ -111,7 +113,8 @@ class PasskeyPropertiesTest {
         recentLoginWindow,
         loginTokenMaxAge,
         deleteApprovalMinAge,
-        maxPerUser);
+        maxPerUser,
+        new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true));
   }
 
   private static void assertRejected(

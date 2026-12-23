@@ -32,7 +32,7 @@ TRUPASS-BE/
 `docker compose -f infra/docker-compose.yml up` 한 줄로 core, agent, mock-merchant, DB가 같이 뜬다.
 
 ```
-FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (→ Duffel)
+FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (또는 Duffel · LiteAPI)
                                   │  ▲            Mock PG (→ 토스페이먼츠)
                                   │  │
                           /compose│  │/internal/tools/*
@@ -87,7 +87,9 @@ core/src/main/java/com/trupass/core/
 │   ├── payment/     사용자 결제: 승인·부분 취소·웹훅
 │   ├── mandate/     사용자 서명 검증, 서명 원본·영수증 보관
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
+│   ├── document/    여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일
 │   ├── user/        사용자 (Google 계정으로 가입)
+│   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
 │   └── auth/        Google 로그인, access/refresh token 발급
 └── global/
     ├── apiPayload/  공통 응답(ApiResponse), 에러 코드, 전역 예외 처리
@@ -131,14 +133,17 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripService`, `AgentClient` → `HttpAgentClient`(agent `/compose`), `TripErrorCode` | 여행 요청·패키지 후보 엔티티, API |
-| `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
-| `checkout` | `entity/enums`(`CheckoutStatus`, `CheckoutStepType`, `CheckoutStepStatus`), `CheckoutErrorCode` | 주문·단계 엔티티, 진행 service, 재개 scheduler |
-| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`, `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Payment 엔티티, client 구현 |
-| `mandate` | `MandateService`, `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
-| `ledger` | (비어 있음) | 원장 엔티티·service |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
+| `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
+| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
+| `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
+| `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
+| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | 결제사 정산 내역과의 기간별 대사 |
+| `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 출발 전 알림, 브라우저 푸시 |
+| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
+| `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제, 주문용 `snapshots`), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | |
 | `place` | `Place` 엔티티(Overture 장소, 읽기 전용), `PlaceRepository`(숙소 좌표 주변 조회), `PlaceSearchService`(후보 · 근거 · 순위 · 선정), `PlaceRecommendationService`(공개 API `POST·GET /searches/{id}/versions/{no}/places`, V9 저장), `DevPlaceSearchController`(local 전용 `POST /internal/dev/place-search`), `PlaceWebSearchClient` → `Searxng…` / `Tavily…` / `Exa…` / `Mock…`, `PlaceSelectionClient` → `AgentPlaceSelectionClient` / `MockPlaceSelectionClient`, `ReviewLinkClient` → `KakaoReviewLinkClient` / `MockReviewLinkClient`, `PlaceImageClient` → `KakaoPlaceImageClient` / `MockPlaceImageClient`, `LinkPreviewClient` → `OpenGraphLinkPreviewClient` | 경로 API 도보 시간, 평점·사진 |
 
 아직 구현하지 않은 client 메서드는 `UnsupportedOperationException`을 던지고, 전역 예외 처리가 이를 `501 COMMON501`로 바꾼다.
@@ -170,7 +175,7 @@ FE ── PUT /users/me/profile {nickname, birthYear, gender, interests, agreeme
 FE ── Authorization: Bearer {accessToken} ──▶ 인증이 필요한 API
 FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh token은 1회용, 재사용되거나 동시에 쓰이면 그 사용자 것 전부 폐기)
                                          수명을 넘겼으면 AUTH401_4 → 다시 로그인
-FE ── POST /auth/logout {refreshToken} ──▶ refresh token 폐기 + 그 사용자의 access token 폐기
+FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
 - 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, health, Swagger. 나머지는 모두 로그인이 필요하다.
@@ -225,8 +230,9 @@ JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이
 - 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
 - 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
 - 기다리는 요청은 그동안 DB 커넥션을 쥐고 있다(Hikari 기본 10개). 재발급 트랜잭션은 수 ms라 지금은 문제 되지 않는다. 락 대기 시간 제한은 두지 않았다.
-- 로그아웃(`revoke`)은 아직 락을 쓰지 않는다. 재발급과 로그아웃이 같은 refresh token으로 동시에 오면 재발급이 받은 새 refresh token이 남을 수 있다(후속 과제).
-- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우 포함).
+- 로그아웃(`revoke`)도 같은 토큰 행을 `findByTokenHashForUpdate`로 잠그고, 기준 시각을 잠금 뒤에 읽고, 그 토큰의 세션(`session_id`)에 남은 refresh token을 모두 폐기한다. 재발급이 먼저 잠그면 로그아웃은 재발급이 새 토큰 쌍을 커밋할 때까지 기다렸다가 그 새 refresh token까지 세션째 폐기하고, 그 access token도 기준 시각에 걸린다. 로그아웃이 먼저 잠그면 재발급은 폐기된 토큰을 읽고 재사용 분기(`AUTH401_3`)로 간다. 다른 기기(다른 세션)의 refresh token은 남는다.
+- 세션 식별자가 없는 옛 행이 이미 회전된 상태로 로그아웃에 오면 이어진 토큰을 찾을 수 없어 그 사용자의 refresh token을 모두 폐기한다.
+- 테스트: `RefreshTokenConcurrencyTest`(스레드 10개 동시 출발, 소비와 발급 사이를 일부러 늦춘 경우, 재발급과 로그아웃이 겹치는 경우, 다른 기기 세션 유지 포함).
 
 ### 회원 정보 입력 (가입 2단계)
 
@@ -244,13 +250,21 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - 칸이 틀리면 `COMMON400_1`이고 `result`에 `{칸: 메시지}`가 담긴다(예: `{"agreements.termsOfService": "필수 약관에 동의해야 합니다."}`).
 - 같은 API로 설정에서 고친다(전체를 다시 보낸다). 같은 값을 다시 보내도 결과가 같고, `profileCompleted`는 처음 저장한 뒤로 계속 true다.
-- 약관은 `user_agreements`에 처음 동의한 시각과 함께 남긴다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
+- 약관은 `user_agreements`에 동의한 시각 · 판(`version`)과 함께 남긴다. 같은 판에 이미 동의했으면 시각을 그대로 둔다. 선택 약관(`marketing`)을 false로 보내면 동의를 거둔 것으로 보고 지운다.
 - `GET /users/me`와 로그인 응답의 `user`는 같은 형식(`Me`)이고, 위 값과 `agreements`(지금 유지 중인 마케팅 수신 동의 시각 `marketingAgreedAt` 포함), `profileCompleted`를 함께 준다.
 
 ### 약관 동의 이력
 
 - `user_agreements`는 지금 상태, `user_agreement_histories`는 바뀐 기록이다. 동의하거나 거둘 때마다(회원 정보 입력·수정, 탈퇴) 한 줄씩 쌓고 지우거나 고치지 않는다. 같은 값을 다시 보내면 쌓지 않는다.
 - 마케팅(여행 혜택·알림) 수신을 언제 동의하고 언제 거뒀는지 이것으로 증명한다. V4 이전에 받은 동의는 마이그레이션이 첫 기록으로 옮겼다.
+
+### 약관 판(버전)
+
+- 약관마다 지금 판을 `TermsType.currentVersion()`(지금은 모두 `v1`)에 둔다. 약관 내용을 바꾸면 FE 약관 화면과 함께 판을 올린다(코드 변경 · 배포).
+- `user_agreements.version`은 회원이 동의한 판, `user_agreement_histories.version`은 그 줄에서 동의한 판(거둔 줄이면 거둔 동의의 판)이다(V20). V20 전에 받은 동의는 첫 판 `v1`로 채웠다.
+- `GET /users/me`(와 로그인 응답의 `user`)의 `agreements.outdated`는 지금 판이 아닌 판에 동의한 약관, `agreements.reconsentRequired`는 회원 정보 입력을 마친 회원의 필수 약관 중 하나라도 `outdated`면 true다. 선택 약관만 바뀌면 재동의를 강제하지 않는다.
+- 다시 동의하려면 `PUT /users/me/profile`로 그 약관을 true로 보낸다. 지금 판으로 바꾸고 동의 시각을 새로 남기며 이력에 한 줄을 더한다.
+- `GET /terms`(로그인 필요)는 약관마다 필수 여부와 지금 판을 준다.
 
 ### 회원 탈퇴 (`DELETE /users/me`)
 
@@ -260,10 +274,51 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - 이미 발급한 access token은 인증 단계에서 `COMMON401_1`로 막힌다(위 "access token 폐기"). Redis 장애로 그 기록이 없을 때도 탈퇴한 회원으로 오는 요청은 서비스에서 `USER401_1`로 거절한다. FE는 401을 받으면 재발급을 시도하고, refresh token이 폐기돼 있어 로그아웃된다.
 - FE에는 아직 탈퇴 화면이 없다.
 
+### 패스키 초기화 (`/passkeys/reset`)
+
+등록한 패스키를 모두 잃으면 탈퇴 · 카드 변경 · 승인을 할 수 없고, 새 패스키 등록에도 기존 패스키가 필요하다. 그때 쓰는 길이다.
+
+1. `POST /passkeys/reset`: 방금(10분 이내) Google로 로그인한 세션만 받는다. 안내 메일을 발송 서비스가 받은 뒤에만 요청을 적고 앱 알림을 남긴다. 하루 3번까지다.
+2. 72시간을 기다린다(`trupass.passkey.reset.wait-time`). 그동안 `DELETE /passkeys/reset`으로 취소할 수 있다. 등록한 패스키로 한 번이라도 서명하면 잃어버린 것이 아니므로 저절로 취소된다.
+3. `POST /passkeys/reset/complete`: 7일 안에 다시 로그인해 끝낸다. 결제 권한 폐기 → 카드 삭제(결제사 포함) → 패스키 삭제 순이다. 결제사가 실패하면 패스키는 남고 다시 부르면 된다.
+
+- 본인 확인은 Google 로그인뿐이다. Google 계정을 빼앗은 사람도 72시간 뒤에는 초기화할 수 있으므로, 예전 카드로 결제할 수 없게 카드와 결제 권한을 함께 없앤다. 예약 취소(환불은 원래 카드로 간다)와 탈퇴는 할 수 있게 된다.
+- 메일이 실제로 나가지 않는 설정(`clients.mail=mock`)에서는 주인이 알 길이 없어 닫혀 있다(`PASSKEY503_3`, `available=false`). local 프로필에서만 열고 1분만 기다린다.
+- 요청 · 취소 · 완료는 `passkey_resets`(V29)에 남는다.
+
 ### 추천용 회원 성향
 
 - `UserService.getTravelPreference(userId)`는 연령대(10살 단위, 연 나이 기준)와 여행 관심사만 준다. 출생 연도는 넘기지 않는다. 회원 정보 입력 전이면 비어 있다.
-- 여행 요청(trip) API가 생기면 `TripService`가 이 값을 agent 요청에 싣는다. agent 요청 형식(`AgentClientReqDTO.Compose`)은 그때 함께 바꾼다.
+- 검색 조합 추천(`SearchRunner` → agent `POST /api/v1/trips/recommend`의 `trip.traveler_profile`)과 AI 장소 선정(`PlaceRecommendationService` → agent `POST /api/v1/places/select`의 `traveler_profile`)에 싣는다. 관심사는 enum 이름이 아니라 화면 문구(`TravelInterest.getLabel()`, 예: "건축 · 도시 산책")로 넘겨 AI가 코드표 없이 읽는다.
+- 회원 정보 입력 전(연령대도 관심사도 없음)이면 필드를 빼고 보낸다. 읽지 못하면(검색 도중 탈퇴 등) 성향 없이 추천하고 검색 · 장소 추천을 실패시키지 않는다. 로컬 확인용 추천(`/internal/dev/*`)은 회원이 없어 싣지 않는다.
+- 프롬프트 규칙: 문장 조건(체험 문장 · 수정 요청 · 숙소 선호 · 예산)과 부딪히면 문장 조건이 먼저다. 연령대는 이동 부담 · 숙소 성격을 가늠하는 데만 쓰고 추천 문구에 나이 · 연령대를 쓰지 않는다. 장소 선정의 `phrases`에는 관심사를 넣지 않는다(요청에 쓰인 말만).
+- agent 모델은 모르는 칸을 422로 거절하므로(`extra='forbid'`), 필드를 바꿀 때는 core와 agent를 함께 배포한다.
+
+### 여행자 정보 (탑승객 · 투숙객)
+
+결제 확인 화면(FE `/pay/checkout`)의 [탑승객 · 투숙객]에 쓴다. 회원이 본인과 동반자를 미리 등록해 두고, 결제할 때 검색 인원 수만큼 고른다.
+
+| API | 하는 일 |
+| --- | --- |
+| `GET /travelers` | 목록(본인 먼저, 나머지는 등록 순)과 최대 인원 `maxCount` |
+| `POST /travelers` | 등록(201). 여권 정보는 함께 보내도 되고 나중에 넣어도 된다 |
+| `PUT /travelers/{travelerId}` | 기본 정보(본인 여부 · 한글 이름 · 영문 이름 · 생년월일 · 성별 · 국적) 전체 수정. 여권은 그대로 |
+| `PUT /travelers/{travelerId}/passport` | 여권 정보(번호 · 만료일 · 발급 국가) 넣기 · 바꾸기 |
+| `DELETE /travelers/{travelerId}/passport` | 여권 정보 지우기. 이미 없어도 성공 |
+| `DELETE /travelers/{travelerId}` | 여행자 지우기 |
+
+- 여권은 기본 정보와 따로 바꾼다. 응답은 여권번호를 끝 4자리만 보이므로(`*****5678`), 한 요청에 넣으면 FE가 수정할 때마다 번호를 다시 받아야 한다.
+- 영문 이름 · 여권번호 · 국가 코드는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. 영문 이름은 영문 · 공백 · 하이픈만, 여권번호는 영문 · 숫자 6~20자, 국가는 두 글자 코드(ISO 3166-1 alpha-2, JDK 국가 목록과 대조해 `ZZ`처럼 없는 코드는 거절)다. 칸이 틀리면 `COMMON400_1`.
+- 날짜는 한국 날짜로 본다. 생년월일은 1900-01-01부터 오늘까지(`TRAVELER400_1`), 여권은 만료일 당일까지 유효하다(`TRAVELER400_2`). 여행 날짜 기준 남은 유효기간은 주문을 만들 때 본다(`CHECKOUT400_4`).
+- 여권번호는 `EncryptedStringConverter`(AES-GCM)로 암호화해 넣는다. 여권 세 칸은 함께 있거나 함께 비어 있다(`ck_travelers_passport`). 로그에 남지 않게 여권 요청 · 값 객체의 `toString()`도 번호를 가린다.
+- 본인은 한 명만 둔다(`TRAVELER409_1`). 저장 전에 확인하고, 동시에 두 요청이 통과하면 부분 유니크 인덱스 `uk_travelers_user_self`가 하나를 막아 같은 코드로 바꾼다.
+- 최대 10명(`TRAVELER409_2`). 저장 전에 세기만 해서 동시에 등록하면 한두 명 넘을 수 있다. 남용을 막는 한도라 잠그지 않았다.
+- 남의 여행자는 없는 것으로 본다(`TRAVELER404_1`). 쓰기(등록 · 수정 · 여권)는 탈퇴한 회원이면 `USER401_1`이다.
+- 쓰기(등록 · 수정 · 여권)는 `UserService.lockActiveUser`로 회원 행을 잠근 뒤 탈퇴 여부를 본다. 탈퇴(`UserService.withdraw`)도 같은 행을 먼저 잠근다. 그래서 등록이 먼저면 탈퇴가 기다렸다가 새 여행자까지 지우고, 탈퇴가 먼저면 등록이 기다렸다가 `USER401_1`로 거절된다(탈퇴 뒤에 개인정보가 남지 않는다).
+- `@DynamicUpdate`로 바뀐 열만 UPDATE한다. 기본 정보 수정과 여권 변경이 동시에 와도 한쪽이 읽은 때의 값으로 다른 쪽 변경을 되돌리지 않는다.
+- 탈퇴하면 `UserWithdrawnEvent`를 받아 그 회원의 여행자를 모두 지운다(사용자는 soft delete라 CASCADE가 돌지 않는다).
+- 지우면 행을 지운다(soft delete가 아니다). 주문(checkout)은 예약할 때의 이름 · 여권 값을 자기 행에 복사해 두고 `travelers`를 참조하지 않는다. 주문 쪽을 만들 때 이 규칙을 지킨다.
+- 패스키 재확인은 걸지 않았다. 번호 전체를 내려주지 않고, 결제는 어차피 패스키로 승인한다.
 
 ### 장소 추천 검색 (숙소 위치와 추천 장소 화면)
 
@@ -273,8 +328,8 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 | --- | --- | --- |
 | 장소 DB | Overture Maps Places를 도시 범위로 적재한 `places`(V8). [`tools/place-ingest`](../tools/place-ingest/README.md)로 넣는다 | 저장·가공·AI 입력 모두 가능(CDLA-Permissive-2.0 · Apache-2.0 · CC0). 화면에 출처 표기 |
 | 웹 근거 | `PlaceWebSearchClient`(searxng · tavily · exa · mock). 검색 API가 준 제목·발췌·링크 | 이름 대조(언급 수)에 쓴다. LLM에는 `usage = AI_INPUT`만 넘긴다(타베로그·레딧·네이버·SNS는 `LINK_ONLY`) |
-| 표시 전용 후기 | `ReviewLinkClient`(kakao · mock). 블로그 제목·썸네일·링크 | 화면에만 그대로 보여 준다. LLM 입력·순위 계산·오래 저장하기에 쓰지 않는다(카카오 데브톡 답변) |
-| 표시 전용 대표 사진 | `PlaceImageClient`(kakao · mock, `review-link`를 따른다). 이미지 검색 첫 결과의 사진·썸네일·문서 링크(V12) | 후기와 같이 화면에만 보여 주고 후기를 다시 찾을 때 함께 바꾼다. 검색이 실패하면 지운다(오래된 사진을 남기지 않는다) |
+| 표시 전용 후기 | `ReviewLinkClient`(kakao · mock). 블로그 제목·썸네일·링크 | 화면에만 그대로 보여 준다. LLM 입력·순위 계산·오래 저장하기에 쓰지 않는다(카카오 데브톡 답변). 같은 검색어의 결과는 DB가 아니라 서버 메모리에만 두고 다시 쓴다(`review-cache-ttl`, 기본 48시간). 저장한 후기를 `review-ttl`(24시간) 뒤 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않으므로, 화면의 후기·사진은 최대 `review-ttl + review-cache-ttl` 전 결과일 수 있다 |
+| 표시 전용 대표 사진 | `PlaceImageClient`(kakao · mock, `review-link`를 따른다). 이미지 검색 첫 결과의 사진·썸네일·문서 링크(V12) | 후기와 같이 화면에만 보여 주고 후기를 다시 찾을 때 함께 바꾼다. 검색이 실패하면 지운다(오래된 사진을 남기지 않는다). 같은 검색어의 결과는 후기처럼 서버 메모리에만 둔다(`review-cache-ttl`) |
 | 사진 없는 장소의 지도 사진 | `PlaceMapPhotoClient`(google, `GOOGLE_PLACES_API_KEY`가 있을 때만). 이미지 검색도 후기 썸네일도 없는 장소만, 응답을 만들 때 `PlaceMapPhotoFinder`가 장소 ID → 첫 사진 → 사진 주소 순서로 찾는다 | 사진 주소는 DB에 저장하지 않고 서버 메모리에 10분만 둔다(장소 ID만 DB에 30일). 유료 호출은 월 900 · 일 100회 한도(`google_place_photos`)를 넘지 않고, 화면에는 "Google Maps" 출처를 보인다(`photoSource = GOOGLE_MAPS`). 실패하거나 3초를 넘기면 사진 없이 응답한다 |
 
 `PlaceSearchService`의 흐름:
@@ -297,7 +352,7 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 
 | 보내는 것 | 받는 것 |
 | --- | --- |
-| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수 | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
+| 도시 · 동네 이름, 체험 문장, 장소 수정 요청(최근 5개를 번호를 붙여 오래된 것부터, 1,000자를 넘으면 오래된 것부터 뺀다), 묶음별 후보(`P1`, `P2` …, 이름 · 분류 · 거리 · 이름이 나온 근거 번호), `AI_INPUT` 근거의 제목 · 발췌(최대 30건), 묶음당 고를 수, 회원 성향(연령대 · 관심사 문구, 있을 때만) | 요청 구절(`phrases`), 동네 한국어 이름, 고른 장소(`key` · 묶음 · 한국어 이름 · 종류 · 한 줄 이유 · 맞는 구절 · 이유에 쓴 근거 번호) |
 
 - 좌표 · 주소 · 점수 · `LINK_ONLY` 근거(제목 포함) · 카카오 후기는 보내지 않는다.
 - agent(`keep_valid`)와 core(`PlaceLlmSelector.validate`)가 같은 규칙으로 한 번씩 거른다: 보낸 적 없는 key · 묶음, 앞 묶음에서 이미 고른 장소, 묶음 한도 초과, 보낸 적 없는 근거 번호, `phrases`에 없는 구절을 버리고 글자 수를 자른다. 남는 장소가 없으면 실패로 보고 점수 순으로 고른다.
@@ -312,6 +367,10 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
   2. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센다. 위의 거절은 세지 않는다.
   3. 수정 요청을 앞서 보낸 수정 요청에 이어 붙여(항공 · 숙소 선택은 그대로) 위 흐름을 돌리고 저장한다. 실제로 쓴 수정 요청(최근 5개, 1,000자 안)을 행에 남기고 응답 `revisions`로 보여 준다.
 - `GET …/places`: 마지막 추천. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false`다.
+- `GET …/places/map-info`: 마지막 추천의 장소마다 Google Maps 평점(Place Details)과 숙소에서 실제 길로 걸어가는 시간(Routes API)을 준다.
+  - 유료이고 약관상 저장할 수 없어 추천 응답과 나눴다. 화면이 장소를 보여 줄 때 한 번 부르고, 서버는 DB에도 메모리에도 두지 않는다. 오래 두는 것은 장소 ID뿐이다(사진과 같은 30일 캐시).
+  - 응답은 언제나 성공이다. 키가 없거나 한도(`trupass.places.google-map-info`)가 찼거나 3초 안에 못 받은 값은 비우고, 화면은 추천 응답의 어림값("도보 약 8분", 직선거리 × 1.3)을 그대로 쓴다. 후보 고르기 · 순위도 어림값으로 한다.
+  - 화면은 `attribution`("Google Maps")과 도보 시간을 보여 줄 때의 `walkNotice`(베타 안내)를 함께 보여야 하고, Google이 아닌 지도와 같이 쓰지 않는다(약관).
 - 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 적용한 수정 요청 · 구절 · 선정 방식 · 안내. 숙소 좌표는 공급사가 준 것만 적고 Google Places로 찾은 좌표는 `null`로 두어 응답할 때 위치 검색 캐시에서 채운다, V11) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
 - 표시 전용 후기는 `reviews_expire_at`이 지나면 `GET`에서 지우고 다시 찾는다. 다시 찾을 시각은 모두 찾았으면 `trupass.places.review-ttl`(24시간) 뒤, 실패한 장소가 있으면 10분 뒤다(실패한 장소는 오래된 후기를 남기지 않고 비운다). 동시에 여러 `GET`이 와도 `UPDATE … WHERE reviews_expire_at <= now`로 차례를 잡은 요청 하나만 다시 찾고, 나머지는 저장된 후기를 그대로 보여 준다. 후기를 바꿀 때는 추천 행을 잠근다.
 - "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다. `GET`은 추천 행 · 항목 · 후기를 한 스냅샷(REPEATABLE READ, 읽기 전용)에서 읽어 안내와 후기가 어긋나지 않는다.
@@ -332,15 +391,16 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 ```yaml
 trupass:
   clients:
-    merchant: mock          # mock | duffel
+    merchant: mock          # mock | supplier (항공 Duffel · 숙소 LiteAPI)
     payment: mock           # mock | toss
     audit: localfile        # localfile | s3 (s3면 trupass.audit.s3.bucket 필요)
+    mail: mock              # mock | ses (ses면 trupass.documents.mail.from 필요)
     place-web-search: mock  # mock | searxng | tavily | exa
     review-link: mock       # mock | kakao (장소 대표 사진도 같이 고른다)
     place-selection: agent  # agent | mock
 ```
 
-환경 변수로는 `TRUPASS_CLIENTS_MERCHANT=duffel`처럼 바꾼다. 값은 enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
+환경 변수로는 `TRUPASS_CLIENTS_MERCHANT=supplier`처럼 바꾼다. 값은 enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
 구현체 연결은 `global/config/ClientConfig` 한 곳에서만 한다.
 
 ## 5. agent 구조
@@ -392,8 +452,175 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 
 - 실패하면 성공한 단계를 **역순으로 되돌린다**. 판매자 hold는 release하고, 사용자 결제는 토스 부분 취소로 돌려준다.
 - 자동 되돌리기는 **1회 재시도**까지만 한다. 그래도 실패하면 `NEEDS_MANUAL_REVIEW` 상태로 멈춘다.
-- 주문 진행 상태는 메모리가 아니라 DB(`checkout`, `checkout_step`)에 저장한다.
+- 주문 진행 상태는 메모리가 아니라 DB(`checkouts`, `checkout_items`, `checkout_steps`, V21)에 저장한다.
 - 멱등키는 `IdempotencyKey.of(checkoutId, merchantId, step)`으로 만든다. COLLECT처럼 판매자가 없는 단계는 `IdempotencyKey.PLATFORM`(`trupass`)을 쓴다.
+
+### 주문 진행 엔진 (`checkout/service`)
+
+- `CheckoutService.start`: 항목(판매자마다 하나, 1~5개)과 내 ACTIVE 카드를 확인하고, 주문 · 항목 · **모든 단계(PENDING)** 를 한 트랜잭션으로 만든다. 단계를 미리 만들어 두므로 멱등키(`{publicId}:{판매자}:{단계}`)가 재개해도 바뀌지 않는다. 진행은 커밋 뒤 가상 스레드에서 시작하고, 바로 `IN_PROGRESS`를 돌려준다. 사용자당 진행 중(`IN_PROGRESS` · `COMPENSATING`) 주문은 하나다(부분 유니크 인덱스 `uk_checkouts_user_running`, 겹치면 `CHECKOUT409_3`).
+- `CheckoutRunner`: 단계마다 "시도 기록(트랜잭션) → 판매자 · PG 호출(트랜잭션 밖) → 결과 기록(트랜잭션)"을 한다(규칙 6). 시간 초과 · 상대 서버 오류는 같은 키로 한 번 더 부르고, 그래도 안 되면 `outcome_unknown`(처리됐는지 모르는 실패)으로 남긴다.
+- 되돌리기(역순):
+  1. 대금을 보낸 판매자: 예약을 확정한 뒤 취소해 돌려받는다(mock-merchant의 환불 경로가 예약 취소뿐이다). 확정되지 않았으면 CONFIRM의 키로 다시 확정해 예약 번호를 얻는다.
+  2. 사용자 결제: 돌려받지 못한 판매자 몫을 뺀 금액만 취소한다(전부면 전체 취소). 결제됐는지 모르면 COLLECT의 키로 다시 불러 PG의 첫 결과를 확인한다.
+  3. 잡아 둔 자리: 해제한다. 잡았는지 모르면 HOLD의 키로 다시 물어 hold id를 얻는다. 해제 실패는 돈이 걸리지 않고 판매자가 만료 시각에 풀어 주므로 수동 확인으로 보내지 않는다.
+  - 각각 1회 재시도. 돈이 돌아오지 않은 곳이 남으면 `NEEDS_MANUAL_REVIEW`, 아니면 `COMPENSATED`.
+- 실행자 하나만 진행한다: `checkouts.lease_until`을 조건부 UPDATE로 잡고(`claim`), 단계마다 늘린다(`trupass.checkout.lease`, 2분). 서버가 꺼져 lease가 끝난 주문은 `CheckoutResumer`가 시작할 때와 30초마다(`trupass.checkout.resume-interval`) 이어서 진행한다. 같은 키로 다시 부르므로 판매자 · PG에 두 번 처리되지 않는다.
+- 펜싱: `claim`은 실행자 토큰(`checkouts.lease_owner`)도 새로 남긴다. 단계 시도 · 성공 · 실패, 되돌리기 전환 · 결과, 주문 종료는 모두 주문 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 토큰이 같을 때만 적고, lease 연장 · 해제도 토큰이 같을 때만 바꾼다. 호출이 lease보다 오래 걸려 다른 실행자가 넘겨받으면, 돌아온 이전 실행자는 `LeaseLostException`으로 기록 · 보상 없이 멈춘다. 보장하는 것은 DB 기록이다. 외부 호출은 시도 기록(토큰 확인) 뒤에 하고, 기록 없이 이어서 부르는 호출(같은 키 재시도, 확정 뒤 취소, 해제)도 직전에 토큰을 확인한다(`requireOwner`). 그래도 이미 나간 호출이나 확인 직후 넘겨받힌 경우의 호출은 상대에게 닿을 수 있으므로, 그 중복은 멱등키로 상대가 한 번만 처리하는 데 맡긴다.
+- 같은 실행 안에서 첫 호출이 결과를 모르는 실패(시간 초과 등)였는데 다시 부른 호출이 다른 이유로 실패해도, 결과를 모르는 실패로 적는다.
+- 앞선 실행이 부르고 결과를 적지 못한 단계(시도 수 > 0)를 다시 부를 때 실패하면, 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혔더라도 결과를 모르는 실패로 적는다. 되돌리기가 같은 키로 다시 확인하고, 확인할 수 없으면 `NEEDS_MANUAL_REVIEW`로 멈춘다(승인된 결제를 두고 `COMPENSATED`로 닫지 않는다).
+- HOLD 금액이 주문 항목보다 높거나 통화가 다르면, hold id와 되돌리기 전환을 한 트랜잭션에 적고 결제(COLLECT) 전에 멈춘다(`CHECKOUT409_2`).
+- 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`. Mock PG와 토스는 모두 한다) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
+- 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
+- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP) 또는 실제 공급사(`SupplierMerchantClient`, 아래)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다.
+- 주문은 결제한 결제사(`checkouts.payment_provider`)와 같은 설정일 때만 진행 · 재개한다. 다른 결제사는 그 결제를 몰라 "승인되지 않았다"고 답하고, 그러면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정이 다른 주문이 있으면 `CheckoutResumer`가 에러 로그를 남기고, 설정을 되돌리면 이어 간다.
+- 토스 취소(`TossPaymentClient.cancel`): `POST /v1/payments/{paymentKey}/cancel`에 단계와 같은 규칙의 멱등키를 보낸다(토스는 15일 동안 처음 결과를 돌려준다).
+  - 취소 거절은 `PAYMENT422_5`다. 엔진이 `PAYMENT422_1`을 "승인되지 않았다"로 읽어 되돌림 완료로 닫으므로 그 코드를 쓰지 않는다.
+  - 전액 취소인데 이미 전부 취소된 결제면 조회한 결과로 성공 처리한다. 부분 취소인데 이미 전부 취소됐으면 의도보다 많이 돌려준 것이라 거절로 보고 수동 확인으로 멈춘다.
+- 결제 웹훅(`POST /webhooks/payments`, 토스 `PAYMENT_STATUS_CHANGED`): 본문은 결제 키를 알려 주는 신호로만 쓰고 `GET /v1/payments/{paymentKey}`로 다시 조회한 상태를 쓴다. 그래서 본문을 꾸며 보내도 상태를 바꿀 수 없다. 웹훅 서명은 검증하지 않는다.
+  - `PaymentService`가 `PaymentStatusChangedEvent`를 발행하고 `CheckoutPaymentListener`가 받는다(결제 → 주문 의존을 만들지 않는다).
+  - 원장에 적힌 환불보다 많이 취소됐으면 그 차이를 원장에 적는다. 결제사 화면에서 취소했거나, 우리가 부른 취소의 응답을 잃은 경우다. 완료된 주문이면 `NEEDS_MANUAL_REVIEW`(실패 코드 `CHECKOUT409_6`)로 돌린다. 예약은 자동으로 취소하지 않는다.
+  - 승인 응답을 잃어 결제 키를 끝내 확인하지 못한 주문도, 토스가 그 주문번호의 취소라고 알려 오면 결제와 취소를 함께 적는다. 원장이 맞아도 수동 확인 상태는 사람이 푼다.
+  - 진행 중이거나 되돌리는 중인 주문이면 `CHECKOUT409_1`로 답해 토스가 나중에 다시 보내게 한다(실행자가 맡고 있는 주문을 밖에서 바꾸지 않는다).
+  - 주문은 결제 키가 아니라 토스가 돌려준 주문번호(`orderId` = `public_id`)로 찾는다. 승인 직후 결제 키를 저장하기 전에 온 취소도 놓치지 않는다.
+  - 토스는 자동결제 승인 때는 웹훅을 보내지 않는다. 승인 결과는 엔진이 결제를 부른 응답으로 안다.
+- Mock PG와 mock-merchant는 상태를 메모리에만 둔다(개발용 한계. 토스 · 실제 판매자는 상태를 그쪽이 가진다).
+  - 그래도 다시 띄운 뒤에 카드를 쓰고 결제 · 예약을 취소할 수 있다. Mock PG는 자기가 낸 모양의 billing key를 받아 주고, 결제 키에 금액을 담아 두었다가 되살린다. 결제 키는 멱등키로 만들어 같은 키로 다시 승인하면 같은 결제가 나온다. mock-merchant는 예약번호에 금액과 확정 시각을 담는다.
+  - 다시 띄우기 전에 일부를 취소한 것과 폐기한 billing key는 잊는다. 폐기한 카드는 DB에서 지워져 있어 결제에 쓰이지 않는다.
+  - mock-merchant를 다시 띄우면 확정하지 않은 hold와 견적은 잃는다. core는 DB에 성공으로 적힌 단계를 판매자에게 다시 확인하지 않는다.
+
+### 실제 판매자 예약 (`merchant/client/supplier` · `duffel` · `liteapi`)
+
+`trupass.clients.merchant=supplier`면 항공은 Duffel, 숙소는 LiteAPI로 예약한다. 테스트 키만 받는다. 주문 항목의 `merchant_id`로 나눠 부르고, `DUFFEL` · `LITEAPI`가 아니면 mock-merchant를 부른다. 설정을 바꾸기 전에 만든 주문도 이어 가고 취소할 수 있다.
+
+| 단계 | Duffel | LiteAPI |
+| --- | --- | --- |
+| 견적 | `GET /air/offers/{id}` | `POST /rates/prebook` |
+| HOLD | 나중에 결제할 수 있는 표면 결제 없는 주문(`type=hold`). 아니면 값만 다시 확인 | `GET /prebooks/{id}`로 값만 다시 확인 |
+| PAY | 잡아 둔 주문은 `POST /air/payments`, 아니면 결제와 함께 주문(`type=instant`). Duffel 잔액 | `POST /rates/book`(`ACC_CREDIT_CARD`) |
+| CONFIRM | 결제된 주문 조회. PNR을 예약번호로 | `clientReference`로 예약 조회. 호텔 확인번호가 있으면 예약번호로 |
+| 취소 견적 | 취소를 만들기만 한다(확정하지 않으면 예약은 그대로) | 견적 API가 없어 예약의 취소 규정으로 계산 |
+| 취소 | 취소를 만들고 확정 | `PUT /bookings/{id}` |
+
+- **다시 부를 때 새로 만들지 않는다.** Duffel은 멱등키를 받지 않고, 응답을 잃은 주문을 다시 보내지 말라고 한다. 엔진은 앞서 불렀을 수 있는 HOLD · PAY에 `again`을 넘기고, 공급사 구현체는 그때 만들어진 것을 찾기만 한다(Duffel은 `offer_id`, LiteAPI는 `clientReference`). 못 찾으면 결과를 모르는 실패로 남아 수동 확인으로 간다. 두 번 예약하는 것보다 사람이 보는 쪽을 골랐다.
+- **CONFIRM은 거절(`MERCHANT422_1`)로 답하지 않는다.** 되돌리기가 CONFIRM 거절을 "대금이 가지 않았다"로 읽기 때문이다. 주문이 없거나 결제 전으로 보이면 모르는 결과로 답한다.
+- 예약 · 결제를 보내기 전의 조회는 두 번 실패하면 확실한 실패로 끝낸다. 돈이 움직이지 않았으므로 되돌리고 닫는다.
+- 금액: Duffel 테스트 계정은 USD다. 견적 번호(`checkout_items.offer_id`)에 공급사 금액과 그때의 원화 금액을 함께 적는다(`off_1|USD|40140|561960`). 공급사 금액이 그대로면 환율이 달라져도 견적 금액을 쓴다. 환불은 결제한 원화 금액에 공급사 환불 비율을 곱한다.
+- Duffel이 돈이 아닌 것(크레딧 · 바우처)으로 돌려주는 취소는 확정하지 않고 거절한다.
+- 여행자의 여권 정보는 판매자를 부르기 직전에 읽어 넘기고 로그에 남기지 않는다(`Traveler.toString`에서 뺀다). 연락처는 여행자 것이 아니라 Trupass 것을 쓴다.
+- 여행자가 쓰는 예약번호(PNR)는 `checkout_items.booking_reference`(V30)에 적는다. 비어 있으면 CONFIRM 단계의 번호를 보여 준다. 취소할 때는 언제나 CONFIRM 단계의 번호를 쓴다.
+- 예약 응답을 130초까지 기다리므로 `trupass.checkout.lease`가 그보다 넉넉해야 한다(예약 호출 두 번 + 조회 네 번, 기본값으로 380초). 짧으면 기동하지 않는다. 7분을 권한다.
+- 실제 테스트 키로 부른 적은 아직 없다. 요청 · 응답은 두 공급사 문서를 보고 맞췄다.
+
+### 원장 (`ledger`)
+
+돈이 움직일 때마다 `ledger_entries`에 분개 한 줄을 남긴다. 한 줄이 차변 · 대변 계정과 금액을 모두 가져 늘 균형이 맞는다. 고치거나 지우지 않는다.
+
+| 종류 | 언제 | 차변 → 대변 |
+| --- | --- | --- |
+| `CUSTOMER_PAYMENT` | COLLECT 성공 | `PG_RECEIVABLE` → `CUSTOMER_DEPOSIT` |
+| `MERCHANT_PAYMENT` | PAY 성공 | `CUSTOMER_DEPOSIT` → `MERCHANT_BALANCE` |
+| `MERCHANT_REFUND` | 예약 취소로 돌려받음 | `MERCHANT_BALANCE` → `CUSTOMER_DEPOSIT` |
+| `CUSTOMER_REFUND` | 결제 취소 | `CUSTOMER_DEPOSIT` → `PG_RECEIVABLE` |
+
+- `CheckoutStore`가 단계 상태를 적는 트랜잭션에서 함께 적는다. 그래서 단계는 성공인데 원장에 없는 경우가 생기지 않는다. 키는 외부 호출 멱등키와 같은 규칙이라 재개 · 재시도해도 한 번만 남는다. 같은 키에 다른 금액이 오면 던진다.
+- 환불은 요청한 금액이 아니라 판매자 · 결제사가 실제로 돌려준 금액을 적는다. 사용자 환불은 이번 취소액이 아니라 그 결제에서 지금까지 취소된 전부에서 이미 적은 환불을 뺀 값이라, 되돌리기 전에 결제사 화면에서 일부를 취소했어도 맞는다.
+- 원장이 생기기 전에 결제된 주문: 주문을 닫거나 취소를 적기 전에, 성공한 COLLECT · PAY가 원장에 없으면 단계 기록으로 채운다. 그래서 빈 원장의 잔액 0으로 정산이 맞다고 닫지 않는다. 이미 끝난 주문은 취소 웹훅이 올 때까지 원장에 줄이 없다.
+- 주문이 끝나면 그 주문의 `CUSTOMER_DEPOSIT` 잔액은 0이어야 한다. 완료 · 되돌림 완료로 닫을 때 0이 아니면 `NEEDS_MANUAL_REVIEW`(`CHECKOUT500_2`, 앞서 실패한 단계가 있으면 그 코드)로 닫는다. 판매자가 수수료를 떼고 돌려준 경우가 여기 걸린다.
+- 정산이 남은 주문 찾기: `CUSTOMER_DEPOSIT` 잔액이 양수면 돌려주거나 지급할 돈이 남았고, 음수면 받은 것보다 많이 내보냈다.
+
+```sql
+SELECT checkout_id, SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amount END) AS deposit
+FROM ledger_entries
+WHERE 'CUSTOMER_DEPOSIT' IN (credit_account, debit_account)
+GROUP BY checkout_id
+HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amount END) <> 0;
+```
+
+### 주문 공개 API (`checkout/controller`)
+
+검색에서 고른 조합을 사용자가 한 번 승인하면 판매자별로 예약 · 결제가 진행된다(노션 "결제·정산 흐름" Case 1 · 3).
+
+1. `POST /checkouts` → `CheckoutDraftService.create`: 초안(DRAFT)을 만든다. 돈은 움직이지 않는다.
+   - 검색 버전의 지금 조합(`SearchQueryService.combination`)을 항공 · 숙소 항목으로 바꾼다. 어느 판매자에게 맡길지는 `MerchantClient.merchantFor`가 정한다(Mock은 A · B, 실제 공급사는 `DUFFEL` · `LITEAPI`).
+   - 여행자는 검색 인원과 같은 수(`CHECKOUT400_2`), 모두 여권 정보가 있어야 한다(`CHECKOUT400_3`). 해외 여행이면 여권이 여행이 끝나는 날(오는 편 도착일, 편도면 체크아웃 날)까지 유효해야 한다(`CHECKOUT400_4`). 입국일부터 6개월 안에 만료되면 막지 않고 `travelers[].passportExpiresSoon`으로 알린다(6개월을 요구하는지는 나라마다 다르다). 국내 여행(출발 · 도착 도시가 같은 나라)은 만료일을 보지 않는다. 판매자 개인정보 제공 동의가 없으면 `COMMON400_1`. 고른 여행자를 `checkout_travelers`에 복사한다(여권번호 암호화). 여행자를 고치거나 지워도 주문은 그대로다.
+   - 판매자 견적(`MerchantClient.quote`, 멱등키 `{publicId}:{판매자}:QUOTE`)으로 금액을 확정한다. 견적이 검색 금액과 달라도 초안을 만들고 `priceChanged`와 항목별 `amount`(견적) · `searchedAmount`(검색)로 알린다. 사용자는 바뀐 금액을 보고 승인한다.
+   - 결제 권한(`MandateAuthorizationService.authorize`)이 허락해야 한다: 유효한 권한(`MANDATE404_2`), 허용 항목(`MANDATE422_1`), 원화(`MANDATE422_4`), 1회 한도(`MANDATE422_2`), 월 한도(`MANDATE422_3`, 이번 달 한국 시간으로 승인한 주문 금액 합 + 이 주문). 견적 전에 검색 금액으로 한 번, 견적 뒤 견적 금액으로 한 번 본다. 결제 카드는 결제 권한에 연결된 카드다.
+   - 승인 기한(`expiresAt`)은 가장 이른 견적 만료와 `trupass.checkout.draft-ttl`(10분) 중 이른 쪽이다.
+2. `POST /checkouts/{id}/approve` → `CheckoutService.approve`: 초안을 승인하고(DRAFT → IN_PROGRESS) 엔진을 뒤에서 시작한다.
+   - 결제 권한을 다시 본다(그사이 폐기 · 한도 사용). 초안을 만든 권한 · 카드가 아니면 `CHECKOUT409_5`.
+   - 승인 방식이 결제마다 패스키(`PASSKEY_EVERY_PAYMENT`)면 재확인 토큰(`CHECKOUT_APPROVE`, 대상 = 주문 ID)을 확인한다. 한도 안 자동(`AUTO_WITHIN_LIMIT`)이면 받지 않는다. 토큰은 Redis라 트랜잭션 밖에서 먼저 확인한다.
+   - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`.
+3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태).
+
+### 예약 취소와 환불 (`checkout`)
+
+완료된 예약을 사용자가 취소한다. 항공과 숙소를 함께, 출발 전날(한국 날짜)까지다. 환불 금액은 판매자가 정하고, Trupass는 판매자가 돌려준 돈을 그대로 돌려준다(수수료를 더 떼지 않는다).
+
+1. `GET /checkouts/{id}/cancellation` → `CheckoutCancellationService.quote`: 판매자마다 지금 돌려줄 금액을 물어(`MerchantClient.quoteCancellation`) 합계와 항목별 수수료를 준다. 아무것도 바꾸지 않는다. 출발일이 됐으면 `CHECKOUT409_7`, 결제한 결제사가 지금 설정과 다르면 `CHECKOUT503_2`.
+2. `POST /checkouts/{id}/cancellation` → `cancel`: 사용자가 확인한 환불 금액(`refundAmount`)을 받는다. 견적을 다시 받아 그보다 적으면 `CHECKOUT409_8`로 멈춘다. 그다음 패스키 재확인(`BOOKING_CANCEL`, 대상 = 주문 ID)을 언제나 받고, 주문을 `CANCELLING`으로 바꾼 뒤 엔진을 뒤에서 시작한다.
+3. `CheckoutRunner.cancel`: 판매자 예약을 항공 → 숙소 순서로 취소하고(멱등키 `{publicId}:{판매자}:CANCEL_{요청 번째}`), 모든 결과가 정해지면 돌려받은 합계를 한 번에 환불한다(`{publicId}:trupass:CANCEL_REFUND`). 돌려받은 돈과 환불은 원장에 `MERCHANT_REFUND` · `CUSTOMER_REFUND`로 적는다.
+
+| 결과 | 주문 상태 |
+| --- | --- |
+| 모두 취소됐고, 확인한 금액 이상을 돌려줬고, 맡은 돈이 0 | `CANCELLED`, 취소 메일 |
+| 첫 예약부터 거절(바뀐 것이 없다) | `COMPLETED`로 돌아가고 `cancel_error`에 까닭. 다시 요청할 수 있다 |
+| 상대가 답하지 않음(취소됐는지 모른다) | `CANCELLING`인 채 놓는다. `CheckoutResumer`가 30초마다 같은 키로 이어 가고, 20번을 넘으면 수동 확인 |
+| 일부만 취소됨, 환불 거절, 확인한 금액보다 적게 돌려받음 | 돌려받은 몫은 환불하고 `NEEDS_MANUAL_REVIEW`(`CHECKOUT500_3`) |
+
+- 항공을 먼저 취소한다. 항공이 거절하면 숙소를 건드리지 않고 멈출 수 있다.
+- 결과를 모르던 예약이 나중에 거절되면, 앞선 호출이 처리됐을 수 있어 완료로 돌아가지 않는다.
+- 단계(`checkout_steps`)는 바꾸지 않는다. 취소 결과는 `checkouts` · `checkout_items`의 취소 칸(V27)에 적는다. 단계의 `updated_at`이 결제 시각으로 쓰이고, `COMPENSATED`는 예약하다 실패해 되돌린 것을 뜻하기 때문이다.
+- 취소하는 중에도 새 주문을 할 수 있다(`uk_checkouts_user_running`에 넣지 않는다). 결제 권한 월 한도는 결제 금액에서 돌려준 돈을 뺀 값으로 센다.
+- 취소하는 중에 온 결제 취소 웹훅은 진행 중인 주문과 같이 `CHECKOUT409_1`로 답해 나중에 다시 받는다.
+- 정하지 않은 것: 항공이나 숙소만 따로 취소하기, 출발한 뒤의 환불, Trupass 취소 수수료.
+
+회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
+
+### 내 여행 (`trip`)
+
+예약이 끝난 주문을 여행으로 보여 준다. `GET /trips`는 다가오는 여행(여행 중 포함)과 지난 여행, `GET /trips/{tripId}`는 날짜별 일정과 결제 요약이다. `tripId`는 주문 ID다.
+
+- 여행 내용은 검색 결과가 아니라 `checkout_trips`(V25)를 읽는다. 검색에서 고른 조합은 주문한 뒤에도 바꿀 수 있어, 초안을 만들 때 견적을 받은 바로 그 조합의 항공 · 숙소 · 날짜 · 카드를 같은 트랜잭션에서 복사해 둔다(`SearchQueryService.selectedTrip`이 한 번에 읽는다).
+- 숙소 좌표는 공급사가 준 것만 복사한다. Google Places로 찾은 좌표는 30일까지만 저장할 수 있다.
+- 나오는 주문: `COMPLETED`(`CONFIRMED`), 취소하는 중(`CANCELLING`), 취소한 주문(`CANCELLED`), 완료된 뒤 결제가 밖에서 취소됐거나 취소를 끝내지 못해 확인 중인 주문(`UNDER_REVIEW`). 취소한 여행은 날짜와 상관없이 `cancelled`에 따로 준다. 진행 중 · 되돌린 주문은 `TRIP404_1`이다.
+- 다가오는 · 지난 여행과 남은 날은 한국 날짜로 센다. 끝나는 날은 오는 편 도착일(편도면 체크아웃 날)이다.
+- 일정(`TripSchedule`): 가는 편 → 체크인 → 자유 일정 → 체크아웃 → 오는 편. 자유 일정은 체크인 다음 날부터 체크아웃 전날까지를 하나로 묶는다. 체크인 · 체크아웃 시각은 숙소 공급사가 주지 않아 날짜만 준다.
+- 예약번호는 판매자별 CONFIRM 단계의 번호, 주문번호는 `Checkout.orderNo`(`TP-20261110-0417`)다.
+- V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
+
+### 여행 문서와 확정 메일 (`document`)
+
+예약이 확정되면 결제 영수증 · 항공 예약 확정서 · 숙소 예약 확정서를 PDF로 붙인 메일 한 통을 가입 이메일로 보낸다. 같은 문서를 내 여행에서 내려받고, 메일을 다시 보낼 수 있다.
+
+- **문서:** 저장하지 않고 부를 때마다 주문의 복사본(`checkout_trips` · 항목 · 여행자)으로 만든다. 취소하기 전까지 내용이 같다. 취소한 여행은 영수증만 주고, 거기에 수수료와 환불 금액을 함께 적는다. 이름만 읽고 여권 정보는 복호화하지 않는다. 판매자가 항공권 번호를 주지 않아 "e-티켓"이라고 부르지 않는다.
+- **테스트 안내:** 지금은 판매자가 Mock이고 토스도 테스트 키만 받으므로, 문서와 메일에 실제 예약이 아니라고 적는다(`trupass.documents.test-notice`). 판매자와 결제가 모두 실제로 바뀐 뒤에만 끈다. 문서를 만들 때의 설정을 따르므로, 끄면 예전 테스트 주문의 문서에서도 안내가 사라진다. 끄기 전에 테스트 주문을 주문마다 구분하게 바꿔야 한다.
+- **글꼴:** 나눔고딕(OFL)을 앱에 넣고 쓴 글자만 PDF에 담는다. 글꼴에 없는 글자는 악센트를 떼고, 그래도 없으면 `?`로 적는다. 한자 · 태국어로만 된 주소는 읽을 수 없게 나올 수 있다.
+- **발송 대기열(`document_mails`, V26):** 주문을 `COMPLETED`로 닫는 트랜잭션에서 `CheckoutCompletedEvent`를 받아 한 줄을 함께 적는다. 서버가 바로 꺼져도 메일이 빠지지 않는다. 확정 메일은 주문마다 한 줄뿐이다(부분 unique index). 취소가 끝나면 `CheckoutCancelledEvent`로 취소 메일을 같은 방식으로 적는다. 확정 메일이 나가기 전에 취소했으면 확정 메일은 포기하고 취소 메일만 보낸다.
+- **보내기:** `DocumentMailSender`가 10초마다 보낼 차례인 줄을 맡아(2분) 트랜잭션 밖에서 보내고 결과를 적는다. 맡은 시간이 지나면 다른 서버가 다시 맡고, 늦게 온 결과는 적지 않는다.
+  - `fixedRate`로 돌린다. `fixedDelay` 작업은 서버마다 스레드 하나를 나눠 써서, 발송이 느리면 멈춘 주문을 이어 가는 작업까지 밀린다.
+  - 닿지 못했으면 1분 · 5분 · 30분 · 2시간 뒤 다시 보내고, 그래도 안 되면 `FAILED`다. 메일 자체를 거절하면 바로 `FAILED`다.
+  - 발송 서비스가 받은 뒤 결과를 적기 전에 서버가 꺼지면 같은 메일이 두 통 갈 수 있다. SES에 멱등 키가 없어 빠지는 쪽보다 겹치는 쪽을 골랐다.
+  - 받는 주소는 저장하지 않고 보낼 때 회원에서 읽는다. 탈퇴한 회원과 확인 중(`UNDER_REVIEW`)인 예약에는 보내지 않는다.
+- **상태:** `SENT`는 SES가 받았다는 뜻이고 받은편지함에 닿았다는 뜻은 아니다. Mock이면 `SIMULATED`라 화면이 보냈다고 쓰지 않게 한다.
+- **다시 보내기:** 여행마다 24시간에 5번(`DOCUMENT429_1`). 보낼 메일이 이미 있으면 늘리지 않는다.
+- 확인 중인 예약은 결제가 취소됐을 수 있어 문서를 주지 않는다(목록은 빈 배열, 내려받기 · 다시 보내기는 `DOCUMENT409_1`). 취소하는 중에도 같다(`DOCUMENT409_2`).
+
+### 결제 내역 (`checkout`)
+
+`GET /payments`는 결제한 주문을 최근 순으로 준다. 내 여행과 달리 예약에 실패해 돌려준 결제도 나온다. 금액과 시각은 원장(`CUSTOMER_PAYMENT` · `CUSTOMER_REFUND`)에서 읽는다.
+
+- 나오는 주문: 결제 키를 받은 주문과, 결제됐는지 몰라 확인 중인 주문. 결제하기 전에 끝난 주문은 나오지 않는다.
+- `tripId`가 있으면 내 여행에 있는 주문이라 상세와 영수증을 볼 수 있다. 예약에 실패한 주문은 영수증이 없다.
+- 주문 ID로 나눠 읽는다(`before` · `nextBefore`). 읽는 사이 새 주문이 생겨도 같은 줄이 두 번 나오지 않는다.
+
+### 알림 (`notification`)
+
+화면 위 종에 보이는 알림이다. 예약 확정 · 실패 · 확인 중 · 취소 완료 · 취소 거절을 알린다.
+
+- 주문 결과를 적는 트랜잭션에서 `CheckoutNoticeEvent`를 받아 한 줄을 함께 적는다. 결과가 되돌려지면 알림도 남지 않는다.
+- 종류(`type`)와 주문 이름(`subject`)만 준다. 문장과 이동할 곳은 화면이 정한다.
+- 목록을 읽는 것만으로는 읽음이 되지 않는다. 화면이 보여 준 가장 최근 알림까지 `POST /notifications/read`로 알린다. 그사이 새로 온 알림은 읽지 않은 채 남는다.
+- 실시간으로 밀어 주지 않는다. 화면이 옮겨질 때 읽지 않은 수를 다시 읽는다. 탈퇴하면 모두 지운다.
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

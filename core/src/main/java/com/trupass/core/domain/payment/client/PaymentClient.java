@@ -11,6 +11,15 @@ import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
  */
 public interface PaymentClient {
 
+  /**
+   * 승인한 결제를 취소({@link #cancel})할 수 있는가. 주문 엔진은 실패하면 사용자 결제를 취소해 되돌리므로, 취소를 못 하는 결제사로는 주문을 시작하지
+   * 않는다(되돌릴 수 없는 주문이 생긴다).
+   */
+  boolean supportsCancel();
+
+  /** 결제사 이름(설정값 {@code trupass.clients.payment}와 같다). 주문에 적어 두고, 같은 결제사 설정일 때만 그 주문을 이어 간다. */
+  String provider();
+
   /** 사용자 결제를 승인한다(COLLECT). 주문당 1건이다. */
   PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request);
 

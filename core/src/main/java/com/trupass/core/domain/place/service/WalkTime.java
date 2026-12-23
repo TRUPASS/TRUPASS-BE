@@ -5,7 +5,8 @@ import java.util.Locale;
 /**
  * 직선거리로 도보 시간을 어림한다. 실제 길은 직선보다 길어서 1.3배로 보고, 걷는 속도는 분당 80m로 잡는다(부동산 표기 기준).
  *
- * <p>경로 API(openrouteservice 등)를 붙이기 전의 어림값이다. 화면에는 "도보 6분 (450m)"처럼 직선거리와 함께 보여 준다.
+ * <p>후보를 고르고 추천을 저장할 때 쓰는 어림값이다. 화면에는 "도보 약 6분 (450m)"처럼 직선거리와 함께 보여 준다. 실제 길로 잰 시간은 {@link
+ * PlaceMapInfoService}가 따로 준다.
  */
 public final class WalkTime {
   static final double DETOUR = 1.3;
@@ -32,8 +33,8 @@ public final class WalkTime {
     return String.format(Locale.ROOT, "%.1fkm", rounded / 1000.0);
   }
 
-  /** "도보 6분" */
+  /** "도보 약 6분". 실제 길로 잰 시간이 아니라서 "약"을 붙인다. */
   public static String walkText(double straightMeters) {
-    return "도보 " + minutes(straightMeters) + "분";
+    return "도보 약 " + minutes(straightMeters) + "분";
   }
 }

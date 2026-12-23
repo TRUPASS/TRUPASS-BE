@@ -36,6 +36,7 @@ public final class PlaceClientReqDTO {
    * @param groups 묶음별 후보(fit → sight → food → shopping). 같은 장소는 묶음이 달라도 같은 key다.
    * @param evidence AI 입력이 허용된 웹 근거만(제목·발췌). 화면 전용 근거(LINK_ONLY)는 보내지 않는다.
    * @param perGroup 묶음마다 고를 최대 수.
+   * @param travelerProfile 회원 성향. 회원 정보 입력 전이면 {@code null}이고 요청에서 빠진다.
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Selection(
@@ -45,7 +46,18 @@ public final class PlaceClientReqDTO {
       String revision,
       List<SelectionGroup> groups,
       List<SelectionEvidence> evidence,
-      @JsonProperty("per_group") int perGroup) {}
+      @JsonProperty("per_group") int perGroup,
+      @JsonProperty("traveler_profile") TravelerProfile travelerProfile) {}
+
+  /**
+   * 회원 성향. 체험 문장 · 수정 요청과 부딪히면 그쪽이 먼저다.
+   *
+   * @param ageGroup 10살 단위 연령대(예: 30). 모르면 {@code null}.
+   * @param interests 여행 관심사의 화면 문구(예: "건축 · 도시 산책"). 없으면 빈 목록.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record TravelerProfile(
+      @JsonProperty("age_group") Integer ageGroup, List<String> interests) {}
 
   /**
    * 화면 묶음 하나와 그 후보.
@@ -79,4 +91,7 @@ public final class PlaceClientReqDTO {
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record SelectionEvidence(int no, String title, String snippet, String site) {}
+
+  /** 지도 위의 한 점. */
+  public record Point(double latitude, double longitude) {}
 }

@@ -60,9 +60,10 @@ springdoc:
 trupass:
   # 외부 연동 구현체 선택 (global/config/ClientConfig)
   clients:
-    merchant: mock # mock | duffel
+    merchant: mock # mock | supplier (항공 Duffel · 숙소 LiteAPI, 테스트 환경. supplier면 trupass.supplier.contact-*, trupass.checkout.lease=7m 필요)
     payment: mock # mock | toss
     audit: localfile # localfile | s3 (S3 Object Lock 버킷. s3면 trupass.audit.s3.bucket 필요)
+    mail: mock # mock | ses (예약 확정 메일. mock은 보내지 않는다. ses면 trupass.documents.mail.from 필요)
     flight-search: duffel # duffel
     stay-search: liteapi # liteapi
     place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
@@ -74,6 +75,10 @@ trupass:
     # agent의 INTERNAL_API_KEY와 같은 값. 비어 있으면 agent가 503/401로 거절한다.
     agent-internal-api-key: ${INTERNAL_API_KEY:}
     agent-read-timeout: 30s
+  # 실제 판매자 예약(clients.merchant=supplier). 키는 아래 검색과 같은 것을 쓴다. 연락처는 항공사·호텔이 일정 변경을 알릴 Trupass 것이다.
+  supplier:
+    contact-email: ${TRUPASS_SUPPLIER_CONTACT_EMAIL:}
+    contact-phone: ${TRUPASS_SUPPLIER_CONTACT_PHONE:}
   # 항공·숙소 검색 (domain/search). Duffel·LiteAPI는 테스트·샌드박스 키만 받는다. Ignav·SerpApi는 실제 키라 운영에서만 켠다.
   search:
     read-timeout: 20s
@@ -130,6 +135,11 @@ trupass:
     daily-limit: ${TRUPASS_PLACES_DAILY_LIMIT:30}
     # 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간(후기 검색 결과를 오래 두지 않는다).
     review-ttl: 24h
+    # 후기 · 대표 사진 검색 결과를 서버 메모리에 두고 같은 검색어에 다시 쓰는 시간(DB에 저장하지 않는다).
+    # review-ttl 뒤 후기를 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않는다.
+    # 그래서 화면의 후기 · 사진은 최대 review-ttl + review-cache-ttl 전 결과일 수 있다. 0이면 끈다.
+    # 못 찾은 결과("없음")는 이 값과 상관없이 길어도 6시간만 둔다(없음이 오래 남으면 Google 유료 사진 호출이 이어진다).
+    review-cache-ttl: ${TRUPASS_PLACES_REVIEW_CACHE_TTL:48h}
     searxng:
       # 로컬: docker compose -f infra/docker-compose.yml --profile search up -d searxng
       base-url: ${SEARXNG_BASE_URL:}
@@ -165,10 +175,34 @@ trupass:
       max-width-px: 480
       # 한 응답에서 사진을 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 찾은 사진만 준다.
       timeout: 3s
+    # 추천 장소의 Google Maps 평점과 실제 도보 시간(GET …/places/map-info). 키는 위 search.google-places 것을 같이 쓰고, 키가 비어 있으면 부르지 않는다.
+    # 약관상 저장할 수 없어서 화면이 부를 때마다 Google을 부른다. 무료 제공량(평점 월 1,000곳, 도보 월 10,000곳) 안쪽으로 한도를 둔다. 0 이하면 끈다.
+    # 도보 시간은 Google Cloud 콘솔에서 Routes API를 켜고 키의 API 제한에도 넣어야 한다. 켜지 않으면 403을 받고 어림값("도보 약 N분")만 보인다.
+    google-map-info:
+      rating-enabled: ${TRUPASS_PLACES_GOOGLE_RATING_ENABLED:true}
+      rating-monthly-limit: ${TRUPASS_PLACES_GOOGLE_RATING_MONTHLY_LIMIT:900}
+      rating-daily-limit: ${TRUPASS_PLACES_GOOGLE_RATING_DAILY_LIMIT:120}
+      walk-enabled: ${TRUPASS_PLACES_GOOGLE_WALK_ENABLED:true}
+      # 도보는 요청 수로 센다. 한 요청이 최대 20곳이고 요금은 장소마다 붙는다(450번 × 20곳 = 9,000곳).
+      walk-monthly-limit: ${TRUPASS_PLACES_GOOGLE_WALK_MONTHLY_LIMIT:450}
+      walk-daily-limit: ${TRUPASS_PLACES_GOOGLE_WALK_DAILY_LIMIT:60}
+      timeout: 3s
   # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
   payment:
     toss:
       secret-key: ${TOSS_SECRET_KEY:}
+  # 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일 (domain/document)
+  documents:
+    # 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자(clients.merchant)와 결제(토스 라이브 키)가 모두 실제로 바뀌기 전에는 끄지 않는다.
+    test-notice: true
+    # 메일에 넣을 내 여행 링크의 FE 주소(끝 슬래시 없이). 비어 있으면 링크를 넣지 않는다.
+    app-url: ${TRUPASS_DOCUMENTS_APP_URL:}
+    mail:
+      # 보내는 주소. SES에서 확인한 도메인이어야 한다. 예: Trupass <no-reply@trupass.online>
+      from: ${TRUPASS_DOCUMENTS_MAIL_FROM:}
+      region: ${TRUPASS_DOCUMENTS_MAIL_REGION:ap-northeast-2}
+      # 보낼 메일을 찾는 주기
+      send-interval: 10s
   http:
     connect-timeout: 2s
     read-timeout: 5s
@@ -199,6 +233,13 @@ trupass:
     rp-id: localhost
     rp-name: Trupass
     allowed-origins: http://localhost:5173
+    # 패스키를 모두 잃은 사용자의 초기화. 메일이 실제로 나갈 때(clients.mail=ses)만 열린다. mock이면 주인이 요청을 알 길이 없어 닫혀 있다(PASSKEY503_3).
+    reset:
+      # 요청하고 이 시간이 지나야 초기화할 수 있다. 그동안 취소할 수 있고, 등록한 패스키를 쓰면 저절로 취소된다.
+      wait-time: 72h
+      # 기다린 뒤 이 기간 안에 끝내야 한다.
+      window: 7d
+      mail-required: true
   # DB 필드 암호화(결제 토큰 등). base64 32바이트, 생성: openssl rand -base64 32
   crypto:
     encryption-key: ${TRUPASS_ENCRYPTION_KEY:}
@@ -218,6 +259,11 @@ trupass:
   cors:
     # allowed-origins와 합쳐서 연다. .env의 TRUPASS_CORS_ALLOWED_ORIGINS가 allowed-origins를 덮어도(비어 있거나 운영 주소만 있어도) 로컬 FE는 열린다.
     local-origins: http://localhost:5173
+  passkey:
+    reset:
+      # 로컬은 메일을 보내지 않아도(mock) 초기화 화면을 볼 수 있게 연다. 기다리는 시간도 짧게 둔다.
+      wait-time: ${TRUPASS_PASSKEY_RESET_WAIT:1m}
+      mail-required: false
   auth:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.

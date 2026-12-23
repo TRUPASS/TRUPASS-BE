@@ -83,4 +83,23 @@ public final class PasskeyResDTO {
 
   public record AuthenticatorSelection(
       String residentKey, boolean requireResidentKey, String userVerification) {}
+
+  /** 패스키 초기화 요청의 상태. */
+  public enum ResetStatus {
+    /** 요청이 없다(취소했거나 기한이 지난 것도 여기다) */
+    NONE,
+    /** 기다리는 중 */
+    WAITING,
+    /** 지금 초기화할 수 있다 */
+    READY
+  }
+
+  @Schema(description = "패스키 초기화 상태. 요청이 없으면 시각은 모두 null 이다")
+  public record Reset(
+      @Schema(description = "이 서버에서 초기화를 요청할 수 있는가. false 면 버튼을 숨긴다") boolean available,
+      ResetStatus status,
+      @Nullable Instant requestedAt,
+      @Schema(description = "이때부터 초기화할 수 있다", nullable = true) @Nullable Instant availableAt,
+      @Schema(description = "이때까지 끝내지 않으면 요청이 사라진다", nullable = true)
+          @Nullable Instant expiresAt) {}
 }

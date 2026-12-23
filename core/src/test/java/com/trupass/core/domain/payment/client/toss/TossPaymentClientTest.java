@@ -21,7 +21,11 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -250,6 +254,250 @@ class TossPaymentClientTest {
     for (Throwable t = e; t != null; t = t.getCause()) {
       assertThat(String.valueOf(t.getMessage())).doesNotContain(BILLING_KEY);
     }
+  }
+
+  // ---------------------------------------------------------------- 취소
+
+  private static final String CANCEL_URL = BASE + "/v1/payments/pay_test_1/cancel";
+
+  private static String cancelled(String status, long balance, long lastCancel) {
+    return """
+    {
+      "paymentKey": "pay_test_1", "orderId": "chk-0001", "status": "%s",
+      "totalAmount": 15000, "balanceAmount": %d,
+      "cancels": [
+        {"cancelAmount": 1000, "canceledAt": "2026-11-30T10:30:00+09:00", "cancelStatus": "DONE"},
+        {"cancelAmount": %d, "canceledAt": "2026-11-30T11:00:00+09:00", "cancelStatus": "DONE"}
+      ]
+    }
+    """
+        .formatted(status, balance, lastCancel);
+  }
+
+  private static PaymentClientReqDTO.Cancel cancelRequest(Money amount) {
+    return new PaymentClientReqDTO.Cancel(
+        "pay_test_1", amount, "주문 되돌리기", new IdempotencyKey("co_1:trupass:REFUND"));
+  }
+
+  @Test
+  void 결제_취소를_지원한다() {
+    assertThat(client.supportsCancel()).isTrue();
+  }
+
+  @Test
+  void 부분_취소는_금액과_멱등_키를_보내고_마지막_취소와_남은_금액을_돌려준다() {
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andExpect(method(HttpMethod.POST))
+        .andExpect(header("Authorization", AUTH))
+        .andExpect(header("Idempotency-Key", "co_1:trupass:REFUND"))
+        .andExpect(jsonPath("$.cancelReason").value("주문 되돌리기"))
+        .andExpect(jsonPath("$.cancelAmount").value(4000))
+        .andRespond(
+            withSuccess(cancelled("PARTIAL_CANCELED", 10000, 4000), MediaType.APPLICATION_JSON));
+
+    var result = client.cancel(cancelRequest(Money.krw(4000)));
+
+    assertThat(result.paymentId()).isEqualTo("pay_test_1");
+    assertThat(result.cancelledAmount()).isEqualTo(Money.krw(4000));
+    assertThat(result.remainingAmount()).isEqualTo(Money.krw(10000));
+    assertThat(result.cancelledAt()).isEqualTo(Instant.parse("2026-11-30T02:00:00Z"));
+    server.verify();
+  }
+
+  @Test
+  void 전액_취소는_금액을_보내지_않는다() {
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andExpect(jsonPath("$.cancelAmount").doesNotExist())
+        .andRespond(withSuccess(cancelled("CANCELED", 0, 14000), MediaType.APPLICATION_JSON));
+
+    assertThat(client.cancel(cancelRequest(null)).remainingAmount()).isEqualTo(Money.krw(0));
+    server.verify();
+  }
+
+  @Test
+  void 이미_전부_취소된_결제의_전액_취소는_조회한_결과로_성공한다() {
+    respondCancelError(HttpStatus.BAD_REQUEST, "ALREADY_CANCELED_PAYMENT");
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(withSuccess(cancelled("CANCELED", 0, 14000), MediaType.APPLICATION_JSON));
+
+    var result = client.cancel(cancelRequest(null));
+
+    assertThat(result.cancelledAmount()).isEqualTo(Money.krw(15000));
+    assertThat(result.remainingAmount()).isEqualTo(Money.krw(0));
+    server.verify();
+  }
+
+  @Test
+  void 이미_전부_취소된_결제의_부분_취소는_거절이다() {
+    respondCancelError(HttpStatus.BAD_REQUEST, "ALREADY_CANCELED_PAYMENT");
+
+    assertCancelFails(Money.krw(4000), PaymentErrorCode.CANCEL_REJECTED);
+    server.verify();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "404, NOT_FOUND_PAYMENT, PAYMENT_NOT_FOUND",
+    "403, NOT_CANCELABLE_AMOUNT, CANCEL_AMOUNT_EXCEEDED",
+    "403, EXCEED_CANCEL_LIMIT, CANCEL_AMOUNT_EXCEEDED",
+    "403, NOT_CANCELABLE_PAYMENT, CANCEL_REJECTED",
+    "403, NOT_ALLOWED_PARTIAL_REFUND, CANCEL_REJECTED",
+    "403, FORBIDDEN_CONSECUTIVE_REQUEST, PG_UNAVAILABLE",
+    "409, IDEMPOTENT_REQUEST_PROCESSING, PG_UNAVAILABLE",
+    "401, UNAUTHORIZED_KEY, PG_UNAVAILABLE",
+    "500, FAILED_INTERNAL_SYSTEM_PROCESSING, PG_UNAVAILABLE",
+    "429, TOO_MANY_REQUESTS, PG_UNAVAILABLE",
+  })
+  void 취소_실패를_우리_에러_코드로_바꾼다(int status, String tossCode, PaymentErrorCode expected) {
+    respondCancelError(HttpStatus.valueOf(status), tossCode);
+
+    assertCancelFails(Money.krw(4000), expected);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "500, PG_UNAVAILABLE",
+    "401, PG_UNAVAILABLE",
+    "400, CANCEL_REJECTED",
+    "404, PAYMENT_NOT_FOUND"
+  })
+  void 취소_오류에_본문이나_코드가_없어도_상태로_분류한다(int status, PaymentErrorCode expected) {
+    server.expect(requestTo(CANCEL_URL)).andRespond(withStatus(HttpStatus.valueOf(status)));
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andRespond(
+            withStatus(HttpStatus.valueOf(status))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{}"));
+
+    assertCancelFails(Money.krw(4000), expected);
+    assertCancelFails(Money.krw(4000), expected);
+  }
+
+  @Test
+  void 자동결제_429는_거절이_아니라_다시_시도할_수_있는_PG_오류다() {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+    assertThatThrownBy(() -> client.approveWithBillingKey(approveRequest()))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
+  }
+
+  @Test
+  void 취소_응답이_늦으면_PG_TIMEOUT이고_원화가_아니면_부르지_않는다() {
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andRespond(withException(new SocketTimeoutException("read timed out")));
+
+    assertCancelFails(Money.krw(4000), PaymentErrorCode.PG_TIMEOUT);
+    assertCancelFails(new Money(10, "USD"), PaymentErrorCode.CANCEL_CURRENCY_MISMATCH);
+    server.verify();
+  }
+
+  private void respondCancelError(HttpStatus status, String code) {
+    server
+        .expect(requestTo(CANCEL_URL))
+        .andRespond(
+            withStatus(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"" + code + "\",\"message\":\"x\"}"));
+  }
+
+  private void assertCancelFails(Money amount, PaymentErrorCode expected) {
+    assertThatThrownBy(() -> client.cancel(cancelRequest(amount)))
+        .isInstanceOfSatisfying(
+            GeneralException.class, e -> assertThat(e.getErrorCode()).isEqualTo(expected));
+  }
+
+  // ---------------------------------------------------------------- 웹훅
+
+  private static PaymentClientReqDTO.Webhook webhook(String body) {
+    return new PaymentClientReqDTO.Webhook(Map.of(), body.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String statusChanged(String paymentKey, String status) {
+    return """
+    {"eventType": "PAYMENT_STATUS_CHANGED", "createdAt": "2026-11-30T10:20:00.000000",
+     "data": {"paymentKey": "%s", "status": "%s"}}
+    """
+        .formatted(paymentKey, status);
+  }
+
+  @Test
+  void 웹훅_상태는_본문이_아니라_다시_조회한_값이다() {
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
+        .andExpect(method(HttpMethod.GET))
+        .andExpect(header("Authorization", AUTH))
+        .andRespond(withSuccess(PAYMENT_RESPONSE, MediaType.APPLICATION_JSON));
+
+    var event = client.parseWebhook(webhook(statusChanged("pay_test_1", "CANCELED")));
+
+    assertThat(event.type()).isEqualTo(PaymentClientResDTO.WebhookEventType.APPROVED);
+    assertThat(event.checkoutId()).isEqualTo("chk-0001");
+    assertThat(event.paymentId()).isEqualTo("pay_test_1");
+    assertThat(event.occurredAt()).isEqualTo(Instant.parse("2026-11-30T01:20:00Z"));
+    server.verify();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "CANCELED, 0, CANCELLED, 15000",
+    "PARTIAL_CANCELED, 10000, PARTIALLY_CANCELLED, 5000"
+  })
+  void 취소된_결제의_웹훅은_지금까지_취소된_금액을_함께_알린다(
+      String tossStatus,
+      long balance,
+      PaymentClientResDTO.WebhookEventType expected,
+      long cancelledTotal) {
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
+        .andRespond(withSuccess(cancelled(tossStatus, balance, 4000), MediaType.APPLICATION_JSON));
+
+    var event = client.parseWebhook(webhook(statusChanged("pay_test_1", "DONE")));
+
+    assertThat(event.type()).isEqualTo(expected);
+    assertThat(event.cancelledTotal()).isEqualTo(Money.krw(cancelledTotal));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "not json",
+        "",
+        "[]",
+        "{\"eventType\":\"DEPOSIT_CALLBACK\",\"data\":{\"paymentKey\":\"pay_test_1\"}}",
+        "{\"eventType\":\"PAYMENT_STATUS_CHANGED\",\"data\":{}}",
+        "{\"eventType\":\"PAYMENT_STATUS_CHANGED\",\"data\":{\"paymentKey\":\"../billing/x\"}}",
+      })
+  void 다루지_않는_웹훅은_조회하지_않고_무시한다(String body) {
+    assertThat(client.parseWebhook(webhook(body)).type())
+        .isEqualTo(PaymentClientResDTO.WebhookEventType.UNKNOWN);
+    server.verify();
+  }
+
+  @Test
+  void 토스에_없는_결제의_웹훅은_무시하고_조회가_실패하면_다시_받게_던진다() {
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_forged"))
+        .andRespond(withStatus(HttpStatus.NOT_FOUND));
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
+        .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+    assertThat(client.parseWebhook(webhook(statusChanged("pay_forged", "CANCELED"))).type())
+        .isEqualTo(PaymentClientResDTO.WebhookEventType.UNKNOWN);
+    assertThatThrownBy(() -> client.parseWebhook(webhook(statusChanged("pay_test_1", "CANCELED"))))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
   }
 
   @Test

@@ -31,10 +31,12 @@ import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.place.client.LinkPreviewClient;
 import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
+import com.trupass.core.domain.place.client.PlaceRatingClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClient;
 import com.trupass.core.domain.place.client.PlaceWebSearchClients;
 import com.trupass.core.domain.place.client.ReviewLinkClient;
+import com.trupass.core.domain.place.client.WalkRouteClient;
 import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.client.dto.PlaceClientResDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
@@ -47,6 +49,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -112,6 +115,11 @@ class PlaceRecommendationFlowTest {
 
   /** 장소 사진(Google Places). 따로 정하지 않으면 꺼져 있다({@code enabled()}가 false). */
   @MockitoBean PlaceMapPhotoClient mapPhotoClient;
+
+  /** 평점 · 도보 경로(Google Maps). 따로 정하지 않으면 꺼져 있다. */
+  @MockitoBean PlaceRatingClient ratingClient;
+
+  @MockitoBean WalkRouteClient walkRouteClient;
 
   /** 가짜 후기 검색이 받은 검색어 */
   private final List<String> reviewQueries = new CopyOnWriteArrayList<>();
@@ -270,7 +278,7 @@ class PlaceRecommendationFlowTest {
         .andExpect(jsonPath("$.result.groups[0].places[0].kind").value("미술관"))
         .andExpect(jsonPath("$.result.groups[0].places[0].why").value("르 코르뷔지에가 설계한 본관"))
         .andExpect(jsonPath("$.result.groups[0].places[0].fit").value("건축물 탐방"))
-        .andExpect(jsonPath("$.result.groups[0].places[0].walk").value("도보 8분"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].walk").value("도보 약 8분"))
         .andExpect(jsonPath("$.result.groups[0].places[0].distance").value("437m"))
         .andExpect(
             jsonPath("$.result.groups[0].places[0].mapUrl")
@@ -369,6 +377,72 @@ class PlaceRecommendationFlowTest {
           // 사진 검색 실패는 후기 실패 안내에 넣지 않는다
           .andExpect(jsonPath("$.result.notices", empty()));
     }
+  }
+
+  @Test
+  void 추천_장소의_평점과_실제_도보_시간을_따로_받고_저장하지_않는다() throws Exception {
+    String token = accessToken("sub-place-map-info");
+    CompletedSearch search = completedSearch("sub-place-map-info");
+    mapInfo(token, search)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("PLACE404_2"));
+    recommend(token, search, null).andExpect(status().isOk());
+
+    // 켜지 않은 서버에서는 빈 목록이다
+    mapInfo(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.walkNotice").value(nullValue()))
+        .andExpect(jsonPath("$.result.places", empty()));
+    verify(ratingClient, never()).rating(anyString(), anyDouble(), anyDouble());
+
+    given(ratingClient.enabled()).willReturn(true);
+    given(walkRouteClient.enabled()).willReturn(true);
+    given(ratingClient.rating(anyString(), anyDouble(), anyDouble())).willReturn(Optional.empty());
+    given(ratingClient.rating("国立西洋美術館", 35.7154, 139.7758))
+        .willReturn(
+            Optional.of(
+                new PlaceClientResDTO.MapRating(4.5, 9214, "https://maps.google.com/?cid=1")));
+    // 동물원 평점은 실패해도 도보 시간은 나온다
+    given(ratingClient.rating("上野動物園", 35.7164, 139.7713))
+        .willThrow(new GeneralException(PlaceErrorCode.MAP_INFO_FAILED));
+    given(walkRouteClient.walk(any(), any()))
+        .willReturn(
+            Map.of(
+                0, new PlaceClientResDTO.WalkRoute(541, 652),
+                1, new PlaceClientResDTO.WalkRoute(20, 15)));
+
+    mapInfo(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.recommendationNo").value(1))
+        .andExpect(jsonPath("$.result.attribution").value("Google Maps"))
+        .andExpect(jsonPath("$.result.walkNotice", containsString("베타")))
+        .andExpect(jsonPath("$.result.places", hasSize(2)))
+        .andExpect(jsonPath("$.result.places[0].no").value(1))
+        .andExpect(jsonPath("$.result.places[0].rating").value(4.5))
+        .andExpect(jsonPath("$.result.places[0].ratingCount").value(9214))
+        .andExpect(jsonPath("$.result.places[0].ratingUrl").value("https://maps.google.com/?cid=1"))
+        .andExpect(jsonPath("$.result.places[0].walkMinutes").value(10))
+        .andExpect(jsonPath("$.result.places[0].walk").value("도보 10분"))
+        .andExpect(jsonPath("$.result.places[0].distance").value("652m"))
+        .andExpect(jsonPath("$.result.places[1].rating").value(nullValue()))
+        .andExpect(jsonPath("$.result.places[1].walk").value("도보 1분"));
+
+    // 추천 응답의 어림값은 그대로다
+    latest(token, search).andExpect(jsonPath("$.result.groups[0].places[0].walk").value("도보 약 8분"));
+
+    // 도보 경로가 통째로 실패하면 평점만 준다
+    given(walkRouteClient.walk(any(), any()))
+        .willThrow(new GeneralException(PlaceErrorCode.SEARCH_TIMEOUT));
+    mapInfo(token, search)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.walkNotice").value(nullValue()))
+        .andExpect(jsonPath("$.result.places", hasSize(1)))
+        .andExpect(jsonPath("$.result.places[0].walk").value(nullValue()));
+
+    // 남의 검색은 볼 수 없다
+    mapInfo(accessToken("sub-place-map-info-other"), search)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("SEARCH404_1"));
   }
 
   @Test
@@ -931,6 +1005,12 @@ class PlaceRecommendationFlowTest {
       request.contentType(MediaType.APPLICATION_JSON).content(body);
     }
     return mockMvc.perform(request);
+  }
+
+  private ResultActions mapInfo(String token, CompletedSearch search) throws Exception {
+    return mockMvc.perform(
+        get("/searches/" + search.searchId() + "/versions/1/places/map-info")
+            .header("Authorization", "Bearer " + token));
   }
 
   private ResultActions latest(String token, CompletedSearch search) throws Exception {

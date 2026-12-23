@@ -20,6 +20,8 @@ public enum PlaceErrorCode implements BaseErrorCode {
   REVIEW_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "PLACE502_2", "후기 검색에 실패했습니다."),
   SELECTION_FAILED(HttpStatus.BAD_GATEWAY, "PLACE502_3", "AI 장소 선정에 실패했습니다."),
   PHOTO_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "PLACE502_4", "장소 사진 검색에 실패했습니다."),
+  /** 평점 · 도보 경로를 받지 못했다. 화면으로는 나가지 않는다(그 값만 비운다). */
+  MAP_INFO_FAILED(HttpStatus.BAD_GATEWAY, "PLACE502_5", "지도 정보를 가져오지 못했습니다."),
   SEARCH_NOT_CONFIGURED(HttpStatus.SERVICE_UNAVAILABLE, "PLACE503_1", "검색 API 키나 주소가 설정되지 않았습니다."),
   SEARCH_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "PLACE504_1", "검색 응답이 늦어지고 있습니다."),
   SELECTION_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "PLACE504_2", "AI 장소 선정 응답이 늦어지고 있습니다."),

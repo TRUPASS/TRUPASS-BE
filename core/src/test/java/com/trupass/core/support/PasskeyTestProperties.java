@@ -19,7 +19,8 @@ public final class PasskeyTestProperties {
         Duration.ofMinutes(10),
         Duration.ofMinutes(5),
         Duration.ofHours(72),
-        10);
+        10,
+        new TrupassProperties.PasskeyReset(Duration.ofHours(72), Duration.ofDays(7), true));
   }
 
   public static TrupassProperties properties() {
@@ -46,6 +47,8 @@ public final class PasskeyTestProperties {
         null,
         null,
         null,
-        passkey);
+        passkey,
+        null,
+        null);
   }
 }

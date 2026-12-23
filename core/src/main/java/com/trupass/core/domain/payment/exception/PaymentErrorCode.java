@@ -14,6 +14,10 @@ public enum PaymentErrorCode implements BaseErrorCode {
   CANCEL_AMOUNT_EXCEEDED(
       HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_2", "취소 금액이 남은 결제 금액보다 큽니다."),
   BILLING_KEY_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_3", "카드 등록이 승인되지 않았습니다."),
+  CANCEL_CURRENCY_MISMATCH(
+      HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_4", "취소 금액의 통화가 결제 통화와 다릅니다."),
+  /** 결제사가 취소를 거절했다(취소할 수 없는 결제 · 부분 취소 불가 등). 돈이 돌아갔는지는 결제사 화면에서 확인한다. */
+  CANCEL_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "PAYMENT422_5", "결제사에서 결제를 취소하지 못했습니다."),
   INVALID_WEBHOOK_SIGNATURE(HttpStatus.UNAUTHORIZED, "PAYMENT401_1", "웹훅 서명이 올바르지 않습니다."),
   PG_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "PAYMENT502_1", "결제사 서버에 오류가 발생했습니다."),
   PG_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "PAYMENT504_1", "결제사 응답 시간이 초과됐습니다.");

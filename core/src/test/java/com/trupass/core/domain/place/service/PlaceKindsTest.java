@@ -36,7 +36,7 @@ class PlaceKindsTest {
   @Test
   void 이유는_근거_수나_거리로_쓴다() {
     assertThat(PlaceKinds.why("미술관", 2, 437)).isEqualTo("웹 검색 결과 2건에 나온 미술관");
-    assertThat(PlaceKinds.why("라멘집", 0, 378)).isEqualTo("숙소에서 도보 7분 거리의 라멘집");
+    assertThat(PlaceKinds.why("라멘집", 0, 378)).isEqualTo("숙소에서 도보 약 7분 거리의 라멘집");
     assertThat(PlaceKinds.why("공원", 0, 2400)).isEqualTo("숙소에서 2.4km 거리의 공원");
   }
 }

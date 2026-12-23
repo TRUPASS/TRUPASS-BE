@@ -45,7 +45,7 @@ import org.testcontainers.utility.DockerImageName;
  * 패스키 등록 · 목록 · 삭제. Google 검증만 가짜로 바꾸고 실제 DB · Redis와 가짜 인증기({@link PasskeyTestAuthenticator})로
  * 등록부터 서명까지 실제 API를 탄다. 시각은 {@link MutableClock}으로 옮긴다(Redis TTL은 실제 시간이라 만료는 키를 지워 재현한다).
  */
-@SpringBootTest
+@SpringBootTest(properties = "trupass.passkey.reset.mail-required=true")
 @AutoConfigureMockMvc
 @Testcontainers
 @Import({ClockOverride.class, StepUpTestSupport.class})
@@ -127,6 +127,22 @@ class PasskeyFlowTest {
         .andExpect(jsonPath("$.result.passkeys[0].credentialId").doesNotExist())
         .andExpect(jsonPath("$.result.passkeys[0].attestedCredentialData").doesNotExist())
         .andExpect(jsonPath("$.result.passkeys[0].userHandle").doesNotExist());
+  }
+
+  @Test
+  void 메일이_실제로_나가지_않는_서버에서는_초기화를_요청할_수_없다() throws Exception {
+    Session session = stepUp.verifiedLogin("pk-reset-closed");
+    stepUp.registerPasskey(session, new PasskeyTestAuthenticator(), null);
+
+    mockMvc
+        .perform(get("/passkeys/reset").header("Authorization", session.bearer()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.available").value(false))
+        .andExpect(jsonPath("$.result.status").value("NONE"));
+    expectError(
+        mockMvc.perform(post("/passkeys/reset").header("Authorization", session.bearer())),
+        503,
+        "PASSKEY503_3");
   }
 
   @Test

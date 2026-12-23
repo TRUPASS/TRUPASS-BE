@@ -38,12 +38,18 @@ public class AgreementHistory {
   @Column(name = "changed_at", nullable = false)
   private Instant changedAt;
 
+  /** 동의했으면 동의한 약관의 판, 거뒀으면 거둔 동의의 판 */
+  @Column(nullable = false, length = 20)
+  private String version;
+
   protected AgreementHistory() {}
 
-  public AgreementHistory(Long userId, TermsType termsType, boolean agreed, Instant changedAt) {
+  public AgreementHistory(
+      Long userId, TermsType termsType, boolean agreed, String version, Instant changedAt) {
     this.userId = userId;
     this.termsType = termsType;
     this.agreed = agreed;
+    this.version = version;
     this.changedAt = changedAt;
   }
 
@@ -61,5 +67,9 @@ public class AgreementHistory {
 
   public Instant getChangedAt() {
     return changedAt;
+  }
+
+  public String getVersion() {
+    return version;
   }
 }

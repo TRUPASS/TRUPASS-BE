@@ -62,6 +62,7 @@ class PlaceLlmSelector {
    * @param area 숙소 주변 동네 이름(현지 표기). 모르면 {@code null}.
    * @param request 처음 적은 체험 문장. 없으면 {@code null}.
    * @param revisions 장소 화면에서 보낸 수정 요청(오래된 것부터).
+   * @param travelerProfile 회원 성향. 없으면 {@code null}.
    */
   record Input(
       String city,
@@ -70,7 +71,8 @@ class PlaceLlmSelector {
       List<String> revisions,
       List<Pool> pools,
       List<AiEvidence> evidence,
-      int perGroup) {}
+      int perGroup,
+      PlaceClientReqDTO.TravelerProfile travelerProfile) {}
 
   /**
    * 걸러 낸 선정 하나.
@@ -174,7 +176,8 @@ class PlaceLlmSelector {
                     blankToNull(clip(e.snippet(), MAX_SNIPPET_LENGTH)),
                     blankToNull(clip(e.site(), MAX_SITE_LENGTH))))
             .toList(),
-        input.perGroup());
+        input.perGroup(),
+        input.travelerProfile());
   }
 
   /** 보낼 근거. 후보 이름이 나온 근거를 먼저 넣고, 남는 자리를 번호 순으로 채운다({@value #MAX_EVIDENCE}건까지). 결과는 번호 순이다. */

@@ -18,6 +18,8 @@ import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
 import com.trupass.core.domain.trip.exception.TripErrorCode;
+import com.trupass.core.domain.user.dto.UserResDTO;
+import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.time.Clock;
@@ -258,9 +260,38 @@ public class TripRecommendationService {
     }
   }
 
+  /**
+   * 회원 성향을 agent 요청 모양으로 바꾼다. 관심사는 화면 문구로 넘긴다(AI가 코드표 없이 읽는다). 연령대도 관심사도 없으면(회원 정보 입력 전) {@code
+   * null}이다.
+   */
+  static AgentClientReqDTO.TravelerProfile toTravelerProfile(
+      UserResDTO.TravelPreference preference) {
+    if (preference == null) {
+      return null;
+    }
+    List<String> interests =
+        preference.interests() == null
+            ? List.of()
+            : preference.interests().stream().map(TravelInterest::getLabel).toList();
+    if (preference.ageGroup() == null && interests.isEmpty()) {
+      return null;
+    }
+    return new AgentClientReqDTO.TravelerProfile(preference.ageGroup(), interests);
+  }
+
   // ---- AI에게 넘길 모양 ----
 
   AgentClientReqDTO.Recommend toRecommendRequest(SearchCriteria criteria, Candidates candidates) {
+    return toRecommendRequest(criteria, candidates, null);
+  }
+
+  /**
+   * @param travelerProfile 회원 성향({@link #toTravelerProfile}). 없으면 {@code null}이고 요청에서 빠진다.
+   */
+  AgentClientReqDTO.Recommend toRecommendRequest(
+      SearchCriteria criteria,
+      Candidates candidates,
+      AgentClientReqDTO.TravelerProfile travelerProfile) {
     var trip =
         new AgentClientReqDTO.Trip(
             label(criteria.origin()),
@@ -274,7 +305,8 @@ public class TripRecommendationService {
             criteria.coreTravelGoal(),
             criteria.desiredSatisfaction(),
             criteria.accommodationPreferences(),
-            criteria.departurePeriod());
+            criteria.departurePeriod(),
+            travelerProfile);
     var flights =
         candidates.flights().stream()
             .map(c ->

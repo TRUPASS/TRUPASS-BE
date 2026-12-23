@@ -7,21 +7,36 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.trupass.core.domain.document.client.MailClient;
+import com.trupass.core.domain.document.client.mock.MockMailClient;
+import com.trupass.core.domain.document.client.ses.SesMailClient;
 import com.trupass.core.domain.mandate.client.AuditClient;
 import com.trupass.core.domain.mandate.client.localfile.LocalFileAuditClient;
 import com.trupass.core.domain.mandate.client.s3.S3AuditClient;
 import com.trupass.core.domain.merchant.client.MerchantClient;
-import com.trupass.core.domain.merchant.client.duffel.DuffelMerchantClient;
 import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
+import com.trupass.core.domain.merchant.client.supplier.SupplierMerchantClient;
+import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
+import com.trupass.core.domain.place.client.LinkPreviewClient;
+import com.trupass.core.domain.place.client.PlaceImageClient;
 import com.trupass.core.domain.place.client.PlaceMapPhotoClient;
 import com.trupass.core.domain.place.client.PlaceSelectionClient;
+import com.trupass.core.domain.place.client.ReviewLinkClient;
 import com.trupass.core.domain.place.client.agent.AgentPlaceSelectionClient;
 import com.trupass.core.domain.place.client.google.GooglePlacePhotoClient;
 import com.trupass.core.domain.place.client.google.PaidPlaceMapPhotoClient;
+import com.trupass.core.domain.place.client.kakao.KakaoPlaceImageClient;
+import com.trupass.core.domain.place.client.kakao.KakaoReviewLinkClient;
+import com.trupass.core.domain.place.client.memory.CachedLinkPreviewClient;
+import com.trupass.core.domain.place.client.memory.CachedPlaceImageClient;
+import com.trupass.core.domain.place.client.memory.CachedReviewLinkClient;
+import com.trupass.core.domain.place.client.mock.MockPlaceImageClient;
 import com.trupass.core.domain.place.client.mock.MockPlaceSelectionClient;
+import com.trupass.core.domain.place.client.mock.MockReviewLinkClient;
+import com.trupass.core.domain.place.client.opengraph.OpenGraphLinkPreviewClient;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.FxRateClient;
 import com.trupass.core.domain.search.client.FxRateClients;
@@ -34,18 +49,32 @@ import com.trupass.core.domain.search.client.duffel.DuffelFlightSearchClient;
 import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripMcp;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
+import com.trupass.core.domain.search.service.KrwConverter;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.web.client.RestClient;
 
 class ClientConfigTest {
@@ -57,7 +86,13 @@ class ClientConfigTest {
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
           .withUserConfiguration(PropertiesConfig.class, ClockConfig.class, ClientConfig.class)
-          .withBean(RestClient.Builder.class, RestClient::builder);
+          // 실제 앱처럼 "2m" 같은 @Value를 Duration으로 바꾼다.
+          .withInitializer(context ->
+              context
+                  .getBeanFactory()
+                  .setConversionService(ApplicationConversionService.getSharedInstance()))
+          .withBean(RestClient.Builder.class, RestClient::builder)
+          .withBean(KrwConverter.class, () -> mock(KrwConverter.class));
 
   @Test
   void 기본값은_Mock_구현체다() {
@@ -147,19 +182,74 @@ class ClientConfigTest {
   }
 
   @Test
+  void 메일을_ses로_골랐는데_보내는_주소가_비어_있으면_뜨지_않는다() {
+    runner
+        .withPropertyValues("trupass.clients.mail=ses")
+        .run(context ->
+            assertThat(context)
+                .getFailure()
+                .rootCause()
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TRUPASS_DOCUMENTS_MAIL_FROM"));
+  }
+
+  @Test
+  void 메일은_기본이_mock이고_설정하면_ses로_바뀐다() {
+    runner.run(context ->
+        assertThat(context.getBean(MailClient.class)).isInstanceOf(MockMailClient.class));
+    runner
+        .withPropertyValues(
+            "trupass.clients.mail=ses", "trupass.documents.mail.from=no-reply@example.com")
+        .run(context ->
+            assertThat(context.getBean(MailClient.class)).isInstanceOf(SesMailClient.class));
+  }
+
+  @Test
   void 설정_한_줄로_실제_구현체로_바뀐다() {
     runner
         .withPropertyValues(
-            "trupass.clients.merchant=duffel",
+            "trupass.clients.merchant=supplier",
+            "trupass.search.duffel.access-token=duffel_test_x",
+            "trupass.search.liteapi.api-key=sand_x",
+            "trupass.supplier.contact-email=booking@example.com",
+            "trupass.supplier.contact-phone=+821000000000",
+            "trupass.checkout.lease=7m",
             "trupass.clients.payment=toss",
             "trupass.clients.audit=s3",
             "trupass.audit.s3.bucket=trupass-audit-test")
         .run(context -> {
-          assertThat(context.getBean(MerchantClient.class))
-              .isInstanceOf(DuffelMerchantClient.class);
+          MerchantClient merchant = context.getBean(MerchantClient.class);
+          assertThat(merchant).isInstanceOf(SupplierMerchantClient.class);
+          assertThat(merchant.merchantFor(OfferCategory.FLIGHT)).isEqualTo("DUFFEL");
+          assertThat(merchant.merchantFor(OfferCategory.STAY)).isEqualTo("LITEAPI");
           assertThat(context.getBean(PaymentClient.class)).isInstanceOf(TossPaymentClient.class);
           assertThat(context.getBean(AuditClient.class)).isInstanceOf(S3AuditClient.class);
         });
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "trupass.search.duffel.access-token=",
+        "trupass.search.duffel.access-token=duffel_live_x",
+        "trupass.search.liteapi.api-key=",
+        "trupass.search.liteapi.api-key=prod_x",
+        "trupass.supplier.contact-email=",
+        "trupass.supplier.contact-phone=010-0000-0000",
+        // 예약 응답을 기다리는 사이 다른 실행자가 주문을 넘겨받을 수 있다
+        "trupass.checkout.lease=2m"
+      })
+  void 실제_판매자_설정이_모자라면_애플리케이션이_뜨지_않는다(String missing) {
+    runner
+        .withPropertyValues(
+            "trupass.clients.merchant=supplier",
+            "trupass.search.duffel.access-token=duffel_test_x",
+            "trupass.search.liteapi.api-key=sand_x",
+            "trupass.supplier.contact-email=booking@example.com",
+            "trupass.supplier.contact-phone=+821000000000",
+            "trupass.checkout.lease=7m")
+        .withPropertyValues(missing)
+        .run(context -> assertThat(context).hasFailed());
   }
 
   @Test
@@ -454,6 +544,132 @@ class ClientConfigTest {
                             context.getBean(TrupassProperties.class).places().googlePhoto())
                         .dailyLimit())
                 .isEqualTo(Integer.MAX_VALUE));
+  }
+
+  @Test
+  void 후기와_대표_사진_검색은_kakao면_기본_48시간_메모리에_두는_client로_감싼다() {
+    runner
+        .withPropertyValues("trupass.clients.review-link=kakao")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(TrupassProperties.class).places().reviewCacheTtl())
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(CachedReviewLinkClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(CachedPlaceImageClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(CachedLinkPreviewClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(48));
+        });
+  }
+
+  @Test
+  void review_cache_ttl이_0이면_감싸지_않는다() {
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao", "trupass.places.review-cache-ttl=0")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(KakaoReviewLinkClient.class);
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(KakaoPlaceImageClient.class);
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(OpenGraphLinkPreviewClient.class);
+        });
+  }
+
+  @Test
+  void 후기와_대표_사진_검색이_mock이면_감싸지_않는다() {
+    // 기본값이 mock이다. 원문 대표 이미지는 review-link와 상관없이 감싼다.
+    runner.run(context -> {
+      assertThat(context.getBean(ReviewLinkClient.class)).isInstanceOf(MockReviewLinkClient.class);
+      assertThat(context.getBean(PlaceImageClient.class)).isInstanceOf(MockPlaceImageClient.class);
+      assertThat(context.getBean(LinkPreviewClient.class))
+          .isInstanceOf(CachedLinkPreviewClient.class);
+    });
+  }
+
+  @Test
+  void 메모리에_두는_시간은_review_ttl보다_길어도_review_cache_ttl_그대로다() {
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao",
+            "trupass.places.review-cache-ttl=72h",
+            "trupass.places.review-ttl=24h")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(72));
+        });
+  }
+
+  @Test
+  void review_ttl이_0이어도_review_cache_ttl이_양수면_감싼다() {
+    // review-ttl은 저장한 후기를 다시 찾는 주기일 뿐, 메모리에 두는 것을 켜고 끄지 않는다.
+    runner
+        .withPropertyValues(
+            "trupass.clients.review-link=kakao",
+            "trupass.places.review-ttl=0",
+            "trupass.places.review-cache-ttl=1h")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context.getBean(ReviewLinkClient.class))
+              .isInstanceOf(CachedReviewLinkClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+          assertThat(context.getBean(PlaceImageClient.class))
+              .isInstanceOf(CachedPlaceImageClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+          assertThat(context.getBean(LinkPreviewClient.class))
+              .isInstanceOf(CachedLinkPreviewClient.class)
+              .extracting("ttl")
+              .isEqualTo(Duration.ofHours(1));
+        });
+  }
+
+  @Test
+  void application_yml의_review_cache_ttl은_기본_48시간이고_환경_변수로_바꾼다() throws IOException {
+    assertThat(reviewCacheTtlInYml(Map.of())).isEqualTo(Duration.ofHours(48));
+    assertThat(reviewCacheTtlInYml(Map.of("TRUPASS_PLACES_REVIEW_CACHE_TTL", "72h")))
+        .isEqualTo(Duration.ofHours(72));
+    assertThat(reviewCacheTtlInYml(Map.of("TRUPASS_PLACES_REVIEW_CACHE_TTL", "0")))
+        .isEqualTo(Duration.ZERO);
+  }
+
+  /**
+   * {@code application.yml}의 기본 문서(프로필 조건이 없는 것)로 {@code trupass.places.review-cache-ttl}을 묶는다. 이
+   * 기계의 환경 변수는 보지 않고 {@code env}만 본다.
+   */
+  private static Duration reviewCacheTtlInYml(Map<String, Object> env) throws IOException {
+    MutablePropertySources sources = new MutablePropertySources();
+    sources.addLast(new MapPropertySource("env", env));
+    for (PropertySource<?> document :
+        new YamlPropertySourceLoader()
+            .load("application.yml", new ClassPathResource("application.yml"))) {
+      if (!document.containsProperty("spring.config.activate.on-profile")) {
+        sources.addLast(document);
+      }
+    }
+    return new Binder(
+            ConfigurationPropertySources.from(sources),
+            new PropertySourcesPlaceholdersResolver(sources))
+        .bind("trupass.places.review-cache-ttl", Duration.class)
+        .get();
   }
 
   @Test

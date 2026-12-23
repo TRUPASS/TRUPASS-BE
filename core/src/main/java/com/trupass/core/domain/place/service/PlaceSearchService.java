@@ -114,6 +114,7 @@ public class PlaceSearchService {
    * @param engine 웹 근거 엔진. {@code null}이면 설정값.
    * @param customQueries 웹 검색어를 직접 준다(로컬 확인용). {@code null}이면 만든다.
    * @param llm LLM으로 고를지. false면 규칙 순위로만 고른다(로컬 비교용).
+   * @param travelerProfile 회원 성향(AI 선정에만 쓴다). 없으면 {@code null}.
    */
   record PlaceQuery(
       String cityCode,
@@ -126,7 +127,8 @@ public class PlaceSearchService {
       List<PlaceReqDTO.Query> customQueries,
       boolean llm,
       boolean reviewLinks,
-      boolean thumbnails) {
+      boolean thumbnails,
+      PlaceClientReqDTO.TravelerProfile travelerProfile) {
 
     PlaceQuery {
       revisions = PlaceLlmSelector.appliedRevisions(revisions);
@@ -276,7 +278,8 @@ public class PlaceSearchService {
                 request.queries(),
                 !Boolean.FALSE.equals(request.llm()),
                 !Boolean.FALSE.equals(request.reviewLinks()),
-                !Boolean.FALSE.equals(request.thumbnails())));
+                !Boolean.FALSE.equals(request.thumbnails()),
+                null));
     return new PlaceResDTO.DevSearch(
         result.engine(),
         result.availableEngines(),
@@ -788,7 +791,8 @@ public class PlaceSearchService {
               query.revisions(),
               pools,
               aiEvidence,
-              query.perGroup()));
+              query.perGroup(),
+              query.travelerProfile()));
     } catch (GeneralException e) {
       log.warn("place selection fell back to rules: code={}", e.getErrorCode().getCode());
       notices.add(

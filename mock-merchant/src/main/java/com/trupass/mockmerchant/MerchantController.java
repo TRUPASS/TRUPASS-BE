@@ -1,11 +1,14 @@
 package com.trupass.mockmerchant;
 
 import com.trupass.mockmerchant.model.BookingResponse;
+import com.trupass.mockmerchant.model.CancellationQuoteResponse;
 import com.trupass.mockmerchant.model.CreateHoldRequest;
+import com.trupass.mockmerchant.model.CreateQuoteRequest;
 import com.trupass.mockmerchant.model.HoldResponse;
 import com.trupass.mockmerchant.model.Merchant;
 import com.trupass.mockmerchant.model.Offer;
 import com.trupass.mockmerchant.model.PayHoldRequest;
+import com.trupass.mockmerchant.model.QuoteResponse;
 import jakarta.validation.Valid;
 import java.util.Collection;
 import java.util.List;
@@ -39,6 +42,13 @@ public class MerchantController {
     return store.offersOf(merchantId);
   }
 
+  @PostMapping("/merchants/{merchantId}/quotes")
+  @ResponseStatus(HttpStatus.CREATED)
+  public QuoteResponse createQuote(
+      @PathVariable String merchantId, @Valid @RequestBody CreateQuoteRequest request) {
+    return store.createQuote(merchantId, request);
+  }
+
   @PostMapping("/merchants/{merchantId}/holds")
   @ResponseStatus(HttpStatus.CREATED)
   public HoldResponse createHold(
@@ -60,6 +70,11 @@ public class MerchantController {
   @ResponseStatus(HttpStatus.CREATED)
   public BookingResponse confirm(@PathVariable String holdId) {
     return store.confirm(holdId);
+  }
+
+  @GetMapping("/bookings/{bookingId}/cancellation")
+  public CancellationQuoteResponse quoteCancellation(@PathVariable String bookingId) {
+    return store.quoteCancellation(bookingId);
   }
 
   @PostMapping("/bookings/{bookingId}/cancel")

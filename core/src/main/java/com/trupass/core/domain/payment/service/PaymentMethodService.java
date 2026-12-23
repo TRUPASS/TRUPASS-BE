@@ -16,6 +16,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -81,6 +82,15 @@ public class PaymentMethodService {
                     paymentMethod, paymentMethod.isLinkedToMandate(today)))
             .toList();
     return new PaymentMethodResDTO.PaymentMethods(customerKey, paymentMethods);
+  }
+
+  /** 등록돼 있는 내 카드의 ID. 패스키를 초기화할 때 모두 지우려고 읽는다. */
+  public List<Long> activeCardIds(Long userId) {
+    return paymentMethodRepository
+        .findAllByUserIdAndStatusOrderByIdDesc(userId, PaymentMethodStatus.ACTIVE)
+        .stream()
+        .map(PaymentMethod::getId)
+        .toList();
   }
 
   /**

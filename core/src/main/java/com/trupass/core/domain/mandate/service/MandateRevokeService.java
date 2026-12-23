@@ -63,13 +63,22 @@ public class MandateRevokeService {
   @EventListener
   @Transactional
   public void onUserWithdrawn(UserWithdrawnEvent event) {
-    Long userId = event.userId();
+    closeActive(event.userId(), "탈퇴");
+  }
+
+  /** 패스키를 초기화하면 예전 패스키로 서명한 결제 권한을 폐기한다. 유효한 권한이 없으면 아무것도 하지 않는다. */
+  @Transactional
+  public void revokeActive(Long userId) {
+    closeActive(userId, "패스키 초기화");
+  }
+
+  private void closeActive(Long userId, String reason) {
     mandateRepository
         .findActiveForUpdate(userId)
         .ifPresent(mandate -> {
           Instant now = clock.instant();
           close(mandate, LocalDate.ofInstant(now, SEOUL), now);
-          log.info("탈퇴로 결제 권한 종료 userId={}, mandateId={}", userId, mandate.getId());
+          log.info("{}로 결제 권한 종료 userId={}, mandateId={}", reason, userId, mandate.getId());
         });
   }
 

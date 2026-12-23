@@ -554,7 +554,7 @@ class PlaceSearchFlowTest {
         .andExpect(jsonPath("$.result.groups[0].places[0].no").value(1))
         .andExpect(jsonPath("$.result.groups[0].places[0].mentions").value(2))
         .andExpect(jsonPath("$.result.groups[0].places[0].matchedKeywords", contains("미술관", "건축")))
-        .andExpect(jsonPath("$.result.groups[0].places[0].walk").value("도보 8분"))
+        .andExpect(jsonPath("$.result.groups[0].places[0].walk").value("도보 약 8분"))
         .andExpect(jsonPath("$.result.groups[0].places[0].distance").value("437m"))
         // 같은 미술관의 영문 중복은 빠진다
         .andExpect(

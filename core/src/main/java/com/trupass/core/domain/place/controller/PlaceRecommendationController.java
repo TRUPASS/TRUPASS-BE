@@ -2,6 +2,7 @@ package com.trupass.core.domain.place.controller;
 
 import com.trupass.core.domain.place.dto.PlaceReqDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
+import com.trupass.core.domain.place.service.PlaceMapInfoService;
 import com.trupass.core.domain.place.service.PlaceRecommendationService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import com.trupass.core.global.security.LoginUserId;
@@ -21,9 +22,12 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "places", description = "숙소 위치와 추천 장소")
 public class PlaceRecommendationController {
   private final PlaceRecommendationService service;
+  private final PlaceMapInfoService mapInfoService;
 
-  public PlaceRecommendationController(PlaceRecommendationService service) {
+  public PlaceRecommendationController(
+      PlaceRecommendationService service, PlaceMapInfoService mapInfoService) {
     this.service = service;
+    this.mapInfoService = mapInfoService;
   }
 
   @PostMapping
@@ -52,5 +56,18 @@ public class PlaceRecommendationController {
   public ApiResponse<PlaceResDTO.Recommendation> latest(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(service.latest(userId, searchId, versionNo));
+  }
+
+  @GetMapping("/map-info")
+  @Operation(
+      summary = "추천 장소의 평점과 실제 도보 시간",
+      description =
+          "가장 최근 추천의 장소마다 Google Maps 평점과 실제 길로 걸어가는 시간을 준다. 유료이고 저장할 수 없는 값이라 추천 응답과 나눴다. 추천을 "
+              + "화면에 띄운 뒤 한 번 부르고, 화면을 벗어나면 버린다(브라우저 저장소에도 두지 않는다). 값을 보여 주는 곳에는 attribution 을, 도보 시간을 "
+              + "보여 주면 walkNotice 도 함께 보여야 하고, Google 지도가 아닌 지도와 같이 쓰지 않는다. 지도 서비스가 실패하거나 한도가 차도 200 이고 "
+              + "못 찾은 값은 없다. 그때는 추천 응답의 어림값(도보 약 N분)을 그대로 쓴다. 추천이 없으면 PLACE404_2.")
+  public ApiResponse<PlaceResDTO.MapInfo> mapInfo(
+      @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
+    return ApiResponse.onSuccess(mapInfoService.find(userId, searchId, versionNo));
   }
 }

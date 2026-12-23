@@ -78,11 +78,13 @@ curl -i -X POST localhost:9001/merchants/A/holds -H 'Content-Type: application/j
 | 엔드포인트 | 설명 |
 | --- | --- |
 | `GET /merchants/{id}/offers` | 오퍼 목록 |
+| `POST /merchants/{id}/quotes` | 견적 (`{"title","amount","currency"}`, 요청 금액 그대로, 15분 뒤 만료) → `offerId`로 hold |
 | `POST /merchants/{id}/holds` | 재고 hold (`{"offerId","quantity"}`) |
 | `POST /holds/{holdId}/release` | hold 해제(여러 번 불러도 성공) |
 | `POST /holds/{holdId}/pay` | 정산 (`{"amount","currency"}`, 금액이 다르면 422, 만료면 410) |
 | `POST /holds/{holdId}/confirm` | 예약 확정 → `bookingId` |
-| `POST /bookings/{bookingId}/cancel` | 예약 취소 |
+| `GET /bookings/{bookingId}/cancellation` | 지금 취소하면 돌려줄 금액과 수수료 |
+| `POST /bookings/{bookingId}/cancel` | 예약 취소. 확정하고 24시간이 지나면 10%를 뗀다(설정 `mock.cancel-free-window`, `mock.cancel-fee-percent`) |
 
 멱등 규칙: 2xx·4xx 응답은 저장해서 재생하고, 5xx·타임아웃은 저장하지 않아 같은 키로 재시도할 수 있다. 같은 키를 다른 요청 본문에 쓰면 422다.
 
@@ -112,11 +114,35 @@ uv run uvicorn trupass_agent.main:app --reload --port 8001
 `.env`에서 한 줄만 바꾼다.
 
 ```dotenv
-TRUPASS_CLIENTS_MERCHANT=mock          # mock | duffel
+TRUPASS_CLIENTS_MERCHANT=mock          # mock | supplier (항공 Duffel · 숙소 LiteAPI. 아래 "실제 판매자 예약")
 TRUPASS_CLIENTS_PAYMENT=mock           # mock | toss
 TRUPASS_CLIENTS_AUDIT=localfile        # localfile | s3 (s3는 TRUPASS_AUDIT_S3_BUCKET도 필요. 아래 "감사 보관소 S3")
+TRUPASS_CLIENTS_MAIL=mock              # mock | ses (ses는 TRUPASS_DOCUMENTS_MAIL_FROM도 필요. 아래 "예약 확정 메일 SES")
 TRUPASS_CLIENTS_PLACE_WEB_SEARCH=mock  # mock | searxng | tavily | exa
 TRUPASS_CLIENTS_REVIEW_LINK=mock       # mock | kakao
+```
+
+#### 실제 판매자 예약 (Duffel · LiteAPI, 테스트 환경)
+
+항공은 Duffel 테스트 모드, 숙소는 LiteAPI 샌드박스로 예약한다. 둘 다 실제 표나 방이 나가지 않는다. 운영 키를 넣으면 core가 뜨지 않는다.
+
+```dotenv
+TRUPASS_CLIENTS_MERCHANT=supplier
+DUFFEL_ACCESS_TOKEN=duffel_test_...
+LITEAPI_SANDBOX_KEY=sand_...
+TRUPASS_SUPPLIER_CONTACT_EMAIL=         # 항공사 · 호텔이 일정 변경을 알릴 Trupass 메일
+TRUPASS_SUPPLIER_CONTACT_PHONE=         # 국제 형식. 예: +8210...
+TRUPASS_CHECKOUT_LEASE=7m               # 예약 응답을 오래 기다린다. 짧으면 core가 뜨지 않는다
+```
+
+- 검색 결과 가운데 Duffel 항공과 LiteAPI 숙소만 예약할 수 있다. Kiwi · 마이리얼트립 · Ignav · Google Hotels 상품을 고르면 `MERCHANT422_2`로 답한다.
+- Duffel 항공권은 15~30분이면 만료된다. 지나면 `MERCHANT404_1`이고 다시 검색해야 한다.
+- 처음 켤 때 확인할 것: Duffel 테스트 잔액이 있는지, LiteAPI 계정에 결제 카드가 등록돼 있는지, 예약 하나를 끝까지 만들고 취소해 두 공급사 화면의 금액과 원장이 맞는지.
+
+켜기 전에 공급사 연동만 따로 확인한다. 검색 → 예약 → 다시 부르기 → 취소를 실제로 보낸다. 위 값을 `.env`에 넣고 레포 루트에서 실행한다(한쪽만 보려면 `DUFFEL_LIVE`나 `LITEAPI_LIVE` 하나만 넣는다).
+
+```bash
+(set -o pipefail; set -a; source .env; set +a; DUFFEL_LIVE=1 LITEAPI_LIVE=1 ./gradlew :core:test --tests '*SupplierBookingLiveTest*' -i | grep -E '\[(duffel|liteapi)-live\]|FAILED'); rc=$?; echo "exit=$rc"; (exit "$rc")
 ```
 
 ### 구조와 규칙
@@ -191,7 +217,7 @@ cd tools/google-login-test && python3 -m http.server 5173 --bind 127.0.0.1
 
 ## 토스 자동결제 테스트 (FE 없이)
 
-`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
+`tools/toss-billing-test/`에서 토스 카드 등록창을 띄워 authKey를 받고, `TossBillingLiveTest`로 토스 테스트 상점에 빌링키 발급 → 자동결제 → 일부 취소 · 나머지 취소 → 빌링키 삭제를 실제로 보낸다. 순서는 [tools/toss-billing-test/README.md](tools/toss-billing-test/README.md)에 있다.
 
 ## 감사 보관소 S3 (운영)
 
@@ -282,6 +308,39 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 - 어느 확인에서 멈췄는지는 마지막으로 찍힌 `[s3-live]` 줄과 `FAILED` 줄로 본다. 실패 원인은 `core/build/reports/tests/test/index.html`에 있다.
 - 버킷 환경 변수를 빼면 테스트는 건너뛰고 `[s3-live]` 줄이 없어 `exit=1`이다.
 
+## 예약 확정 메일 SES (운영)
+
+기본은 `mock`이라 메일을 보내지 않는다(문서함의 메일 상태가 `SIMULATED`). 실제로 보내려면 Amazon SES를 먼저 준비한다.
+
+1. SES 콘솔(EC2와 같은 리전, 예: 서울 `ap-northeast-2`) → 자격 증명 → 도메인(예: `trupass.online`)을 만들고, 안내하는 DKIM 레코드를 도메인 DNS에 넣어 "확인됨"이 될 때까지 기다린다.
+2. 새 계정은 샌드박스다. 확인한 주소로만, 24시간에 200통 · 초당 1통까지 보낼 수 있다. 회원에게 보내려면 SES 콘솔에서 프로덕션 액세스를 요청한다. 그 전에는 받을 주소를 자격 증명에 추가해 시험한다.
+3. "감사 보관소 S3"의 4~8번(역할 · 방화벽 · 연결 · 홉 제한 · 확인)을 먼저 끝낸다. 방화벽 없이 권한부터 더하면 같은 호스트의 다른 컨테이너도 메일을 보낼 수 있다. 그다음 그 역할에 인라인 정책을 더한다. 보내는 주소를 하나로 제한한다.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+         "Resource": "*",
+         "Condition": { "StringEquals": { "ses:FromAddress": "no-reply@trupass.online" } }
+       }
+     ]
+   }
+   ```
+
+   서버에 켜기 전에 도메인과 권한이 맞는지 내 컴퓨터에서 한 통을 보내 본다. 프로필 · 보내는 주소 · 받을 주소를 바꿔 넣는다.
+
+   ```bash
+   (set -o pipefail; AWS_PROFILE=<프로필> TRUPASS_SES_LIVE_FROM='Trupass <no-reply@trupass.online>' TRUPASS_SES_LIVE_TO=<받을 주소> ./gradlew :core:test --tests '*SesMailClientLiveTest*' -i | grep -E '\[ses-live\]|FAILED'); rc=$?; echo "exit=$rc"; (exit "$rc")
+   ```
+
+4. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_MAIL=ses`, `TRUPASS_DOCUMENTS_MAIL_FROM="Trupass <no-reply@trupass.online>"`, `TRUPASS_DOCUMENTS_APP_URL=https://www.trupass.online`을 넣고 core를 다시 만든다. 보내는 주소가 비어 있으면 core가 뜨지 않는다.
+5. 내 여행에서 메일을 다시 보내고 문서함의 메일 상태가 `SENT`가 되는지, 메일이 오는지 본다. `PENDING`이 이어지면 core 로그의 `SES is not available`을 본다(권한 · 도메인 확인 · 한도 문제).
+
+SES에 문제가 생겨도 `mock`으로 되돌리지 않는다. 보내려고 기다리던 메일이 실제로 나가지 않은 채 `SIMULATED`로 끝나고 저절로 다시 보내지 않는다. 그대로 두면 정한 간격으로 다시 보낸다.
+
 ## 웹훅 받기 (ngrok / Cloudflare Tunnel)
 
 토스페이먼츠 같은 PG는 공인 URL로만 웹훅을 보낸다. 로컬 core(8080)를 잠깐 외부에 연다.
@@ -298,6 +357,8 @@ cloudflared tunnel --url http://localhost:8080
 
 터널 URL은 실행할 때마다 바뀌므로 PG 콘솔도 다시 등록해야 한다. 테스트 키로만 쓴다.
 
+토스 콘솔에서는 `PAYMENT_STATUS_CHANGED` 이벤트를 고른다. core는 `TRUPASS_CLIENTS_PAYMENT=toss`로 띄운다(Mock PG면 501). 받은 웹훅은 토스에 다시 조회해 확인하므로 서명 키 설정은 없다.
+
 ## 유료 검색 공급사 · 환율 · 여행 정보 (운영)
 
 **키와 플래그.** 키 `IGNAV_API_KEY`, `SERPAPI_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, 플래그 `TRUPASS_SEARCH_IGNAV_ENABLED`, `TRUPASS_SEARCH_SERPAPI_ENABLED`(기본 false)는 운영 `/opt/trupass/.env`에만 둔다.
@@ -310,6 +371,7 @@ Ignav·SerpApi는 이미 만료된 행만 지운다(`지금 - cache-ttl`). 유�
 주기는 Google cache-ttl(기본 30일) 이하여야 하고, 더 길면 서버가 뜨지 않는다(한 번 돈 직후 저장한 좌표가 다음 실행까지 30일을 넘겨 남기 때문이다).
 서버가 꺼져 있거나 1분을 못 버티고 다시 뜨기를 되풀이하면 저장할 때의 정리(새로 저장하는 공급사의 이미 지난 행)만 남아 지난 행이 남을 수 있다. 삭제가 실패해도 로그만 남기고 요청에는 영향이 없다(그 행은 다음 실행까지 남는다).
 장소 추천 스냅샷(`place_recommendations.latitude/longitude`, nullable)에도 공급사가 준 좌표만 적고 Google이 찾은 좌표는 적지 않는다. 그 추천을 응답할 때 같은 캐시에서 좌표를 채우고, 그래도 없으면 `null`로 준다.
+같은 키로 추천 장소의 Google Maps 평점(Place Details)과 실제 도보 시간(Routes API)도 받는다(`GET /searches/{searchId}/versions/{versionNo}/places/map-info`). 약관상 저장할 수 없어 화면이 부를 때마다 Google을 부르고, 월 한도(평점 900곳, 도보 450번)는 무료 제공량 안쪽이다. 도보 시간을 쓰려면 Google Cloud 콘솔에서 Routes API를 켜고 키의 API 제한에도 넣는다. 켜지 않으면 "도보 약 N분" 어림값만 보인다. 끄려면 `TRUPASS_PLACES_GOOGLE_RATING_ENABLED=false`, `TRUPASS_PLACES_GOOGLE_WALK_ENABLED=false`.
 키가 비어 있으면 그 공급사나 목적지 배지가 빠질 뿐 실패하지 않는다. 호출 한도는 환경 변수가 아니라 `application.yml`의 `trupass.search.ignav` · `trupass.search.serpapi` · `trupass.search.google-places` 주석에 있다. 실시간 환율은 `prod` 프로필에서만 켜진다(키 없음).
 
 **사용량**
@@ -373,13 +435,57 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
   - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
   - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
-- **패스키를 모두 잃은 사용자의 초기화(운영자 수동):** 사용자가 스스로 복구하는 길은 없다.
-  1. 본인인지 확인한다. 방법은 아직 정하지 않았다(예: 가입한 Google 계정 메일로 온 요청만 받고 며칠 유예를 둔다). 느슨하면 이 절차가 계정 탈취 경로가 된다.
-  2. `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`
-  3. 사용자가 다시 로그인해 10분 안에 첫 패스키를 등록한다.
+- **패스키를 모두 잃은 사용자의 초기화:** 사용자가 화면에서 직접 한다(`/passkeys/reset`). 요청하면 메일과 알림으로 알리고 72시간을 기다린 뒤 초기화한다. 카드와 결제 권한도 함께 없앤다. 자세한 내용은 `docs/architecture.md`의 "패스키 초기화".
+  - **메일이 실제로 나가는 서버(`TRUPASS_CLIENTS_MAIL=ses`)에서만 열린다.** `mock`이면 주인이 요청을 알 길이 없어 `PASSKEY503_3`으로 닫혀 있고, 화면에도 버튼이 나오지 않는다.
+  - 처리 기록은 `passkey_resets`에 남는다. 누가 언제 요청했고 왜 닫혔는지 볼 수 있다.
+  - 메일을 켜기 전이라 손으로 해야 하면, 가입한 Google 계정 메일로 온 요청인지 확인하고 며칠 기다린 뒤 한다. 카드와 결제 권한을 남긴 채 패스키만 지우면, Google 계정을 빼앗은 사람이 새 패스키로 그 카드를 쓸 수 있다. 결제 권한을 먼저 폐기하고 카드를 지운 다음 `DELETE FROM passkey_credentials WHERE user_id = <사용자 ID>;`를 실행한다.
 - 수동 배포·롤백(EC2에서): `cd /opt/trupass && IMAGE_TAG=sha-<커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`
   - 롤백 주의: Flyway는 DB를 되돌리지 않는다. V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되돌리지 않는다. 그 이미지는 좌표가 `null`인 추천 행을 읽다가 실패한다. 꼭 되돌려야 하면 `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`), `DELETE FROM place_recommendations WHERE latitude IS NULL OR longitude IS NULL;`로 그 행을 지운 뒤(하위 행도 함께 지워진다) 위 수동 배포 명령으로 이전 이미지를 띄운다(`IMAGE_TAG=sha-<이전 커밋 전체 해시> docker compose -f docker-compose.prod.yml up -d --wait`). 새 이미지가 떠 있는 동안 지우면 그사이 null 행이 다시 생길 수 있다. Google 좌표 캐시를 넣기 전 이미지는 `google_places` 행을 저장도 정리도 하지 않아 30일이 지나도 남으므로, 그런 이미지로 되돌릴 때는 core를 멈춘 같은 때에 `DELETE FROM search_provider_responses WHERE provider='google_places';`도 실행한다.
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
+  - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
+
+## DB 백업과 복구
+
+운영 DB는 EC2 한 대의 컨테이너다. `infra/backup/pg-backup.sh`가 서버의 `/opt/trupass/backups`에 백업한다.
+
+| 언제 | 파일 | 보관 |
+| --- | --- | --- |
+| 배포할 때마다, 새 이미지를 올리기 직전 | `before-deploy-<UTC 시각>_<그때 떠 있던 이미지 태그>.dump` | 최근 7개 |
+| 하루에 한 번(`db-backup` 서비스) | `daily-<UTC 시각>.dump` | 최근 7개 |
+
+- 배포 전 백업이 실패하면 배포가 멈추고, 떠 있던 서비스는 그대로다.
+- 디스크 여유가 DB 크기 + 512MB보다 적으면 백업하지 않고 실패로 끝낸다(백업이 디스크를 채워 DB를 멈추지 않게). 배포도 멈추므로, 로그에 `디스크 여유`가 보이면 디스크부터 비운다.
+- 파일에는 회원 · 여행자 정보가 들어 있다. root만 읽을 수 있게 만든다. 여권 · 결제 토큰은 암호문 그대로라, 복구하려면 같은 `TRUPASS_ENCRYPTION_KEY`가 있어야 한다. 키는 백업과 다른 곳에 따로 보관한다.
+- **탈퇴한 회원의 정보도 백업이 지워질 때까지 남는다(하루 백업은 약 7일, 배포 전 백업은 배포 7번 동안).** 개인정보 처리방침에 이 기간을 적는다.
+- **같은 디스크에 있어서 서버나 디스크를 통째로 잃으면 함께 사라진다.** AWS 콘솔에서 EC2의 EBS 볼륨에 매일 스냅샷(Data Lifecycle Manager)을 걸어 두면 막을 수 있다. 아직 하지 않았다.
+- 손으로 백업(서버에서): `cd /opt/trupass && docker compose -f docker-compose.prod.yml run --rm --no-deps db-backup once manual`
+
+**복구(서버에서).** 백업한 뒤에 생긴 가입 · 주문은 사라진다. 결제사와 판매자에는 남아 있으므로, 그 사이 끝난 주문이 있는지 먼저 확인한다. `pg-restore.sh`는 옆에 새 DB를 만들어 넣은 뒤 이름을 한 번에 바꾸므로, 중간에 실패하면 지금 DB가 그대로 남는다.
+
+1. DB를 쓰는 서비스와 백업을 멈춘다. 배포가 돌고 있으면 끝난 뒤에 한다.
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml stop core agent db-backup
+   ```
+2. 복구할 파일을 고른다. 아래는 가장 최근 배포 직전 백업이다.
+
+   ```bash
+   FILE=$(sudo ls -1 backups | grep '^before-deploy-.*\.dump$' | tail -n 1) && echo "$FILE"
+   ```
+3. 복구한다. `복구 완료`가 나와야 한다.
+
+   ```bash
+   docker compose -f docker-compose.prod.yml run --rm --no-deps -T --entrypoint /bin/sh db-backup /backup/pg-restore.sh "$FILE"
+   ```
+4. 백업한 때의 이미지로 띄운다. 태그는 파일 이름의 `_` 뒤에 있다. 새 이미지를 띄우면 DB 구조가 다시 바뀐다. 하루 백업에는 태그가 없으므로, 그다음 `before-deploy` 파일의 태그를 쓴다(없으면 지금 이미지다).
+
+   ```bash
+   TAG=$(echo "$FILE" | sed 's/^[^_]*_//; s/\.dump$//') && echo "$TAG" && IMAGE_TAG=$TAG docker compose -f docker-compose.prod.yml up -d --wait
+   ```
+5. 서비스가 정상인 것을 확인한 뒤 `<DB 이름>_before_restore` DB를 지운다. 남아 있으면 다음 복구가 시작되지 않는다.
+
+- 백업한 뒤에 한 탈퇴와 결제 권한 해지는 다시 적용하고, 모든 로그인을 끊는다(다시 로그인해야 한다). 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
+- 백업한 뒤에 가입한 회원의 번호는 다시 쓰지 않는다. 그 사람은 다시 로그인하면 새로 가입한다.
 
 ## CI
 

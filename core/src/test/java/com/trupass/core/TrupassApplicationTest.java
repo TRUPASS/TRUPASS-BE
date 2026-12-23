@@ -27,7 +27,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-@SpringBootTest
+// 판매자 구현체를 mock으로, 서버 주소를 아무도 받지 않는 포트로 둔다. 개발자가 mock-merchant를 띄워 두었거나
+// TRUPASS_CLIENTS_MERCHANT · MOCK_MERCHANT_BASE_URL을 바꿨어도 연결 실패 테스트가 흔들리지 않는다.
+@SpringBootTest(
+    properties = {
+      "trupass.clients.merchant=mock",
+      "trupass.services.mock-merchant-base-url=http://127.0.0.1:1"
+    })
 @AutoConfigureMockMvc
 @Testcontainers
 class TrupassApplicationTest {
@@ -85,7 +91,8 @@ class TrupassApplicationTest {
   }
 
   @Test
-  void 구현_전인_client는_501로_알린다() throws Exception {
+  void 판매자_서버에_닿지_못하면_502로_알린다() throws Exception {
+    // 판매자 서버 주소가 닿지 않는 곳이다(클래스 위 설정). 연결 실패는 판매자 오류(MERCHANT502_1)다.
     mockMvc
         .perform(
             post("/internal/tools/search-offers")
@@ -94,9 +101,9 @@ class TrupassApplicationTest {
                     """
                     {"destination":"Osaka","startDate":"2026-12-01","endDate":"2026-12-03","travelers":2}
                     """))
-        .andExpect(status().isNotImplemented())
+        .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.isSuccess").value(false))
-        .andExpect(jsonPath("$.code").value("COMMON501"));
+        .andExpect(jsonPath("$.code").value("MERCHANT502_1"));
   }
 
   @Test

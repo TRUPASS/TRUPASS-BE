@@ -13,12 +13,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /** 모든 예외를 {@link ApiResponse} 형식으로 바꿔 내려준다. */
@@ -67,7 +69,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
       errors.putIfAbsent(fieldError.getField(), fieldError.getDefaultMessage());
     }
     BaseErrorCode code = GeneralErrorCode.INVALID_INPUT;
-    return ResponseEntity.status(code.getStatus()).body(ApiResponse.onFailure(code, errors));
+    return json(code.getStatus()).body(ApiResponse.onFailure(code, errors));
+  }
+
+  /** 쿼리 값 검증 실패({@code @RequestParam @Min} 등)도 본문 검증과 같은 {@code COMMON400_1}로 알린다. */
+  @Override
+  protected @Nullable ResponseEntity<Object> handleHandlerMethodValidationException(
+      HandlerMethodValidationException e,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      WebRequest request) {
+    Map<String, String> errors = new LinkedHashMap<>();
+    e.getParameterValidationResults()
+        .forEach(result ->
+            result
+                .getResolvableErrors()
+                .forEach(error ->
+                    errors.putIfAbsent(
+                        result.getMethodParameter().getParameterName(),
+                        error.getDefaultMessage())));
+    BaseErrorCode code = GeneralErrorCode.INVALID_INPUT;
+    return json(code.getStatus()).body(ApiResponse.onFailure(code, errors));
   }
 
   /** Spring MVC 표준 예외(404, 405, 잘못된 JSON 등)도 같은 형식으로 맞춘다. */
@@ -79,9 +101,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
       HttpStatusCode statusCode,
       WebRequest request) {
     BaseErrorCode code = fromStatus(statusCode);
-    return ResponseEntity.status(statusCode)
-        .headers(headers)
-        .body(ApiResponse.onFailure(code, null));
+    return json(statusCode).headers(headers).body(ApiResponse.onFailure(code, null));
   }
 
   private static BaseErrorCode fromStatus(HttpStatusCode statusCode) {
@@ -104,6 +124,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   }
 
   private static <T> ResponseEntity<ApiResponse<T>> toResponse(BaseErrorCode code, T result) {
-    return ResponseEntity.status(code.getStatus()).body(ApiResponse.onFailure(code, result));
+    return json(code.getStatus()).body(ApiResponse.onFailure(code, result));
+  }
+
+  /** 응답 형식을 JSON으로 못박는다. PDF만 받겠다는 요청({@code Accept: application/pdf})도 오류는 JSON으로 받는다. */
+  private static ResponseEntity.BodyBuilder json(HttpStatusCode status) {
+    return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON);
   }
 }

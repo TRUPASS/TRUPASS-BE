@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.trupass.core.domain.place.client.dto.PlaceClientReqDTO;
 import com.trupass.core.domain.place.dto.PlaceResDTO;
 import com.trupass.core.domain.place.entity.PlaceRecommendation;
 import com.trupass.core.domain.place.entity.PlaceRecommendationGroup;
@@ -23,6 +24,10 @@ import com.trupass.core.domain.search.service.CityCatalog;
 import com.trupass.core.domain.search.service.SelectedStayFinder;
 import com.trupass.core.domain.search.service.SelectedStayFinder.SelectedStay;
 import com.trupass.core.domain.search.service.StayGeocoder;
+import com.trupass.core.domain.user.dto.UserResDTO;
+import com.trupass.core.domain.user.entity.enums.TravelInterest;
+import com.trupass.core.domain.user.exception.UserErrorCode;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.sql.SQLException;
@@ -60,6 +65,7 @@ class PlaceRecommendationServiceTest {
   private final PlaceRateLimiter rateLimiter = mock(PlaceRateLimiter.class);
   private final PlaceReviewFinder reviewFinder = mock(PlaceReviewFinder.class);
   private final PlaceMapPhotoFinder mapPhotoFinder = mock(PlaceMapPhotoFinder.class);
+  private final UserService userService = mock(UserService.class);
   private final PlaceRecommendationService service =
       new PlaceRecommendationService(
           finder,
@@ -71,6 +77,7 @@ class PlaceRecommendationServiceTest {
           reviewFinder,
           mapPhotoFinder,
           new CityCatalog(),
+          userService,
           Clock.fixed(NOW, ZoneOffset.UTC),
           properties());
   private final PlaceRecommendationLock.Held held =
@@ -82,6 +89,35 @@ class PlaceRecommendationServiceTest {
     given(lock.tryLock(10L)).willReturn(Optional.of(held));
     given(store.revisions(10L)).willReturn(List.of());
     given(search.find(any())).willReturn(result());
+    given(userService.getTravelPreference(7L))
+        .willReturn(new UserResDTO.TravelPreference(30, List.of(TravelInterest.ARCHITECTURE)));
+  }
+
+  @Test
+  void 회원_성향을_AI_장소_선정_입력에_싣는다() {
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(loaded());
+    ArgumentCaptor<PlaceSearchService.PlaceQuery> query =
+        ArgumentCaptor.forClass(PlaceSearchService.PlaceQuery.class);
+
+    service.recommend(7L, 1L, 1, null);
+
+    verify(search).find(query.capture());
+    assertThat(query.getValue().travelerProfile())
+        .isEqualTo(new PlaceClientReqDTO.TravelerProfile(30, List.of("건축 · 도시 산책")));
+  }
+
+  @Test
+  void 회원_성향을_읽지_못해도_성향_없이_장소를_고른다() {
+    given(store.save(eq(STAY), any(), any(), any(), any())).willReturn(loaded());
+    given(userService.getTravelPreference(7L))
+        .willThrow(new GeneralException(UserErrorCode.WITHDRAWN_USER));
+    ArgumentCaptor<PlaceSearchService.PlaceQuery> query =
+        ArgumentCaptor.forClass(PlaceSearchService.PlaceQuery.class);
+
+    assertThat(service.recommend(7L, 1L, 1, null).recommendationNo()).isEqualTo(2);
+
+    verify(search).find(query.capture());
+    assertThat(query.getValue().travelerProfile()).isNull();
   }
 
   @Test
@@ -532,12 +568,16 @@ class PlaceRecommendationServiceTest {
             Duration.ofSeconds(20),
             30,
             Duration.ofHours(24),
+            Duration.ofHours(48),
+            null,
             null,
             null,
             null,
             null,
             null,
             null),
+        null,
+        null,
         null,
         null,
         null);

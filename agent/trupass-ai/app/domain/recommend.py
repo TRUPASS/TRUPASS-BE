@@ -49,6 +49,16 @@ class StayCandidate(_Strict):
     address: str | None = None
 
 
+class TravelerProfile(_Strict):
+    """회원 정보 입력에서 받은 회원 성향. 문장 조건과 부딪히면 문장 조건이 먼저다.
+
+    age_group은 10살 단위 연령대(예: 30), interests는 여행 관심사의 화면 문구(예: "건축 · 도시 산책")다.
+    """
+    age_group: int | None = Field(default=None, ge=0, le=120)
+    interests: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]] = Field(
+        default=[], max_length=8)
+
+
 class TripContext(_Strict):
     """core가 확정한 여행 조건."""
     origin: str
@@ -63,6 +73,7 @@ class TripContext(_Strict):
     desired_satisfaction: str | None = None
     accommodation_preferences: list[str] | None = None
     departure_period: str | None = None
+    traveler_profile: TravelerProfile | None = None
 
 
 class RecommendRequest(_Strict):

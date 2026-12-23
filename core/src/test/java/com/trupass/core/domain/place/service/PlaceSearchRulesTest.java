@@ -16,7 +16,7 @@ class PlaceSearchRulesTest {
     assertThat(WalkTime.radiusFor(5)).isEqualTo(307);
     assertThat(WalkTime.distanceText(448.4)).isEqualTo("448m");
     assertThat(WalkTime.distanceText(1234)).isEqualTo("1.2km");
-    assertThat(WalkTime.walkText(448)).isEqualTo("도보 8분");
+    assertThat(WalkTime.walkText(448)).isEqualTo("도보 약 8분");
     assertThat(PlaceSearchService.km(2000)).isEqualTo("2km");
     assertThat(PlaceSearchService.km(1500)).isEqualTo("1.5km");
     assertThat(PlaceSearchService.km(800)).isEqualTo("800m");
@@ -122,7 +122,8 @@ class PlaceSearchRulesTest {
             null,
             true,
             false,
-            false);
+            false,
+            null);
 
     String text = PlaceSearchService.webRequest(query);
 
@@ -132,7 +133,18 @@ class PlaceSearchRulesTest {
     assertThat(
             PlaceSearchService.webRequest(
                 new PlaceSearchService.PlaceQuery(
-                    "TYO", 35.7, 139.7, longRequest, List.of(), null, 3, null, true, false, false)))
+                    "TYO",
+                    35.7,
+                    139.7,
+                    longRequest,
+                    List.of(),
+                    null,
+                    3,
+                    null,
+                    true,
+                    false,
+                    false,
+                    null)))
         .hasSize(200);
     // 수정 요청 하나가 200자를 넘으면 그것만 200자까지
     assertThat(
@@ -148,7 +160,8 @@ class PlaceSearchRulesTest {
                     null,
                     true,
                     false,
-                    false)))
+                    false,
+                    null)))
         .isEqualTo("가".repeat(200));
   }
 
@@ -210,7 +223,7 @@ class PlaceSearchRulesTest {
 
   private static PlaceSearchService.PlaceQuery query(String cityCode, String request) {
     return new PlaceSearchService.PlaceQuery(
-        cityCode, 16.06, 108.22, request, List.of(), null, 3, null, true, false, false);
+        cityCode, 16.06, 108.22, request, List.of(), null, 3, null, true, false, false, null);
   }
 
   /** 가나 · 한자. */

@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * {@code trupass.*} 설정. 환경 변수로도 덮어쓸 수 있다(예: {@code TRUPASS_CLIENTS_MERCHANT=duffel}). client 값은
+ * {@code trupass.*} 설정. 환경 변수로도 덮어쓸 수 있다(예: {@code TRUPASS_CLIENTS_MERCHANT=supplier}). client 값은
  * enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
  */
 @ConfigurationProperties("trupass")
@@ -26,7 +26,9 @@ public record TrupassProperties(
     @DefaultValue Places places,
     @DefaultValue Payment payment,
     @DefaultValue Crypto crypto,
-    @DefaultValue Passkey passkey) {
+    @DefaultValue Passkey passkey,
+    @DefaultValue Documents documents,
+    @DefaultValue Supplier supplier) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -37,12 +39,30 @@ public record TrupassProperties(
       @DefaultValue("liteapi") StaySearchClientType staySearch,
       @DefaultValue("mock") PlaceWebSearchClientType placeWebSearch,
       @DefaultValue("mock") ReviewLinkClientType reviewLink,
-      @DefaultValue("agent") PlaceSelectionClientType placeSelection) {}
+      @DefaultValue("agent") PlaceSelectionClientType placeSelection,
+      @DefaultValue("mock") MailClientType mail) {}
 
+  /** 예약 · 결제를 맡기는 판매자. supplier는 항공을 Duffel, 숙소를 LiteAPI(둘 다 테스트 환경)에 맡긴다. */
   public enum MerchantClientType {
     MOCK,
-    DUFFEL
+    SUPPLIER
   }
+
+  /**
+   * 실제 공급사 예약({@code trupass.clients.merchant=supplier}일 때만 쓴다). 키는 검색과 같은 것을 쓴다.
+   *
+   * @param contactEmail 항공사 · 호텔이 일정 변경을 알릴 Trupass 메일
+   * @param contactPhone 국제 형식(E.164) 전화번호
+   * @param readTimeout 조회 · 견적
+   * @param bookingTimeout 예약 · 결제 · 취소. Duffel은 130초 이상을 권한다
+   * @param liteapiBookingBaseUrl 숙소 예약 주소. 검색 주소와 다르다
+   */
+  public record Supplier(
+      @DefaultValue("") String contactEmail,
+      @DefaultValue("") String contactPhone,
+      @DefaultValue("30s") Duration readTimeout,
+      @DefaultValue("130s") Duration bookingTimeout,
+      @DefaultValue("https://book.liteapi.travel/v3.0") String liteapiBookingBaseUrl) {}
 
   public enum PaymentClientType {
     MOCK,
@@ -52,6 +72,12 @@ public record TrupassProperties(
   public enum AuditClientType {
     LOCALFILE,
     S3
+  }
+
+  /** 예약 확정 메일 발송. mock은 보내지 않는다. */
+  public enum MailClientType {
+    MOCK,
+    SES
   }
 
   /** 항공 검색 소스. 소스를 바꿀 때 구현체와 이 값을 하나 더한다. */
@@ -136,6 +162,27 @@ public record TrupassProperties(
      * @param region 버킷 리전
      */
     public record S3(String bucket, @DefaultValue("ap-northeast-2") String region) {}
+  }
+
+  /**
+   * 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일.
+   *
+   * @param testNotice 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지 않는다
+   * @param appUrl FE 주소(끝 슬래시 없이). 메일에 내 여행 링크를 넣는다. 비어 있으면 링크를 넣지 않는다
+   */
+  public record Documents(
+      @DefaultValue("true") boolean testNotice,
+      @DefaultValue("") String appUrl,
+      @DefaultValue Mail mail) {
+
+    /**
+     * {@code trupass.clients.mail=ses}일 때 쓴다. 자격 증명은 AWS SDK 기본 순서(환경 변수 → 프로필 → EC2 IAM 역할)로 찾는다.
+     *
+     * @param from 보내는 주소. SES에서 확인한 도메인이어야 한다. {@code ses}를 골랐는데 비어 있으면 애플리케이션이 뜨지 않는다
+     * @param region SES 리전
+     */
+    public record Mail(
+        @DefaultValue("") String from, @DefaultValue("ap-northeast-2") String region) {}
   }
 
   /**
@@ -287,19 +334,25 @@ public record TrupassProperties(
    * @param selectionTimeout AI 장소 선정(agent) 읽기 타임아웃. 넘으면 규칙 순위로 고른다.
    * @param dailyLimit 한 사용자가 하루(한국 시간)에 요청할 수 있는 장소 추천 수. 웹 검색·AI 호출 비용을 막는다. 0 이하면 제한하지 않는다.
    * @param reviewTtl 저장한 표시 전용 후기를 다시 찾기 전까지 쓰는 시간. 검색 결과를 오래 두지 않는다.
+   * @param reviewCacheTtl 후기 · 대표 사진 검색 결과와 후기 원문 대표 이미지 주소를 서버 메모리에 두고 다시 쓰는 시간(DB에 저장하지 않는다).
+   *     {@code reviewTtl} 뒤 후기를 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않아, 화면의 후기 · 사진은 최대 {@code
+   *     reviewTtl + reviewCacheTtl} 전 결과일 수 있다. 못 찾은 결과("없음")는 이 값과 상관없이 길어도 6시간만 둔다. 0 이하면 두지 않는다.
    * @param googlePhoto 이미지 검색으로 사진을 못 찾은 장소의 Google Places 사진.
+   * @param googleMapInfo 추천 장소의 Google Maps 평점과 도보 경로.
    */
   public record Places(
       @DefaultValue("8s") Duration readTimeout,
       @DefaultValue("20s") Duration selectionTimeout,
       @DefaultValue("30") int dailyLimit,
       @DefaultValue("24h") Duration reviewTtl,
+      @DefaultValue("48h") Duration reviewCacheTtl,
       @DefaultValue Searxng searxng,
       @DefaultValue Tavily tavily,
       @DefaultValue Exa exa,
       @DefaultValue Kakao kakao,
       @DefaultValue LinkPreview linkPreview,
-      @DefaultValue GooglePhoto googlePhoto) {}
+      @DefaultValue GooglePhoto googlePhoto,
+      @DefaultValue GoogleMapInfo googleMapInfo) {}
 
   /**
    * 이미지 검색으로 대표 사진을 못 찾은 추천 장소의 Google Places 사진. 키와 주소는 {@code trupass.search.google-places} 것을 같이
@@ -326,6 +379,30 @@ public record TrupassProperties(
       @DefaultValue("6h") Duration missTtl,
       @DefaultValue("30d") Duration idTtl,
       @DefaultValue("480") int maxWidthPx,
+      @DefaultValue("3s") Duration timeout) {}
+
+  /**
+   * 추천 장소의 Google Maps 평점(Place Details Enterprise)과 도보 경로(Routes API). 키는 {@code
+   * trupass.search.google-places} 것을 같이 쓰고, 키가 비어 있으면 부르지 않는다. 약관상 저장할 수 없어 부를 때마다 센다. 한도가 0 이하면
+   * 부르지 않는다.
+   *
+   * @param routesBaseUrl Routes API 주소.
+   * @param ratingEnabled 평점을 받을지.
+   * @param ratingMonthlyLimit 한 달(한국 시간)에 평점을 받을 수 있는 장소 수.
+   * @param ratingDailyLimit 하루(한국 시간)에 평점을 받을 수 있는 장소 수.
+   * @param walkEnabled 도보 경로를 받을지.
+   * @param walkMonthlyLimit 한 달(한국 시간)에 도보 경로를 물을 수 있는 횟수. 한 번에 최대 20곳을 묻고 요금은 장소마다 붙는다.
+   * @param walkDailyLimit 하루(한국 시간)에 도보 경로를 물을 수 있는 횟수.
+   * @param timeout 한 응답에서 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 받은 값만 준다.
+   */
+  public record GoogleMapInfo(
+      @DefaultValue("https://routes.googleapis.com") String routesBaseUrl,
+      @DefaultValue("true") boolean ratingEnabled,
+      @DefaultValue("900") int ratingMonthlyLimit,
+      @DefaultValue("120") int ratingDailyLimit,
+      @DefaultValue("true") boolean walkEnabled,
+      @DefaultValue("450") int walkMonthlyLimit,
+      @DefaultValue("60") int walkDailyLimit,
       @DefaultValue("3s") Duration timeout) {}
 
   /** 자체 호스팅 SearXNG 주소(예: {@code http://localhost:8888}). 비어 있으면 쓰지 않는다. */
@@ -456,6 +533,24 @@ public record TrupassProperties(
   }
 
   /**
+   * 패스키 초기화.
+   *
+   * @param waitTime 요청한 뒤 초기화할 수 있을 때까지 기다리는 시간. 주인이 메일 · 알림을 보고 취소할 시간이다
+   * @param window 기다린 뒤 초기화를 끝낼 수 있는 기간. 지나면 다시 요청해야 한다
+   * @param mailRequired true면 메일이 실제로 나갈 때(clients.mail=ses)만 초기화를 연다. local 프로필에서만 끈다
+   */
+  public record PasskeyReset(
+      @DefaultValue("72h") Duration waitTime,
+      @DefaultValue("7d") Duration window,
+      @DefaultValue("true") boolean mailRequired) {
+
+    public PasskeyReset {
+      Passkey.requirePositive(waitTime, "trupass.passkey.reset.wait-time");
+      Passkey.requirePositive(window, "trupass.passkey.reset.window");
+    }
+  }
+
+  /**
    * 패스키(WebAuthn) 재확인. {@code rpId} · {@code allowedOrigins}가 맞는지는 여기서 보지 않는다. 비어 있어도 애플리케이션은 떠야
    * 하고, 대신 {@link PasskeyRelyingParty}가 패스키 기능과 민감 동작을 닫는다.
    *
@@ -468,6 +563,7 @@ public record TrupassProperties(
    * @param loginTokenMaxAge 로그인에 쓴 Google ID 토큰의 발급 시각이 이보다 오래됐으면 "검증된 최근 로그인"으로 치지 않는다
    * @param deleteApprovalMinAge 나중에 등록한 패스키가 먼저 등록한 패스키의 삭제를 승인하려면 등록 뒤 이만큼 지나야 한다. 0이면 제약이 없다
    * @param maxPerUser 한 사용자가 등록할 수 있는 패스키 수
+   * @param reset 패스키를 모두 잃은 사용자의 초기화
    */
   public record Passkey(
       @DefaultValue("localhost") String rpId,
@@ -478,7 +574,8 @@ public record TrupassProperties(
       @DefaultValue("10m") Duration recentLoginWindow,
       @DefaultValue("5m") Duration loginTokenMaxAge,
       @DefaultValue("72h") Duration deleteApprovalMinAge,
-      @DefaultValue("10") int maxPerUser) {
+      @DefaultValue("10") int maxPerUser,
+      @DefaultValue PasskeyReset reset) {
 
     public Passkey {
       requirePositive(challengeTtl, "trupass.passkey.challenge-ttl");

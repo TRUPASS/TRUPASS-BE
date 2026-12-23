@@ -42,22 +42,37 @@ public final class UserResDTO {
     }
   }
 
-  /** 약관 동의 여부. 요청({@code UserReqDTO.Agreements})과 같은 모양에 마케팅 수신 동의 시각을 더했다. */
+  /** 약관 동의 여부. 요청({@code UserReqDTO.Agreements})과 같은 모양에 마케팅 수신 동의 시각과 약관 판 확인을 더했다. */
   public record AgreementStatus(
       boolean termsOfService,
       boolean privacyCollection,
       boolean marketing,
       @Schema(description = "지금 유지 중인 마케팅(여행 혜택 · 알림) 수신 동의를 한 시각. 동의하지 않았으면 null")
-          Instant marketingAgreedAt) {
+          Instant marketingAgreedAt,
+      @Schema(description = "동의는 했지만 지금 판이 아닌 판에 동의한 약관. 없으면 빈 배열") List<TermsType> outdated,
+      @Schema(
+              description =
+                  "필수 약관 중 지금 판에 동의하지 않은 것이 있으면 true. FE는 재동의 화면을 띄우고 PUT /users/me/profile 로"
+                      + " 다시 동의를 받는다. 회원 정보 입력 전이면 false")
+          boolean reconsentRequired) {
 
     static AgreementStatus from(User user) {
       return new AgreementStatus(
           user.hasAgreed(TermsType.TERMS_OF_SERVICE),
           user.hasAgreed(TermsType.PRIVACY_COLLECTION),
           user.hasAgreed(TermsType.MARKETING),
-          user.agreedAt(TermsType.MARKETING));
+          user.agreedAt(TermsType.MARKETING),
+          user.outdatedAgreements(),
+          user.isReconsentRequired());
     }
   }
+
+  /**
+   * 약관 하나의 지금 판. {@code GET /terms}.
+   *
+   * @param version 지금 약관의 판(예: v1). 바뀌면 이전 판에 동의한 회원은 다시 동의해야 한다.
+   */
+  public record TermsInfo(TermsType type, boolean required, String version) {}
 
   /**
    * 추천에 쓰는 회원 성향(서비스 내부용, API 응답 아님). 출생 연도 대신 연령대만 담는다.

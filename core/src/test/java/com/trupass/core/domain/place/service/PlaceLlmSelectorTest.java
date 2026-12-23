@@ -50,7 +50,8 @@ class PlaceLlmSelectorTest {
                 new PlaceLlmSelector.AiEvidence(1, "上野の美術館", "国立西洋美術館", "a.test"),
                 // 2번은 LINK_ONLY라 service가 빼고 넘긴다. 후보가 2번을 가리켜도 보내지 않는다.
                 new PlaceLlmSelector.AiEvidence(3, "上野観光", "上野動物園", "c.test")),
-            2);
+            2,
+            new PlaceClientReqDTO.TravelerProfile(30, List.of("문화 · 예술")));
 
     PlaceClientReqDTO.Selection request =
         PlaceLlmSelector.request(input, PlaceLlmSelector.keys(POOLS));
@@ -58,6 +59,8 @@ class PlaceLlmSelectorTest {
     assertThat(request.request()).isEqualTo("미술관 탐방");
     assertThat(request.revision()).isEqualTo("1. 조용한 곳 위주로\n2. 라멘집도");
     assertThat(request.perGroup()).isEqualTo(2);
+    assertThat(request.travelerProfile())
+        .isEqualTo(new PlaceClientReqDTO.TravelerProfile(30, List.of("문화 · 예술")));
     assertThat(request.evidence())
         .extracting(PlaceClientReqDTO.SelectionEvidence::no)
         .containsExactly(1, 3);
@@ -83,7 +86,7 @@ class PlaceLlmSelectorTest {
 
     PlaceClientReqDTO.Selection request =
         PlaceLlmSelector.request(
-            new PlaceLlmSelector.Input("도쿄", null, null, List.of(), pools, evidence, 3),
+            new PlaceLlmSelector.Input("도쿄", null, null, List.of(), pools, evidence, 3, null),
             PlaceLlmSelector.keys(pools));
 
     assertThat(request.evidence()).hasSize(PlaceLlmSelector.MAX_EVIDENCE);
@@ -125,7 +128,7 @@ class PlaceLlmSelectorTest {
     PlaceClientReqDTO.Selection request =
         PlaceLlmSelector.request(
             new PlaceLlmSelector.Input(
-                "도".repeat(60), "上".repeat(60), null, List.of(), POOLS, List.of(), 3),
+                "도".repeat(60), "上".repeat(60), null, List.of(), POOLS, List.of(), 3, null),
             PlaceLlmSelector.keys(POOLS));
 
     assertThat(request.city()).hasSize(50);
@@ -218,7 +221,7 @@ class PlaceLlmSelectorTest {
 
     assertThatThrownBy(() ->
             selector.select(
-                new PlaceLlmSelector.Input("도쿄", null, null, List.of(), POOLS, List.of(), 3)))
+                new PlaceLlmSelector.Input("도쿄", null, null, List.of(), POOLS, List.of(), 3, null)))
         .isInstanceOfSatisfying(
             GeneralException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(PlaceErrorCode.SELECTION_FAILED));
