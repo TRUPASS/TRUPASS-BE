@@ -6,6 +6,7 @@ import com.trupass.core.domain.notification.entity.Notification;
 import com.trupass.core.domain.notification.entity.enums.NotificationType;
 import com.trupass.core.domain.notification.repository.NotificationRepository;
 import com.trupass.core.domain.passkey.event.PasskeyResetNoticeEvent;
+import com.trupass.core.domain.trip.event.DepartureReminderEvent;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import java.time.Clock;
 import java.util.List;
@@ -53,6 +54,22 @@ public class NotificationService {
             },
             null,
             "패스키 초기화",
+            clock.instant()));
+  }
+
+  /** 출발 전 안내를 적는 트랜잭션에 알림을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onDepartureReminder(DepartureReminderEvent event) {
+    repository.save(
+        new Notification(
+            event.userId(),
+            switch (event.timing()) {
+              case WITHIN_WEEK -> NotificationType.DEPARTURE_SOON;
+              case TOMORROW -> NotificationType.DEPARTURE_TOMORROW;
+            },
+            event.checkoutId(),
+            event.title(),
             clock.instant()));
   }
 

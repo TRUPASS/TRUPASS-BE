@@ -134,14 +134,14 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
 | `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
-| `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 출발 전 알림, 브라우저 푸시 |
+| `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 브라우저 푸시 |
 | `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
@@ -618,6 +618,12 @@ ORDER BY d.found_at;
 - 예약번호는 판매자별 CONFIRM 단계의 번호, 주문번호는 `Checkout.orderNo`(`TP-20261110-0417`)다.
 - V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
 
+**출발 전 안내:** `DepartureReminder`가 10분마다(`trupass.trip.reminder-interval`) 곧 떠나는 여행을 찾아 출발 일주일 전과 하루 전에 한 번씩 알린다.
+
+- `TripReminderStore`가 `trip_reminders`(V34, 여행마다 종류별로 한 줄)를 적는 트랜잭션에서 `DepartureReminderEvent`를 발행하고, 알림(`DEPARTURE_SOON` · `DEPARTURE_TOMORROW`)과 안내 메일이 같은 트랜잭션에 적힌다. 여러 서버가 함께 돌아도 한 번만 보낸다.
+- 확정된 여행만 알린다. 취소했거나 취소하는 중이거나 확인 중인 여행, 탈퇴한 회원에게는 알리지 않는다. 안내할 날이 된 뒤에 예약했으면 그 안내는 건너뛴다.
+- 한국 시간 9시부터 21시 전까지만 보낸다. 일주일 전 안내는 그날 서버가 멈춰 있었으면 닷새 전까지 늦게라도 보낸다.
+
 ### 여행 문서와 확정 메일 (`document`)
 
 예약이 확정되면 결제 영수증 · 항공 예약 확정서 · 숙소 예약 확정서를 PDF로 붙인 메일 한 통을 가입 이메일로 보낸다. 같은 문서를 내 여행에서 내려받고, 메일을 다시 보낼 수 있다.
@@ -626,6 +632,7 @@ ORDER BY d.found_at;
 - **테스트 안내:** 지금은 판매자가 Mock이고 토스도 테스트 키만 받으므로, 문서와 메일에 실제 예약이 아니라고 적는다(`trupass.documents.test-notice`). 판매자와 결제가 모두 실제로 바뀐 뒤에만 끈다. 문서를 만들 때의 설정을 따르므로, 끄면 예전 테스트 주문의 문서에서도 안내가 사라진다. 끄기 전에 테스트 주문을 주문마다 구분하게 바꿔야 한다.
 - **글꼴:** 나눔고딕(OFL)을 앱에 넣고 쓴 글자만 PDF에 담는다. 글꼴에 없는 글자는 악센트를 떼고, 그래도 없으면 `?`로 적는다. 한자 · 태국어로만 된 주소는 읽을 수 없게 나올 수 있다.
 - **발송 대기열(`document_mails`, V26):** 주문을 `COMPLETED`로 닫는 트랜잭션에서 `CheckoutCompletedEvent`를 받아 한 줄을 함께 적는다. 서버가 바로 꺼져도 메일이 빠지지 않는다. 확정 메일은 주문마다 한 줄뿐이다(부분 unique index). 취소가 끝나면 `CheckoutCancelledEvent`로 취소 메일을 같은 방식으로 적는다. 확정 메일이 나가기 전에 취소했으면 확정 메일은 포기하고 취소 메일만 보낸다.
+- **출발 전 안내 메일:** 출발 일주일 전 · 하루 전에 항공 · 숙소 확정서를 붙여 보낸다(`REMIND_WEEK` · `REMIND_DAY`). 해외여행이고 입국일부터 6개월 안에 만료되는 여권이 있으면 확인하라고 적는다(누구인지는 쓰지 않는다). 문서함의 메일 상태와 다시 보내기는 안내 메일을 세지 않는다. 보내지 못한 채 출발일이 되면 포기한다.
 - **보내기:** `DocumentMailSender`가 10초마다 보낼 차례인 줄을 맡아(2분) 트랜잭션 밖에서 보내고 결과를 적는다. 맡은 시간이 지나면 다른 서버가 다시 맡고, 늦게 온 결과는 적지 않는다.
   - `fixedRate`로 돌린다. `fixedDelay` 작업은 서버마다 스레드 하나를 나눠 써서, 발송이 느리면 멈춘 주문을 이어 가는 작업까지 밀린다.
   - 닿지 못했으면 1분 · 5분 · 30분 · 2시간 뒤 다시 보내고, 그래도 안 되면 `FAILED`다. 메일 자체를 거절하면 바로 `FAILED`다.
@@ -645,7 +652,7 @@ ORDER BY d.found_at;
 
 ### 알림 (`notification`)
 
-화면 위 종에 보이는 알림이다. 예약 확정 · 실패 · 확인 중 · 취소 완료 · 취소 거절을 알린다.
+화면 위 종에 보이는 알림이다. 예약 확정 · 실패 · 확인 중 · 취소 완료 · 취소 거절과 출발 전 안내(일주일 전 · 하루 전)를 알린다.
 
 - 주문 결과를 적는 트랜잭션에서 `CheckoutNoticeEvent`를 받아 한 줄을 함께 적는다. 결과가 되돌려지면 알림도 남지 않는다.
 - 종류(`type`)와 주문 이름(`subject`)만 준다. 문장과 이동할 곳은 화면이 정한다.

@@ -1,8 +1,10 @@
 package com.trupass.core.domain.document.repository;
 
 import com.trupass.core.domain.document.entity.DocumentMail;
+import com.trupass.core.domain.document.entity.enums.MailReason;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -15,8 +17,8 @@ import org.springframework.data.repository.query.Param;
 public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long> {
 
   /**
-   * 보낼 메일을 적는다. 이미 보낼 메일이 있거나, 확정 · 취소 메일을 적은 적이 있는데 또 같은 메일이면 아무것도 하지 않는다(부분 unique index). 취소 메일은
-   * 다른 메일이 남아 있어도 적는다.
+   * 보낼 메일을 적는다. 이미 보낼 메일이 있거나, 확정 · 취소 · 출발 전 안내 메일을 적은 적이 있는데 또 같은 메일이면 아무것도 하지 않는다(부분 unique
+   * index). 취소 메일과 안내 메일은 다른 메일이 남아 있어도 적는다.
    *
    * @return 새로 적었으면 1, 아니면 0
    */
@@ -46,7 +48,12 @@ public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long
   @Query("select m from DocumentMail m where m.id = :id")
   Optional<DocumentMail> findByIdForUpdate(@Param("id") Long id);
 
-  Optional<DocumentMail> findFirstByCheckoutIdOrderByIdDesc(Long checkoutId);
+  /** 가장 최근 문서 메일. 출발 전 안내는 뺀다. */
+  @Query(
+      "select m from DocumentMail m where m.checkoutId = :checkoutId"
+          + " and m.reason not in :reminders order by m.id desc limit 1")
+  Optional<DocumentMail> findLatestDocumentMail(
+      @Param("checkoutId") Long checkoutId, @Param("reminders") Collection<MailReason> reminders);
 
   @Query(
       "select count(m) from DocumentMail m where m.checkoutId = :checkoutId"

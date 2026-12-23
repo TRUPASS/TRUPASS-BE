@@ -172,11 +172,11 @@ class TripDocumentWriter {
     return DATE.format(date);
   }
 
-  private static String dateTime(LocalDateTime at) {
+  static String dateTime(LocalDateTime at) {
     return DATE_TIME.format(at);
   }
 
-  private static String airport(String code) {
+  static String airport(String code) {
     @Nullable String name = AirportNames.nameOf(code);
     return name == null || name.equals(code) ? code : name + " (" + code + ")";
   }
