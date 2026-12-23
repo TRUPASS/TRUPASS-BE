@@ -19,6 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 /** 원장 기록과 잔액. 돈을 움직인 쪽(주문)이 상태를 적는 트랜잭션 안에서 함께 적는다. 그래서 단계는 성공인데 원장에 없거나 그 반대인 경우가 생기지 않는다. */
 @Service
 public class LedgerService {
+  private static final List<LedgerEntryType> CUSTOMER_TYPES =
+      List.of(LedgerEntryType.CUSTOMER_PAYMENT, LedgerEntryType.CUSTOMER_REFUND);
+
   private final LedgerEntryRepository repository;
 
   public LedgerService(LedgerEntryRepository repository) {
@@ -72,6 +75,18 @@ public class LedgerService {
   public record CustomerTotals(
       long paid, @Nullable Instant paidAt, long refunded, @Nullable Instant refundedAt) {}
 
+  /** {@code from}부터 {@code to} 전까지 사용자 결제나 환불을 적은 주문. */
+  @Transactional(readOnly = true)
+  public List<Long> customerMovedBetween(Instant from, Instant to) {
+    return repository.checkoutIdsBetween(CUSTOMER_TYPES, from, to);
+  }
+
+  /** 그 주문의 사용자 결제 · 환불에 적힌 결제 키. */
+  @Transactional(readOnly = true)
+  public List<String> customerPaymentIds(Long checkoutId) {
+    return repository.externalIds(checkoutId, CUSTOMER_TYPES);
+  }
+
   /** 주문마다 사용자가 낸 돈과 돌려받은 돈. 원장에 없는 주문은 빠진다. */
   @Transactional(readOnly = true)
   public Map<Long, CustomerTotals> customerTotals(Collection<Long> checkoutIds) {
@@ -79,10 +94,7 @@ public class LedgerService {
       return Map.of();
     }
     Map<Long, CustomerTotals> totals = new HashMap<>();
-    for (LedgerEntryRepository.TypeTotal t :
-        repository.totals(
-            checkoutIds,
-            List.of(LedgerEntryType.CUSTOMER_PAYMENT, LedgerEntryType.CUSTOMER_REFUND))) {
+    for (LedgerEntryRepository.TypeTotal t : repository.totals(checkoutIds, CUSTOMER_TYPES)) {
       CustomerTotals before =
           totals.getOrDefault(t.checkoutId(), new CustomerTotals(0, null, 0, null));
       totals.put(

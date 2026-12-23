@@ -13,7 +13,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -41,7 +44,8 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>자동결제 승인: {@code POST /v1/billing/{billingKey}}
  *   <li>빌링키 삭제: {@code DELETE /v1/billing/{billingKey}}
  *   <li>결제 취소(전체 · 부분): {@code POST /v1/payments/{paymentKey}/cancel}
- *   <li>결제 조회: {@code GET /v1/payments/{paymentKey}} (웹훅 확인에 쓴다)
+ *   <li>결제 조회: {@code GET /v1/payments/{paymentKey}} (웹훅 확인과 결제 대사에 쓴다)
+ *   <li>거래 조회: {@code GET /v1/transactions} (결제 대사에 쓴다)
  * </ul>
  *
  * <p>테스트 키({@code test_sk_})만 받고, 다른 키면 애플리케이션이 뜨지 않는다. 라이브 자동결제는 토스 추가 심사·계약이 필요하다. 빌링키는 로그에 남기지
@@ -62,11 +66,16 @@ public class TossPaymentClient implements PaymentClient {
       Set.of("IDEMPOTENT_REQUEST_PROCESSING", "FORBIDDEN_CONSECUTIVE_REQUEST");
 
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  private static final DateTimeFormatter TRANSACTION_TIME =
+      DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
   private static final String STATUS_CANCELED = "CANCELED";
   private static final String STATUS_PARTIAL_CANCELED = "PARTIAL_CANCELED";
 
   /** 카드 · 계좌이체 등 결제 상태가 바뀔 때 토스가 보내는 웹훅 이벤트. */
   private static final String PAYMENT_STATUS_CHANGED = "PAYMENT_STATUS_CHANGED";
+
+  /** 거래 조회 한 번에 받는 수(토스 최대 5000). */
+  static final int TRANSACTION_PAGE = 1_000;
 
   private static final Pattern PAYMENT_KEY = Pattern.compile("[A-Za-z0-9_=-]{1,200}");
 
@@ -140,6 +149,82 @@ public class TossPaymentClient implements PaymentClient {
   @Override
   public String provider() {
     return "toss";
+  }
+
+  @Override
+  public boolean supportsRecords() {
+    return true;
+  }
+
+  /** 토스는 시간대 없는 한국 시간으로 초까지 받고, {@code endDate}의 초까지 포함한다. 한 번에 다 오지 않으면 마지막 거래 키 다음부터 이어 받는다. */
+  @Override
+  public List<PaymentClientResDTO.Transaction> transactions(Instant from, Instant to) {
+    requireConfigured();
+    String start = LocalDateTime.ofInstant(from, SEOUL).format(TRANSACTION_TIME);
+    String end = LocalDateTime.ofInstant(to.minusSeconds(1), SEOUL).format(TRANSACTION_TIME);
+    List<PaymentClientResDTO.Transaction> found = new ArrayList<>();
+    String after = null;
+    while (true) {
+      Transaction[] page = transactionPage(start, end, after);
+      for (Transaction t : page) {
+        found.add(new PaymentClientResDTO.Transaction(t.paymentKey(), t.orderId()));
+      }
+      if (page.length < TRANSACTION_PAGE) {
+        return found;
+      }
+      String last = page[page.length - 1].transactionKey();
+      if (last == null || last.equals(after)) {
+        // 다음 쪽을 물을 수 없다. 일부만 보고 맞다고 하지 않게 실패로 돌린다.
+        log.warn("toss transactions could not be paged: found={}", found.size());
+        throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+      }
+      after = last;
+    }
+  }
+
+  private Transaction[] transactionPage(String start, String end, @Nullable String after) {
+    Transaction[] page =
+        call(
+            "getTransactions",
+            PaymentErrorCode.PG_UNAVAILABLE,
+            () ->
+                restClient
+                    .get()
+                    .uri(uri -> {
+                      uri.path("/v1/transactions")
+                          .queryParam("startDate", start)
+                          .queryParam("endDate", end)
+                          .queryParam("limit", TRANSACTION_PAGE);
+                      return after == null
+                          ? uri.build()
+                          : uri.queryParam("startingAfter", "{after}").build(after);
+                    })
+                    .retrieve()
+                    .body(Transaction[].class));
+    if (page == null) {
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
+    return page;
+  }
+
+  @Override
+  public PaymentClientResDTO.PaymentTotals totals(String paymentId) {
+    requireConfigured();
+    Payment payment = lookup(paymentId);
+    long paid = 0;
+    long cancelled = 0;
+    switch (payment.status()) {
+      case "DONE", STATUS_CANCELED, STATUS_PARTIAL_CANCELED -> {
+        if (payment.balanceAmount() == null) {
+          throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+        }
+        paid = payment.totalAmount();
+        cancelled = payment.totalAmount() - payment.balanceAmount();
+      }
+      default -> {} // 승인되지 않은 결제(인증만 했거나 실패 · 만료)라 돈이 움직이지 않았다.
+    }
+    return new PaymentClientResDTO.PaymentTotals(
+        payment.paymentKey(), payment.orderId(), Money.krw(paid), Money.krw(cancelled));
   }
 
   @Override
@@ -535,6 +620,10 @@ public class TossPaymentClient implements PaymentClient {
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record Cancel(long cancelAmount, String canceledAt) {}
+
+  /** 거래 하나. 결제 하나에 승인 · 취소마다 거래가 하나씩 있다. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record Transaction(String transactionKey, String paymentKey, String orderId) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record TossError(String code, String message) {}
