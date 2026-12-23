@@ -281,8 +281,9 @@ public class SearchStepWriter {
     List<FlightSlice> slices = offer.slices();
     Carrier carrier = offer.displayCarrier();
     String airlineCode = hasText(carrier.code()) ? carrier.code() : null;
+    String knownName = AirlineNames.of(carrier);
     String airlineName =
-        hasText(carrier.name()) ? carrier.name() : (airlineCode == null ? "알 수 없음" : airlineCode);
+        hasText(knownName) ? knownName : (airlineCode == null ? "알 수 없음" : airlineCode);
     SearchFlightOffer entity =
         new SearchFlightOffer(
             versionId,

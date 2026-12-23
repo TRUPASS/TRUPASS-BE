@@ -312,7 +312,7 @@ public class TripRecommendationService {
             .map(c ->
                 new AgentClientReqDTO.FlightCandidate(
                     c.key(),
-                    c.offer().displayCarrier().name(),
+                    AirlineNames.of(c.offer().displayCarrier()),
                     c.priceKrw().amount(),
                     toLeg(c.offer().slices().getFirst()),
                     c.offer().slices().size() > 1 ? toLeg(c.offer().slices().get(1)) : null))
@@ -415,7 +415,7 @@ public class TripRecommendationService {
     return new SearchResDTO.Flight(
         candidate.key(),
         offer.source(),
-        offer.displayCarrier().name(),
+        AirlineNames.of(offer.displayCarrier()),
         offer.price().toDecimal().toPlainString(),
         offer.price().currency(),
         candidate.priceKrw().amount(),
