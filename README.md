@@ -445,6 +445,16 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
   - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
   - 탈퇴한 회원의 카드 지우기(V31) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴를 `payment_customers`에 적지 않는다. 다시 올린 뒤 `UPDATE payment_customers c SET withdrawn_at = u.withdrawn_at FROM users u WHERE u.id = c.user_id AND u.withdrawn_at IS NOT NULL AND c.withdrawn_at IS NULL;`을 한 번 실행한다. 그러면 1분마다 도는 작업의 대상에 들어가 한 번에 20장씩 지운다(주문이 쓰는 카드는 주문이 끝난 뒤에, 결제사가 실패한 카드는 나중에 다시). 이전 이미지는 V31이 비운 카드 행을 읽어도 문제가 없다(삭제한 카드라 쓰지 않는다).
+  - 출발 전 안내(V34) 이전 이미지로 되돌릴 때: 이전 이미지는 새 알림 · 메일 종류를 읽지 못한다. 그대로 두면 안내를 받은 회원의 알림 목록이 500이 되고, 보내지 못한 안내 메일이 하나라도 있으면 예약 확정 메일까지 모두 멈춘다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 아래를 실행한 뒤 이전 이미지를 띄운다. 이미 보낸 안내는 `trip_reminders`에 남아 있어, 다시 올려도 두 번 가지 않는다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    DELETE FROM notifications WHERE notification_type IN ('DEPARTURE_SOON', 'DEPARTURE_TOMORROW');
+    DELETE FROM document_mails WHERE reason IN ('REMIND_WEEK', 'REMIND_DAY');
+    SQL
+    ```
+
+  - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
 
 ## DB 백업과 복구
 
