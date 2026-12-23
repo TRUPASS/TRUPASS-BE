@@ -73,6 +73,7 @@ class OpsAlerterFlowTest {
   void setUp() throws Exception {
     clock.set(ClockOverride.T0);
     jdbc.update("DELETE FROM ops_alerts");
+    jdbc.update("DELETE FROM backup_status");
     jdbc.update("DELETE FROM payment_differences");
     jdbc.update("DELETE FROM document_mails");
     jdbc.update("UPDATE checkouts SET status = 'COMPLETED'");
@@ -131,6 +132,31 @@ class OpsAlerterFlowTest {
   }
 
   @Test
+  void 하루_백업이_오래됐거나_백업_컨테이너가_멈추면_한_번_알린다() {
+    backup("2026-11-29T21:59:59Z", "2026-11-30T22:59:59Z");
+
+    alerter.alertNew();
+    alerter.alertNew();
+
+    assertThat(sent(1))
+        .contains("DB 백업이 하루 넘게 성공하지 못함: 마지막 성공 11월 30일 06:59")
+        .contains("DB 백업 컨테이너가 멈춤: 마지막 확인 12월 1일 07:59");
+
+    backup(null, "2026-12-01T00:00:00Z");
+    alerter.alertNew();
+    assertThat(sent(2)).endsWith("확인이 필요한 일 1건\n• DB 백업이 하루 넘게 성공하지 못함: 마지막 성공 없음");
+  }
+
+  @Test
+  void 하루_백업이_제때_돌면_알리지_않는다() {
+    backup("2026-11-29T22:00:00Z", "2026-11-30T23:00:00Z");
+
+    alerter.alertNew();
+
+    verify(client, never()).send(anyString());
+  }
+
+  @Test
   void 보내지_못하면_다음_차례에_다시_보낸다() {
     trip("NEEDS_MANUAL_REVIEW", "CHECKOUT409_6", "2026-11-30T20:00:00Z");
     willThrow(new OpsAlertException("status 500")).given(client).send(anyString());
@@ -180,6 +206,14 @@ class OpsAlerterFlowTest {
     long id = bookings.trip(userId, status, failureCode, "2026-12-18", 3);
     jdbc.update("UPDATE checkouts SET updated_at = ?::timestamptz WHERE id = ?", updatedAt, id);
     return id;
+  }
+
+  private void backup(String lastSuccessAt, String checkedAt) {
+    jdbc.update("DELETE FROM backup_status");
+    jdbc.update(
+        "INSERT INTO backup_status VALUES ('daily', ?::timestamptz, ?::timestamptz)",
+        lastSuccessAt,
+        checkedAt);
   }
 
   private void difference(long checkoutId, String foundAt) {
