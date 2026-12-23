@@ -52,7 +52,7 @@ public class CheckoutDraftService {
   private static final int ORDER_NAME_MAX = 100;
 
   /** 입국할 때 남아 있어야 안전한 여권 유효기간(개월). 나라마다 달라서 모자라도 막지 않고 알리기만 한다. */
-  private static final int PASSPORT_SAFE_MONTHS = 6;
+  static final int PASSPORT_SAFE_MONTHS = 6;
 
   private final SearchQueryService searchQueryService;
   private final TravelerService travelerService;

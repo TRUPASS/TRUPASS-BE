@@ -5,6 +5,7 @@ import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedDetail
 import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedTraveler;
 import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
+import com.trupass.core.domain.document.entity.enums.DocumentType;
 import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.service.DocumentMailStore.Claim;
@@ -14,6 +15,9 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.code.GeneralErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -32,13 +36,16 @@ import org.springframework.stereotype.Component;
 @Component
 class DocumentMailSender {
   private static final Logger log = LoggerFactory.getLogger(DocumentMailSender.class);
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   private final DocumentMailStore store;
   private final CheckoutTripService checkoutTripService;
   private final UserService userService;
   private final TripDocumentWriter documentWriter;
   private final ConfirmationMail confirmationMail;
+  private final ReminderMail reminderMail;
   private final MailClient mailClient;
+  private final Clock clock;
   private final AtomicBoolean sending = new AtomicBoolean();
 
   DocumentMailSender(
@@ -47,13 +54,17 @@ class DocumentMailSender {
       UserService userService,
       TripDocumentWriter documentWriter,
       ConfirmationMail confirmationMail,
-      MailClient mailClient) {
+      ReminderMail reminderMail,
+      MailClient mailClient,
+      Clock clock) {
     this.store = store;
     this.checkoutTripService = checkoutTripService;
     this.userService = userService;
     this.documentWriter = documentWriter;
     this.confirmationMail = confirmationMail;
+    this.reminderMail = reminderMail;
     this.mailClient = mailClient;
+    this.clock = clock;
   }
 
   /**
@@ -95,9 +106,16 @@ class DocumentMailSender {
         retry(claim, DocumentErrorCode.CANCELLING);
         return;
       }
-      if (booked.get().booked().cancelled() && claim.reason() == MailReason.CONFIRMED) {
-        // 확정 메일이 나가기 전에 취소했다. 취소 메일이 따로 있다.
+      if (booked.get().booked().cancelled()
+          && (claim.reason() == MailReason.CONFIRMED || claim.reason().isReminder())) {
+        // 확정 · 안내 메일이 나가기 전에 취소했다. 취소 메일이 따로 있다.
         giveUp(claim, DocumentErrorCode.CANCELLED);
+        return;
+      }
+      LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
+      if (claim.reason().isReminder()
+          && !today.isBefore(booked.get().booked().trip().getStartDate())) {
+        giveUp(claim, DocumentErrorCode.REMINDER_TOO_LATE);
         return;
       }
       Optional<String> to = userService.findMailAddress(claim.userId());
@@ -105,7 +123,7 @@ class DocumentMailSender {
         giveUp(claim, UserErrorCode.WITHDRAWN_USER);
         return;
       }
-      store.sent(claim, mailClient.send(mail(to.get(), booked.get())));
+      store.sent(claim, mailClient.send(mail(claim, to.get(), booked.get(), today)));
     } catch (GeneralException e) {
       if (e.getErrorCode() == DocumentErrorCode.MAIL_REJECTED) {
         giveUp(claim, e.getErrorCode());
@@ -113,21 +131,27 @@ class DocumentMailSender {
         retry(claim, e.getErrorCode());
       }
     } catch (RuntimeException e) {
-      log.error("confirmation mail could not be made: mail={}", claim.mailId(), e);
+      log.error("trip mail could not be made: mail={}", claim.mailId(), e);
       retry(claim, GeneralErrorCode.INTERNAL_SERVER_ERROR);
     }
   }
 
-  private MailClientReqDTO.Mail mail(String to, BookedDetail detail) {
+  private MailClientReqDTO.Mail mail(Claim claim, String to, BookedDetail detail, LocalDate today) {
     List<BookedTraveler> travelers =
         checkoutTripService.travelers(detail.booked().checkout().getId());
-    ConfirmationMail.Text text = confirmationMail.write(detail);
+    boolean reminder = claim.reason().isReminder();
+    MailText text =
+        reminder
+            ? reminderMail.write(
+                detail, today, checkoutTripService.passportExpiring(detail.booked().trip()))
+            : confirmationMail.write(detail);
     return new MailClientReqDTO.Mail(
         to,
         text.subject(),
         text.plain(),
         text.html(),
         DocumentService.available(detail.booked()).stream()
+            .filter(type -> !reminder || type != DocumentType.RECEIPT)
             .map(type ->
                 new MailClientReqDTO.Attachment(
                     DocumentService.fileName(detail, type),
@@ -139,7 +163,7 @@ class DocumentMailSender {
   private void retry(Claim claim, BaseErrorCode code) {
     if (store.retryLater(claim, code.getCode())) {
       log.error(
-          "confirmation mail failed, no more retries: mail={} checkout={} error={}",
+          "trip mail failed, no more retries: mail={} checkout={} error={}",
           claim.mailId(),
           claim.checkoutId(),
           code.getCode());
@@ -149,7 +173,7 @@ class DocumentMailSender {
   private void giveUp(Claim claim, BaseErrorCode code) {
     store.failed(claim, code.getCode());
     log.warn(
-        "confirmation mail not sent: mail={} checkout={} error={}",
+        "trip mail not sent: mail={} checkout={} error={}",
         claim.mailId(),
         claim.checkoutId(),
         code.getCode());

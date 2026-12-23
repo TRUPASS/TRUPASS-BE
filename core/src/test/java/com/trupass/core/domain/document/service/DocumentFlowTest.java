@@ -21,6 +21,8 @@ import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
 import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
+import com.trupass.core.domain.trip.event.DepartureReminderEvent;
+import com.trupass.core.domain.trip.event.DepartureReminderEvent.Timing;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.support.BookedTripTestSupport;
@@ -28,6 +30,7 @@ import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -408,6 +411,87 @@ class DocumentFlowTest {
     store.failed(lost, "LATE");
 
     assertThat(mail("status")).isEqualTo("SENT");
+  }
+
+  // ---------------------------------------------------------------- 출발 전 안내
+
+  private void remind(Timing timing) {
+    transaction.executeWithoutResult(tx ->
+        events.publishEvent(
+            new DepartureReminderEvent(tripId, session.userId(), "도쿄 3박 4일", timing)));
+  }
+
+  @Test
+  void 안내_메일은_확정서만_붙여_종류마다_한_통_보내고_문서함의_메일_상태를_바꾸지_않는다() throws Exception {
+    complete();
+    sender.sendDue();
+    clock.set(Instant.parse("2026-12-11T00:00:00Z"));
+    jdbc.update(
+        "UPDATE checkout_travelers SET passport_expires_on = DATE '2027-06-17' WHERE checkout_id = ?",
+        tripId);
+    remind(Timing.WITHIN_WEEK);
+    remind(Timing.WITHIN_WEEK);
+
+    sender.sendDue();
+
+    ArgumentCaptor<MailClientReqDTO.Mail> sent = ArgumentCaptor.captor();
+    verify(mailClient, times(2)).send(sent.capture());
+    MailClientReqDTO.Mail reminder = sent.getValue();
+    assertThat(reminder.subject()).contains("7일 남았습니다");
+    assertThat(reminder.text()).contains("6개월 안에 만료되는 여권");
+    assertThat(reminder.attachments())
+        .extracting(MailClientReqDTO.Attachment::fileName)
+        .containsExactly(fileName("-flight"), fileName("-stay"));
+    clock.set(ClockOverride.T0); // 로그인 토큰이 유효한 시각으로 되돌려 조회한다
+    list()
+        .andExpect(jsonPath("$.result.mail.status").value("SENT"))
+        .andExpect(jsonPath("$.result.mail.sentAt").value("2026-12-01T00:00:00Z"));
+  }
+
+  @Test
+  void 입국일부터_6개월_뒤까지_유효한_여권이면_여권_안내를_넣지_않는다() {
+    clock.set(Instant.parse("2026-12-11T00:00:00Z"));
+    jdbc.update(
+        "UPDATE checkout_travelers SET passport_expires_on = DATE '2027-06-18' WHERE checkout_id = ?",
+        tripId);
+    remind(Timing.WITHIN_WEEK);
+
+    sender.sendDue();
+
+    ArgumentCaptor<MailClientReqDTO.Mail> sent = ArgumentCaptor.captor();
+    verify(mailClient).send(sent.capture());
+    assertThat(sent.getValue().text()).doesNotContain("여권");
+  }
+
+  @Test
+  void 안내_메일이_남아_있어도_다시_보내기는_문서_메일을_새로_적는다() throws Exception {
+    remind(Timing.TOMORROW);
+
+    resend().andExpect(status().isOk()).andExpect(jsonPath("$.result.status").value("PENDING"));
+
+    assertThat(reasons()).containsExactly("REMIND_DAY PENDING", "RESEND PENDING");
+  }
+
+  @Test
+  void 취소했거나_이미_떠난_여행이면_안내_메일을_보내지_않는다() {
+    remind(Timing.WITHIN_WEEK);
+    cancelled();
+    sender.sendDue();
+    assertThat(reasons()).containsExactly("REMIND_WEEK FAILED", "CANCELLED SENT");
+
+    tripId = bookings.trip(session.userId(), "COMPLETED", null, "2026-12-18", 3);
+    remind(Timing.TOMORROW);
+    clock.set(Instant.parse("2026-12-17T15:00:00Z")); // 출발하는 날 0시(한국)
+    sender.sendDue();
+    assertThat(reasons()).containsExactly("REMIND_DAY FAILED");
+    assertThat(mail("error_code")).isEqualTo("DOCUMENT409_4");
+  }
+
+  private List<String> reasons() {
+    return jdbc.queryForList(
+        "SELECT reason || ' ' || status FROM document_mails WHERE checkout_id = ? ORDER BY id",
+        String.class,
+        tripId);
   }
 
   // ---------------------------------------------------------------- 다시 보내기

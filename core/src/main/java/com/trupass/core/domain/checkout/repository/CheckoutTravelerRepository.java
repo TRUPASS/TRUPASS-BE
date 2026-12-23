@@ -2,6 +2,7 @@ package com.trupass.core.domain.checkout.repository;
 
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -22,6 +23,8 @@ public interface CheckoutTravelerRepository extends JpaRepository<CheckoutTravel
           + "t.nameKo, t.familyName, t.givenName)"
           + " from CheckoutTraveler t where t.checkoutId = :checkoutId order by t.seq")
   List<Name> findNames(@Param("checkoutId") Long checkoutId);
+
+  boolean existsByCheckoutIdAndPassportExpiresOnBefore(Long checkoutId, LocalDate day);
 
   /** 회원이 탈퇴하면 진행 중이 아닌 주문의 여권 세 칸을 지운다. 이름 · 생년월일은 거래 기록으로 남는다. */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
