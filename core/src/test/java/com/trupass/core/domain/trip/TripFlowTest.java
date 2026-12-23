@@ -7,13 +7,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
-import com.trupass.core.domain.checkout.entity.CheckoutTrip;
-import com.trupass.core.domain.checkout.repository.CheckoutTripRepository;
+import com.trupass.core.support.BookedTripTestSupport;
 import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +38,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(properties = "trupass.checkout.resume-enabled=false")
 @AutoConfigureMockMvc
 @Testcontainers
-@Import({StepUpTestSupport.class, ClockOverride.class})
+@Import({StepUpTestSupport.class, ClockOverride.class, BookedTripTestSupport.class})
 class TripFlowTest {
 
   @Container @ServiceConnection
@@ -58,7 +56,7 @@ class TripFlowTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired StepUpTestSupport stepUp;
   @Autowired MutableClock clock;
-  @Autowired CheckoutTripRepository tripRepository;
+  @Autowired BookedTripTestSupport bookings;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -190,95 +188,8 @@ class TripFlowTest {
         .toList();
   }
 
-  /** {@code start}에 떠나 {@code nights}박 하고 돌아오는 주문과 그 여행. 2026-12-01 00:00(한국)에 승인했다. */
   private long trip(String status, String failureCode, String start, int nights) {
-    LocalDate from = LocalDate.parse(start);
-    LocalDate to = from.plusDays(nights);
-    Long card =
-        jdbc.queryForObject(
-            """
-            INSERT INTO payment_methods (user_id, billing_key, card_company, card_type, card_last4,
-                status, created_at, updated_at)
-            VALUES (?, 'x', '목업카드', 'CREDIT', '1234', 'ACTIVE', now(), now()) RETURNING id
-            """,
-            Long.class,
-            session.userId());
-    long id =
-        jdbc.queryForObject(
-            """
-            INSERT INTO checkouts (public_id, user_id, payment_method_id, payment_provider, order_name,
-                total_amount, currency, status, failure_code, search_id, search_version_no,
-                created_at, updated_at, approved_at)
-            VALUES (?, ?, ?, 'mock', '도쿄 여행', 500000, 'KRW', 'DRAFT', ?, 900, 1,
-                TIMESTAMPTZ '2026-11-30T14:00:00Z', now(), TIMESTAMPTZ '2026-11-30T14:59:00Z')
-            RETURNING id
-            """,
-            Long.class,
-            "co_" + UUID.randomUUID().toString().replace("-", ""),
-            session.userId(),
-            card,
-            failureCode);
-    // 진행 중 주문은 한 사람에 하나라 상태를 나중에 바꾼다.
-    jdbc.update("UPDATE checkouts SET status = ? WHERE id = ?", status, id);
-    item(id, 1, "A", "FLIGHT", 300_000, "7K2M9Q");
-    item(id, 2, "B", "STAY", 200_000, "2093115512");
-    step(id, 3, "COLLECT", null, "trupass", "pay_1");
-    tripRepository.save(
-        new CheckoutTrip(
-            id,
-            901L,
-            902L,
-            "TYO",
-            "도쿄",
-            nights,
-            2,
-            "대한항공",
-            "ECONOMY",
-            new CheckoutTrip.Leg(
-                "KE 703", "ICN", "NRT", from.atTime(9, 10), from.atTime(11, 35), 145, 0),
-            new CheckoutTrip.Leg(
-                "KE 704", "NRT", "ICN", to.atTime(18, 20), to.atTime(20, 55), 155, 0),
-            new CheckoutTrip.Stay("신주쿠 호텔", null, null, null, null, true, from, to),
-            "목업카드",
-            "1234"));
-    return id;
-  }
-
-  private void item(
-      long checkoutId, int seq, String merchant, String category, long amount, String bookingNo) {
-    Long itemId =
-        jdbc.queryForObject(
-            """
-            INSERT INTO checkout_items (checkout_id, seq, merchant_id, offer_id, category, title,
-                quantity, amount)
-            VALUES (?, ?, ?, 'o', ?, ?, 1, ?) RETURNING id
-            """,
-            Long.class,
-            checkoutId,
-            seq,
-            merchant,
-            category,
-            category,
-            amount);
-    step(checkoutId, 3 + seq, "CONFIRM", itemId, merchant, bookingNo);
-  }
-
-  private void step(
-      long checkoutId, int seq, String type, Long itemId, String merchant, String externalId) {
-    jdbc.update(
-        """
-        INSERT INTO checkout_steps (checkout_id, seq, step_type, item_id, merchant_id, status,
-            idempotency_key, amount, external_id, attempts, outcome_unknown, compensation_attempts,
-            updated_at)
-        VALUES (?, ?, ?, ?, ?, 'SUCCEEDED', ?, 1, ?, 1, false, 0, TIMESTAMPTZ '2026-11-30T15:00:05Z')
-        """,
-        checkoutId,
-        seq,
-        type,
-        itemId,
-        merchant,
-        UUID.randomUUID().toString(),
-        externalId);
+    return bookings.trip(session.userId(), status, failureCode, start, nights);
   }
 
   /** 여행이 가리키는 검색 버전과 숙소 행을 만들고, 여행을 그 번호로 바꾼다. {@code [검색 버전, 숙소]}를 돌려준다. */

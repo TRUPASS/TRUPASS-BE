@@ -7,6 +7,9 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.trupass.core.domain.document.client.MailClient;
+import com.trupass.core.domain.document.client.mock.MockMailClient;
+import com.trupass.core.domain.document.client.ses.SesMailClient;
 import com.trupass.core.domain.mandate.client.AuditClient;
 import com.trupass.core.domain.mandate.client.localfile.LocalFileAuditClient;
 import com.trupass.core.domain.mandate.client.s3.S3AuditClient;
@@ -165,6 +168,29 @@ class ClientConfigTest {
                 .rootCause()
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("TRUPASS_AUDIT_S3_BUCKET"));
+  }
+
+  @Test
+  void 메일을_ses로_골랐는데_보내는_주소가_비어_있으면_뜨지_않는다() {
+    runner
+        .withPropertyValues("trupass.clients.mail=ses")
+        .run(context ->
+            assertThat(context)
+                .getFailure()
+                .rootCause()
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TRUPASS_DOCUMENTS_MAIL_FROM"));
+  }
+
+  @Test
+  void 메일은_기본이_mock이고_설정하면_ses로_바뀐다() {
+    runner.run(context ->
+        assertThat(context.getBean(MailClient.class)).isInstanceOf(MockMailClient.class));
+    runner
+        .withPropertyValues(
+            "trupass.clients.mail=ses", "trupass.documents.mail.from=no-reply@example.com")
+        .run(context ->
+            assertThat(context.getBean(MailClient.class)).isInstanceOf(SesMailClient.class));
   }
 
   @Test

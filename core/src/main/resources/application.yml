@@ -63,6 +63,7 @@ trupass:
     merchant: mock # mock | duffel
     payment: mock # mock | toss
     audit: localfile # localfile | s3 (S3 Object Lock 버킷. s3면 trupass.audit.s3.bucket 필요)
+    mail: mock # mock | ses (예약 확정 메일. mock은 보내지 않는다. ses면 trupass.documents.mail.from 필요)
     flight-search: duffel # duffel
     stay-search: liteapi # liteapi
     place-web-search: mock # mock | searxng | tavily | exa (장소 추천 웹 근거)
@@ -174,6 +175,18 @@ trupass:
   payment:
     toss:
       secret-key: ${TOSS_SECRET_KEY:}
+  # 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일 (domain/document)
+  documents:
+    # 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자(clients.merchant)와 결제(토스 라이브 키)가 모두 실제로 바뀌기 전에는 끄지 않는다.
+    test-notice: true
+    # 메일에 넣을 내 여행 링크의 FE 주소(끝 슬래시 없이). 비어 있으면 링크를 넣지 않는다.
+    app-url: ${TRUPASS_DOCUMENTS_APP_URL:}
+    mail:
+      # 보내는 주소. SES에서 확인한 도메인이어야 한다. 예: Trupass <no-reply@trupass.online>
+      from: ${TRUPASS_DOCUMENTS_MAIL_FROM:}
+      region: ${TRUPASS_DOCUMENTS_MAIL_REGION:ap-northeast-2}
+      # 보낼 메일을 찾는 주기
+      send-interval: 10s
   http:
     connect-timeout: 2s
     read-timeout: 5s

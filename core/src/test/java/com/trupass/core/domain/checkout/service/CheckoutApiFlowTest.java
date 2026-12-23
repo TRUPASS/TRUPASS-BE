@@ -161,6 +161,14 @@ class CheckoutApiFlowTest {
     assertThat(merchant.calls())
         .containsExactly(
             "QUOTE A", "QUOTE B", "HOLD A", "HOLD B", "PAY A", "PAY B", "CONFIRM A", "CONFIRM B");
+    assertThat(confirmationMails(checkoutId)).as("완료되면 확정 메일을 한 통 적는다").isEqualTo(1);
+  }
+
+  private int confirmationMails(long checkoutId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM document_mails WHERE checkout_id = ? AND reason = 'CONFIRMED'",
+        Integer.class,
+        checkoutId);
   }
 
   @Test

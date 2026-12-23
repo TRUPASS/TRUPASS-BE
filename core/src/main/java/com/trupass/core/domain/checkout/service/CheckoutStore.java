@@ -8,6 +8,7 @@ import com.trupass.core.domain.checkout.entity.CheckoutTrip;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
+import com.trupass.core.domain.checkout.event.CheckoutCompletedEvent;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
@@ -36,6 +37,7 @@ import java.util.function.LongFunction;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -120,6 +122,7 @@ class CheckoutStore {
   private final UserService userService;
   private final LedgerService ledgerService;
   private final PaymentChargeService paymentChargeService;
+  private final ApplicationEventPublisher events;
 
   CheckoutStore(
       CheckoutRepository checkoutRepository,
@@ -129,7 +132,8 @@ class CheckoutStore {
       CheckoutTripRepository tripRepository,
       UserService userService,
       PaymentChargeService paymentChargeService,
-      LedgerService ledgerService) {
+      LedgerService ledgerService,
+      ApplicationEventPublisher events) {
     this.checkoutRepository = checkoutRepository;
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
@@ -138,6 +142,7 @@ class CheckoutStore {
     this.userService = userService;
     this.ledgerService = ledgerService;
     this.paymentChargeService = paymentChargeService;
+    this.events = events;
   }
 
   /**
@@ -577,7 +582,7 @@ class CheckoutStore {
 
   /**
    * 끝낸다. 잡고 있던 진행(토큰 포함)도 놓는다. 완료 · 되돌림 완료로 닫으려면 원장에서 사용자에게서 맡은 돈이 0이어야 한다. 0이 아니면 돌려주거나 지급할 돈이 남은
-   * 것이라 수동 확인으로 닫는다.
+   * 것이라 수동 확인으로 닫는다. 완료로 닫으면 같은 트랜잭션에서 {@link CheckoutCompletedEvent}를 발행한다.
    *
    * @return 실제로 닫은 상태
    */
@@ -588,6 +593,9 @@ class CheckoutStore {
     long deposit = ledgerService.customerDeposit(checkout.getId());
     if (status == CheckoutStatus.NEEDS_MANUAL_REVIEW || deposit == 0) {
       checkout.finish(status, now);
+      if (status == CheckoutStatus.COMPLETED) {
+        events.publishEvent(new CheckoutCompletedEvent(checkout.getId(), checkout.getUserId()));
+      }
       return status;
     }
     log.error(

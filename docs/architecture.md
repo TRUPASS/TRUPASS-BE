@@ -87,6 +87,7 @@ core/src/main/java/com/trupass/core/
 │   ├── payment/     사용자 결제: 승인·부분 취소·웹훅
 │   ├── mandate/     사용자 서명 검증, 서명 원본·영수증 보관
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
+│   ├── document/    여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일
 │   ├── user/        사용자 (Google 계정으로 가입)
 │   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
 │   └── auth/        Google 로그인, access/refresh token 발급
@@ -132,12 +133,13 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | 여행 문서함(영수증 · 확정서) |
+| `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액) | 결제사 정산 내역과의 기간별 대사 |
+| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
 | `traveler` | `Traveler` 엔티티(V19, 여권번호 암호화), `TravelerService`(등록 · 수정 · 여권 · 삭제, 탈퇴 시 삭제, 주문용 `snapshots`), `TravelerController`(`GET·POST /travelers`, `PUT·DELETE /travelers/{id}`, `PUT·DELETE /travelers/{id}/passport`) | |
@@ -375,6 +377,7 @@ trupass:
     merchant: mock          # mock | duffel
     payment: mock           # mock | toss
     audit: localfile        # localfile | s3 (s3면 trupass.audit.s3.bucket 필요)
+    mail: mock              # mock | ses (ses면 trupass.documents.mail.from 필요)
     place-web-search: mock  # mock | searxng | tavily | exa
     review-link: mock       # mock | kakao (장소 대표 사진도 같이 고른다)
     place-selection: agent  # agent | mock
@@ -522,6 +525,23 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
 - 일정(`TripSchedule`): 가는 편 → 체크인 → 자유 일정 → 체크아웃 → 오는 편. 자유 일정은 체크인 다음 날부터 체크아웃 전날까지를 하나로 묶는다. 체크인 · 체크아웃 시각은 숙소 공급사가 주지 않아 날짜만 준다.
 - 예약번호는 판매자별 CONFIRM 단계의 번호, 주문번호는 `Checkout.orderNo`(`TP-20261110-0417`)다.
 - V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
+
+### 여행 문서와 확정 메일 (`document`)
+
+예약이 확정되면 결제 영수증 · 항공 예약 확정서 · 숙소 예약 확정서를 PDF로 붙인 메일 한 통을 가입 이메일로 보낸다. 같은 문서를 내 여행에서 내려받고, 메일을 다시 보낼 수 있다.
+
+- **문서:** 저장하지 않고 부를 때마다 주문의 복사본(`checkout_trips` · 항목 · 여행자)으로 만든다. 주문은 바뀌지 않으므로 내용이 같다. 이름만 읽고 여권 정보는 복호화하지 않는다. 판매자가 항공권 번호를 주지 않아 "e-티켓"이라고 부르지 않는다.
+- **테스트 안내:** 지금은 판매자가 Mock이고 토스도 테스트 키만 받으므로, 문서와 메일에 실제 예약이 아니라고 적는다(`trupass.documents.test-notice`). 판매자와 결제가 모두 실제로 바뀐 뒤에만 끈다. 문서를 만들 때의 설정을 따르므로, 끄면 예전 테스트 주문의 문서에서도 안내가 사라진다. 끄기 전에 테스트 주문을 주문마다 구분하게 바꿔야 한다.
+- **글꼴:** 나눔고딕(OFL)을 앱에 넣고 쓴 글자만 PDF에 담는다. 글꼴에 없는 글자는 악센트를 떼고, 그래도 없으면 `?`로 적는다. 한자 · 태국어로만 된 주소는 읽을 수 없게 나올 수 있다.
+- **발송 대기열(`document_mails`, V26):** 주문을 `COMPLETED`로 닫는 트랜잭션에서 `CheckoutCompletedEvent`를 받아 한 줄을 함께 적는다. 서버가 바로 꺼져도 메일이 빠지지 않는다. 확정 메일은 주문마다 한 줄뿐이다(부분 unique index).
+- **보내기:** `DocumentMailSender`가 10초마다 보낼 차례인 줄을 맡아(2분) 트랜잭션 밖에서 보내고 결과를 적는다. 맡은 시간이 지나면 다른 서버가 다시 맡고, 늦게 온 결과는 적지 않는다.
+  - `fixedRate`로 돌린다. `fixedDelay` 작업은 서버마다 스레드 하나를 나눠 써서, 발송이 느리면 멈춘 주문을 이어 가는 작업까지 밀린다.
+  - 닿지 못했으면 1분 · 5분 · 30분 · 2시간 뒤 다시 보내고, 그래도 안 되면 `FAILED`다. 메일 자체를 거절하면 바로 `FAILED`다.
+  - 발송 서비스가 받은 뒤 결과를 적기 전에 서버가 꺼지면 같은 메일이 두 통 갈 수 있다. SES에 멱등 키가 없어 빠지는 쪽보다 겹치는 쪽을 골랐다.
+  - 받는 주소는 저장하지 않고 보낼 때 회원에서 읽는다. 탈퇴한 회원과 확인 중(`UNDER_REVIEW`)인 예약에는 보내지 않는다.
+- **상태:** `SENT`는 SES가 받았다는 뜻이고 받은편지함에 닿았다는 뜻은 아니다. Mock이면 `SIMULATED`라 화면이 보냈다고 쓰지 않게 한다.
+- **다시 보내기:** 여행마다 24시간에 5번(`DOCUMENT429_1`). 보낼 메일이 이미 있으면 늘리지 않는다.
+- 확인 중인 예약은 결제가 취소됐을 수 있어 문서를 주지 않는다(목록은 빈 배열, 내려받기 · 다시 보내기는 `DOCUMENT409_1`).
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

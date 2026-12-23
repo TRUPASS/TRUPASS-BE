@@ -9,6 +9,7 @@ import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutStepRepository;
+import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutTripRepository;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import java.time.Instant;
@@ -38,17 +39,23 @@ public class CheckoutTripService {
   /** 예약한 여행 하나의 항목과 결제 시각. */
   public record BookedDetail(BookedTrip booked, List<BookedItem> items, @Nullable Instant paidAt) {}
 
+  /** 예약한 여행자의 이름. {@code familyName} · {@code givenName}은 여권의 영문 이름이다. */
+  public record BookedTraveler(@Nullable String nameKo, String familyName, String givenName) {}
+
   private final CheckoutTripRepository tripRepository;
   private final CheckoutItemRepository itemRepository;
   private final CheckoutStepRepository stepRepository;
+  private final CheckoutTravelerRepository travelerRepository;
 
   public CheckoutTripService(
       CheckoutTripRepository tripRepository,
       CheckoutItemRepository itemRepository,
-      CheckoutStepRepository stepRepository) {
+      CheckoutStepRepository stepRepository,
+      CheckoutTravelerRepository travelerRepository) {
     this.tripRepository = tripRepository;
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
+    this.travelerRepository = travelerRepository;
   }
 
   /** 예약이 끝난 내 여행 전부. 순서는 부르는 쪽이 정한다. */
@@ -74,6 +81,13 @@ public class CheckoutTripService {
             CheckoutStatus.NEEDS_MANUAL_REVIEW,
             CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode())
         .map(b -> detail(new BookedTrip(b.checkout(), b.trip())));
+  }
+
+  /** 그 주문의 여행자 이름. 고른 순서다. 내 주문인지는 {@link #booked(Long, Long)}로 먼저 확인한다. */
+  public List<BookedTraveler> travelers(Long checkoutId) {
+    return travelerRepository.findNames(checkoutId).stream()
+        .map(n -> new BookedTraveler(n.nameKo(), n.familyName(), n.givenName()))
+        .toList();
   }
 
   private BookedDetail detail(BookedTrip booked) {
