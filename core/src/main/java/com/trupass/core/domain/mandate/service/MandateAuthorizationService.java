@@ -91,6 +91,19 @@ public class MandateAuthorizationService {
         mandate.getCardLast4());
   }
 
+  /**
+   * 그 결제 권한의 승인 방식이 결제마다 패스키인지. 승인 방식은 서명한 뒤 바뀌지 않으므로, 권한이 폐기 · 만료됐어도 답한다. 결제를 허락하는 것은 아니다.
+   *
+   * @throws GeneralException 내 결제 권한이 아니면 {@code MANDATE404_2}
+   */
+  @Transactional(readOnly = true)
+  public boolean passkeyRequired(Long userId, Long mandateId) {
+    return mandateRepository
+        .findByIdAndUserId(mandateId, userId)
+        .map(m -> m.getApprovalMode() == ApprovalMode.PASSKEY_EVERY_PAYMENT)
+        .orElseThrow(() -> new GeneralException(MandateErrorCode.NO_USABLE_MANDATE));
+  }
+
   private static boolean allows(Mandate mandate, OfferCategory category) {
     return switch (category) {
       case FLIGHT -> mandate.isAllowFlight();

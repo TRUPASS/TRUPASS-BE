@@ -1,6 +1,7 @@
 package com.trupass.core.domain.checkout.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -239,6 +240,88 @@ class CheckoutApiFlowTest {
 
   private ResultActions trip(long tripId) throws Exception {
     return mockMvc.perform(get("/trips/" + tripId).header("Authorization", session.bearer()));
+  }
+
+  // ---------------------------------------------------------------- 초안 다시 조회
+
+  @Test
+  void 초안을_다시_조회하면_만들_때와_같고_승인하면_초안은_사라지고_항목은_남는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "PASSKEY_EVERY_PAYMENT");
+    stepUp.seedPasskey(session.userId());
+    merchant.quotePrice("B", 230_000);
+    ResultActions created =
+        createDraft(
+            List.of(traveler(LocalDate.of(2027, 6, 17)), traveler(LocalDate.of(2027, 6, 18))),
+            true);
+    long checkoutId = checkoutId(created);
+    Object draft = JsonPath.read(body(created), "$.result");
+    // 그사이 검색에서 조합을 바꿔도 초안은 그대로다.
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(selected(combination(2), "CJU", true));
+
+    String read = body(checkout(checkoutId).andExpect(status().isOk()));
+    assertThat((Object) JsonPath.read(read, "$.result.draft")).isEqualTo(draft);
+    assertThat((Boolean) JsonPath.read(read, "$.result.draft.passkeyRequired")).isTrue();
+    assertThat((Boolean) JsonPath.read(read, "$.result.draft.priceChanged")).isTrue();
+    assertThat((Boolean) JsonPath.read(read, "$.result.draft.travelers[0].passportExpiresSoon"))
+        .isTrue();
+    assertThat((Object) JsonPath.read(read, "$.result.items"))
+        .isEqualTo(JsonPath.read(read, "$.result.draft.items"));
+    assertThat(read).as("여권번호는 끝 4자리만 보인다").doesNotContain("M11112222");
+    assertThat(merchant.calls()).as("견적을 다시 받지 않는다").containsExactly("QUOTE A", "QUOTE B");
+
+    approve(
+            checkoutId,
+            stepUp.tokenFor(session, StepUpAction.CHECKOUT_APPROVE, String.valueOf(checkoutId)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.draft").value(nullValue()))
+        .andExpect(jsonPath("$.result.items.length()").value(2));
+    String done = awaitEnd(checkoutId);
+    assertThat((Object) JsonPath.read(done, "$.result.draft")).isNull();
+    assertThat((String) JsonPath.read(done, "$.result.items[0].merchantId")).isEqualTo("A");
+    assertThat((String) JsonPath.read(done, "$.result.items[0].title"))
+        .isEqualTo("대한항공 KE703 · KE704 (2명)");
+    assertThat((Integer) JsonPath.read(done, "$.result.items[1].amount")).isEqualTo(230_000);
+    assertThat((Integer) JsonPath.read(done, "$.result.items[1].searchedAmount"))
+        .isEqualTo(200_000);
+  }
+
+  @Test
+  void 만료됐거나_결제_권한이_폐기된_초안도_그대로_조회된다() throws Exception {
+    long mandateId = mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    ResultActions created = createDraft(List.of(traveler(true), traveler(false)), true);
+    long checkoutId = checkoutId(created);
+    jdbc.update(
+        "UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE id = ?", mandateId);
+    clock.advance(Duration.ofMinutes(10));
+
+    String read = body(checkout(checkoutId).andExpect(status().isOk()));
+    assertThat((Object) JsonPath.read(read, "$.result.draft"))
+        .isEqualTo(JsonPath.read(body(created), "$.result"));
+    approve(checkoutId, null)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_4"));
+  }
+
+  @Test
+  void 국내_여행_초안을_다시_조회해도_여권_만료를_알리지_않는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(selected(combination(1), "CJU", true));
+    long checkoutId = checkoutId(createDraft(List.of(traveler(LocalDate.of(2026, 12, 19))), true));
+
+    checkout(checkoutId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.draft.travelers[0].passportExpiresSoon").value(false));
+  }
+
+  private ResultActions checkout(long checkoutId) throws Exception {
+    return mockMvc.perform(
+        get("/checkouts/" + checkoutId).header("Authorization", session.bearer()));
+  }
+
+  private static String body(ResultActions actions) throws Exception {
+    return actions.andReturn().getResponse().getContentAsString();
   }
 
   // ---------------------------------------------------------------- 예약 취소

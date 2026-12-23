@@ -415,6 +415,12 @@ class CheckoutStore {
     return travelerRepository.findByCheckoutIdOrderBySeqAsc(checkoutId);
   }
 
+  /** 주문한 여행의 복사본. V25 전에 만든 주문은 없다. */
+  @Transactional(readOnly = true)
+  Optional<CheckoutTrip> trip(Long checkoutId) {
+    return tripRepository.findById(checkoutId);
+  }
+
   /** 탈퇴한 회원의 끝난 주문에서 여권 정보를 지운다. 탈퇴 트랜잭션 안에서 돈다. */
   @Transactional
   void clearPassports(Long userId) {

@@ -76,6 +76,7 @@ public class CheckoutService {
   public record StepView(String type, String merchantId, String status, String errorCode) {}
 
   private final CheckoutStore store;
+  private final CheckoutDraftService checkoutDraftService;
   private final CheckoutRunner runner;
   private final PaymentChargeService paymentChargeService;
   private final MandateAuthorizationService mandateAuthorizationService;
@@ -84,12 +85,14 @@ public class CheckoutService {
 
   public CheckoutService(
       CheckoutStore store,
+      CheckoutDraftService checkoutDraftService,
       CheckoutRunner runner,
       PaymentChargeService paymentChargeService,
       MandateAuthorizationService mandateAuthorizationService,
       StepUpService stepUpService,
       Clock clock) {
     this.store = store;
+    this.checkoutDraftService = checkoutDraftService;
     this.runner = runner;
     this.paymentChargeService = paymentChargeService;
     this.mandateAuthorizationService = mandateAuthorizationService;
@@ -204,11 +207,11 @@ public class CheckoutService {
     return grant;
   }
 
-  /** 내 주문의 진행 상태(결제 진행 화면). 남의 주문이면 없는 주문과 같이 {@code CHECKOUT404_1}. */
+  /** 내 주문의 진행 상태(결제 진행 화면)와, 아직 승인 전이면 초안(승인 화면). 남의 주문이면 없는 주문과 같이 {@code CHECKOUT404_1}. */
   public CheckoutResDTO.CheckoutProgress progress(Long userId, Long checkoutId) {
     return store
         .loadOwned(userId, checkoutId)
-        .map(CheckoutService::progress)
+        .map(snapshot -> progress(snapshot, checkoutDraftService.restore(snapshot)))
         .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
   }
 
@@ -219,7 +222,13 @@ public class CheckoutService {
     store.clearPassports(event.userId());
   }
 
+  /** 승인한 주문의 진행 상태. 초안은 없다. */
   static CheckoutResDTO.CheckoutProgress progress(CheckoutStore.Snapshot snapshot) {
+    return progress(snapshot, null);
+  }
+
+  private static CheckoutResDTO.CheckoutProgress progress(
+      CheckoutStore.Snapshot snapshot, CheckoutResDTO.@Nullable CheckoutDraft draft) {
     var checkout = snapshot.checkout();
     return new CheckoutResDTO.CheckoutProgress(
         checkout.getId(),
@@ -227,6 +236,7 @@ public class CheckoutService {
         checkout.getTotalAmount(),
         checkout.getCurrency(),
         checkout.getFailureCode(),
+        CheckoutDraftService.items(snapshot),
         snapshot.steps().stream()
             .map(CheckoutService::stepView)
             .map(v ->
@@ -236,7 +246,8 @@ public class CheckoutService {
         checkout.getCreatedAt(),
         checkout.getApprovedAt(),
         checkout.getFinishedAt(),
-        cancellation(checkout));
+        cancellation(checkout),
+        draft);
   }
 
   private static CheckoutResDTO.@Nullable CheckoutCancellation cancellation(Checkout checkout) {
