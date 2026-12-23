@@ -26,11 +26,11 @@ public enum SearchErrorCode implements BaseErrorCode {
       HttpStatus.UNPROCESSABLE_CONTENT, "SEARCH422_3", "여행 날짜가 올바르지 않습니다(지난 날짜이거나 돌아오는 날이 더 빠름)."),
   NO_FLIGHT_FOUND(HttpStatus.NOT_FOUND, "SEARCH404_3", "조건에 맞는 항공편이 없습니다."),
   NO_STAY_FOUND(HttpStatus.NOT_FOUND, "SEARCH404_4", "조건에 맞는 숙소가 없습니다."),
-  FLIGHT_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "SEARCH502_1", "항공 검색에 실패했습니다."),
-  STAY_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "SEARCH502_2", "숙소 검색에 실패했습니다."),
-  SEARCH_NOT_CONFIGURED(HttpStatus.SERVICE_UNAVAILABLE, "SEARCH503_1", "검색 API 키가 설정되지 않았습니다."),
+  FLIGHT_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "SEARCH502_1", "항공권을 검색하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+  STAY_SEARCH_FAILED(HttpStatus.BAD_GATEWAY, "SEARCH502_2", "숙소를 검색하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+  SEARCH_NOT_CONFIGURED(HttpStatus.SERVICE_UNAVAILABLE, "SEARCH503_1", "지금은 검색할 수 없습니다."),
   SEARCH_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "SEARCH503_2", "지금 검색이 몰려 있습니다. 잠시 후 다시 시도해 주세요."),
-  SEARCH_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "SEARCH504_1", "검색 응답이 늦어지고 있습니다.");
+  SEARCH_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "SEARCH504_1", "검색이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 
   private final HttpStatus status;
   private final String code;
