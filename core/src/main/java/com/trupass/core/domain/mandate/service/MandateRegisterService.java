@@ -49,6 +49,7 @@ public class MandateRegisterService {
   private final PaymentMethodService paymentMethodService;
   private final MandateService mandateService;
   private final MandateRepository mandateRepository;
+  private final MandateUsage mandateUsage;
   private final TransactionTemplate transaction;
   private final PasskeyRelyingParty relyingParty;
   private final Clock clock;
@@ -59,6 +60,7 @@ public class MandateRegisterService {
       PaymentMethodService paymentMethodService,
       MandateService mandateService,
       MandateRepository mandateRepository,
+      MandateUsage mandateUsage,
       PlatformTransactionManager transactionManager,
       PasskeyRelyingParty relyingParty,
       Clock clock) {
@@ -67,6 +69,7 @@ public class MandateRegisterService {
     this.paymentMethodService = paymentMethodService;
     this.mandateService = mandateService;
     this.mandateRepository = mandateRepository;
+    this.mandateUsage = mandateUsage;
     this.transaction = new TransactionTemplate(transactionManager);
     this.relyingParty = relyingParty;
     this.clock = clock;
@@ -105,6 +108,9 @@ public class MandateRegisterService {
     // 서명 준비 뒤에 카드를 지웠을 수 있다.
     paymentMethodService.activeCard(userId, signingRequest.paymentMethodId());
 
+    // 월 한도는 권한을 새로 등록해도 이어서 센다. 저장한 뒤에 조회하다 실패하면 등록됐는데도 에러로 보이므로 먼저 읽는다.
+    long monthlyUsedAmount = mandateUsage.usedThisMonth(userId, now);
+
     AuditClientResDTO.Stored stored = storeAudit(userId, signingRequest, verified, now);
 
     Mandate saved =
@@ -114,8 +120,7 @@ public class MandateRegisterService {
         userId,
         saved.getId(),
         verified.passkeyId());
-    // 방금 등록한 권한이라 이번 달 결제액은 0이다
-    return MandateResDTO.Mandate.of(saved, today, 0);
+    return MandateResDTO.Mandate.of(saved, today, monthlyUsedAmount);
   }
 
   private Mandate save(
