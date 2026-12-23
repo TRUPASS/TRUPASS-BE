@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * 여행 일정 캘린더 파일(iCalendar, RFC 5545). 가는 편 · 오는 편은 시각이 있는 일정, 숙소는 체크인 날부터 체크아웃 날까지 종일 일정이다.
  *
- * <p>캘린더는 다른 사람과 함께 보는 일이 많아 예약번호 · 여행자 이름 · 금액은 적지 않는다. UID가 여행마다 같아, 다시 담으면 일정이 늘지 않고 바뀐다.
+ * <p>캘린더는 다른 사람과 함께 보는 일이 많아 예약번호 · 여행자 이름 · 금액은 적지 않는다. UID는 여행마다 같다.
  */
 final class TripCalendar {
   private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -24,21 +24,25 @@ final class TripCalendar {
 
   private final StringBuilder out = new StringBuilder();
   private final CheckoutTrip trip;
+  private final boolean testNotice;
   private final Instant madeAt;
   private final @Nullable String link;
 
-  private TripCalendar(CheckoutTrip trip, Instant madeAt, @Nullable String link) {
+  private TripCalendar(
+      CheckoutTrip trip, boolean testNotice, Instant madeAt, @Nullable String link) {
     this.trip = trip;
+    this.testNotice = testNotice;
     this.madeAt = madeAt;
     this.link = link;
   }
 
   /**
+   * @param testNotice 실제 예약이 아니라고 적는다. 캘린더는 Trupass를 쓰지 않는 사람도 함께 본다
    * @param madeAt 파일을 만든 시각
    * @param link 내 여행 상세 주소. 없으면 적지 않는다
    */
-  static String of(CheckoutTrip trip, Instant madeAt, @Nullable String link) {
-    return new TripCalendar(trip, madeAt, link).write();
+  static String of(CheckoutTrip trip, boolean testNotice, Instant madeAt, @Nullable String link) {
+    return new TripCalendar(trip, testNotice, madeAt, link).write();
   }
 
   private String write() {
@@ -46,7 +50,7 @@ final class TripCalendar {
     line("VERSION:2.0");
     line("PRODID:-//Trupass//Trip//KO");
     line("CALSCALE:GREGORIAN");
-    line("METHOD:PUBLISH");
+    // METHOD는 적지 않는다. 일정을 보내거나 답을 받는 파일이 아니라 지금 일정을 옮겨 적은 것이다.
     flight("outbound", trip.getOutbound());
     if (trip.getInbound() != null) {
       flight("inbound", trip.getInbound());
@@ -64,15 +68,14 @@ final class TripCalendar {
       line("DTSTART:" + utc(leg.departingAt(), from));
       line("DTEND:" + utc(leg.arrivingAt(), to));
     } else {
-      // 시간대를 모르는 공항이면 현지 시각 그대로 적는다. 도착 시각은 시차 때문에 출발보다 이를 수 있어 걸리는 시간으로 센다.
-      line("DTSTART:" + TIME.format(leg.departingAt()));
+      // 도착 공항의 시간대를 모르면 도착 시각을 출발 시각과 견줄 수 없어, 끝을 걸리는 시간으로 센다.
+      line("DTSTART:" + departure(leg.departingAt(), from));
       if (leg.durationMinutes() != null) {
-        line("DTEND:" + TIME.format(leg.departingAt().plusMinutes(leg.durationMinutes())));
+        line("DTEND:" + departure(leg.departingAt().plusMinutes(leg.durationMinutes()), from));
       }
     }
     String flightNo = leg.flightNo() == null ? "" : " " + leg.flightNo();
-    text(
-        "SUMMARY",
+    summary(
         trip.getAirlineName()
             + flightNo
             + " "
@@ -90,7 +93,7 @@ final class TripCalendar {
     LocalDate dayAfterCheckOut = stay.checkOut().plusDays(1);
     line("DTEND;VALUE=DATE:" + DATE.format(dayAfterCheckOut));
     line("TRANSP:TRANSPARENT");
-    text("SUMMARY", "숙소: " + stay.hotelName());
+    summary("숙소: " + stay.hotelName());
     if (stay.address() != null) {
       text("LOCATION", stay.address());
     }
@@ -103,16 +106,28 @@ final class TripCalendar {
     line("DTSTAMP:" + TIME.format(madeAt.atOffset(ZoneOffset.UTC)) + "Z");
   }
 
+  private void summary(String title) {
+    text("SUMMARY", testNotice ? "(테스트) " + title : title);
+  }
+
   private void end() {
     text(
         "DESCRIPTION",
-        trip.title() + "\n예약번호와 확정서는 Trupass 내 여행에서 볼 수 있습니다." + (link == null ? "" : "\n" + link));
+        trip.title()
+            + (testNotice ? "\n테스트 예약입니다. 실제 항공권 · 숙소가 아니므로 탑승 · 투숙에 쓸 수 없습니다." : "")
+            + "\n예약번호와 확정서는 Trupass 내 여행에서 볼 수 있습니다."
+            + (link == null ? "" : "\n" + link));
     line("END:VEVENT");
   }
 
   private static String airport(String code) {
     String name = AirportNames.nameOf(code);
     return name == null ? code : name;
+  }
+
+  /** 출발 공항의 시각. 그 공항의 시간대를 모르면 현지 시각 그대로 적는다. */
+  private static String departure(LocalDateTime at, @Nullable ZoneId from) {
+    return from == null ? TIME.format(at) : utc(at, from);
   }
 
   private static String utc(LocalDateTime at, ZoneId zone) {

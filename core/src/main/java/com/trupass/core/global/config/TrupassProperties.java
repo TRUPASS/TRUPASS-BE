@@ -167,7 +167,7 @@ public record TrupassProperties(
   /**
    * 여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일.
    *
-   * @param testNotice 문서와 메일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지 않는다
+   * @param testNotice 문서 · 메일 · 캘린더 파일에 "실제 결제 · 예약이 아니다"를 적는다. 판매자와 결제가 모두 실제로 바뀌기 전에는 끄지 않는다
    * @param appUrl FE 주소(끝 슬래시 없이). 메일에 내 여행 링크를 넣는다. 비어 있으면 링크를 넣지 않는다
    */
   public record Documents(
