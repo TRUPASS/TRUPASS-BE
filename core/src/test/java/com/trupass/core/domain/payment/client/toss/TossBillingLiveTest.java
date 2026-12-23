@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
+import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
@@ -20,7 +21,8 @@ import org.springframework.web.client.RestClient;
  * 토스 테스트 상점에 실제로 붙는 수동 테스트. CI에서는 환경 변수가 없어서 건너뛴다. 테스트 키라 돈은 빠지지 않는다.
  *
  * <p>순서: 빌링키 발급 → 자동결제 → 같은 멱등 키로 재요청(같은 결제) → 일부 취소 → 같은 멱등 키로 취소 재요청(한 번만 취소) → 나머지 취소 → 이미 취소된
- * 결제 전액 취소(성공으로 본다) → 빌링키 삭제 → 삭제한 키로 결제 거절. 실행 방법은 {@code tools/toss-billing-test/README.md}를 본다.
+ * 결제 전액 취소(성공으로 본다) → 결제 합계와 거래 내역 조회 → 빌링키 삭제 → 삭제한 키로 결제 거절. 실행 방법은 {@code
+ * tools/toss-billing-test/README.md}를 본다.
  *
  * <ul>
  *   <li>{@code TOSS_SECRET_KEY}: API 개별 연동 테스트 시크릿 키(test_sk_)
@@ -87,6 +89,18 @@ class TossBillingLiveTest {
     System.out.printf(
         "[toss-live] cancelled: partial=%s rest=%s remaining=%s%n",
         cancelled.cancelledAmount(), rest.cancelledAmount(), again.remainingAmount());
+
+    // 결제 대사가 쓰는 조회. 거래 내역에 바로 나오는지와 합계를 본다.
+    var totals = client.totals(approval.paymentId());
+    assertThat(totals.paid()).isEqualTo(Money.krw(1_000));
+    assertThat(totals.cancelled()).isEqualTo(Money.krw(1_000));
+    var transactions =
+        client.transactions(
+            approval.approvedAt().minus(Duration.ofMinutes(5)),
+            approval.approvedAt().plus(Duration.ofMinutes(5)));
+    assertThat(transactions)
+        .contains(new PaymentClientResDTO.Transaction(approval.paymentId(), orderId));
+    System.out.printf("[toss-live] records: transactions=%d%n", transactions.size());
 
     var revoke = new PaymentClientReqDTO.RevokeBillingKey(issued.billingKey(), customerKey);
     client.revokeBillingKey(revoke);

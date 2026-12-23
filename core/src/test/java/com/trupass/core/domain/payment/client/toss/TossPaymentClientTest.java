@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -514,5 +516,119 @@ class TossPaymentClientTest {
         "서울-오사카 항공권",
         Money.krw(15000),
         new IdempotencyKey("idem-1"));
+  }
+
+  // ---------------------------------------------------------------- 결제 대사
+
+  private static final Instant DAY_START = Instant.parse("2026-11-29T15:00:00Z");
+  private static final Instant DAY_END = Instant.parse("2026-11-30T15:00:00Z");
+  private static final String TRANSACTIONS =
+      "/v1/transactions?startDate=2026-11-30T00:00:00&endDate=2026-11-30T23:59:59&limit=1000";
+
+  @Test
+  void 하루의_거래를_한국_시간으로_조회한다() {
+    server
+        .expect(requestTo(BASE + TRANSACTIONS))
+        .andExpect(method(HttpMethod.GET))
+        .andExpect(header("Authorization", AUTH))
+        .andRespond(
+            withSuccess(
+                """
+                [
+                  {"mId": "tvivarepublica", "transactionKey": "t1", "paymentKey": "pay_1",
+                   "orderId": "co_1", "method": "카드", "status": "DONE",
+                   "transactionAt": "2026-11-30T10:20:00+09:00", "currency": "KRW", "amount": 1000},
+                  {"mId": "tvivarepublica", "transactionKey": "t2", "paymentKey": "pay_1",
+                   "orderId": "co_1", "method": "카드", "status": "CANCELED",
+                   "transactionAt": "2026-11-30T11:20:00+09:00", "currency": "KRW", "amount": 1000}
+                ]
+                """,
+                MediaType.APPLICATION_JSON));
+
+    assertThat(client.transactions(DAY_START, DAY_END))
+        .hasSize(2)
+        .containsOnly(new PaymentClientResDTO.Transaction("pay_1", "co_1"));
+    server.verify();
+  }
+
+  @Test
+  void 거래가_한_번에_다_오지_않으면_마지막_거래_다음부터_이어_받는다() {
+    server
+        .expect(requestTo(BASE + TRANSACTIONS))
+        .andRespond(withSuccess(transactions(0, 1_000), MediaType.APPLICATION_JSON));
+    server
+        .expect(requestTo(BASE + TRANSACTIONS + "&startingAfter=t999"))
+        .andRespond(withSuccess(transactions(1_000, 3), MediaType.APPLICATION_JSON));
+
+    assertThat(client.transactions(DAY_START, DAY_END))
+        .hasSize(1_003)
+        .doesNotHaveDuplicates()
+        .contains(new PaymentClientResDTO.Transaction("pay_1002", "co_1002"));
+    server.verify();
+  }
+
+  @Test
+  void 다음_쪽이_같은_거래에서_멈추면_일부만_돌려주지_않고_실패한다() {
+    server
+        .expect(requestTo(BASE + TRANSACTIONS))
+        .andRespond(withSuccess(transactions(0, 1_000), MediaType.APPLICATION_JSON));
+    server
+        .expect(requestTo(BASE + TRANSACTIONS + "&startingAfter=t999"))
+        .andRespond(withSuccess(transactions(0, 1_000), MediaType.APPLICATION_JSON));
+
+    assertThatThrownBy(() -> client.transactions(DAY_START, DAY_END))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
+  }
+
+  private static String transactions(int from, int count) {
+    return IntStream.range(from, from + count)
+        .mapToObj(i ->
+            "{\"transactionKey\":\"t%d\",\"paymentKey\":\"pay_%d\",\"orderId\":\"co_%d\"}"
+                .formatted(i, i, i))
+        .collect(Collectors.joining(",", "[", "]"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "DONE, 15000, 15000, 0",
+    "PARTIAL_CANCELED, 11000, 15000, 4000",
+    "CANCELED, 0, 15000, 15000",
+    "ABORTED, 0, 0, 0",
+    "IN_PROGRESS, 15000, 0, 0"
+  })
+  void 결제의_지금까지_합계를_상태와_남은_금액으로_읽는다(String status, long balance, long paid, long cancelled) {
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_test_1"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(
+            withSuccess(
+                """
+                {"paymentKey": "pay_test_1", "orderId": "co_1", "status": "%s",
+                 "totalAmount": 15000, "balanceAmount": %d}
+                """
+                    .formatted(status, balance),
+                MediaType.APPLICATION_JSON));
+
+    assertThat(client.totals("pay_test_1"))
+        .isEqualTo(
+            new PaymentClientResDTO.PaymentTotals(
+                "pay_test_1", "co_1", Money.krw(paid), Money.krw(cancelled)));
+  }
+
+  @Test
+  void 토스에_없는_결제의_합계는_PAYMENT404_1이다() {
+    server
+        .expect(requestTo(BASE + "/v1/payments/pay_none"))
+        .andRespond(
+            withStatus(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"NOT_FOUND_PAYMENT\",\"message\":\"x\"}"));
+
+    assertThatThrownBy(() -> client.totals("pay_none"))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAYMENT_NOT_FOUND));
   }
 }

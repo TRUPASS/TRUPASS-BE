@@ -30,6 +30,22 @@ public interface LedgerEntryRepository extends Repository<LedgerEntry, Long> {
           + " where e.checkoutId = :checkoutId and e.type = :type")
   long sumByType(@Param("checkoutId") Long checkoutId, @Param("type") LedgerEntryType type);
 
+  /** {@code from}부터 {@code to} 전까지 그 종류의 기록이 있는 주문. */
+  @Query(
+      "select distinct e.checkoutId from LedgerEntry e where e.type in :types"
+          + " and e.occurredAt >= :from and e.occurredAt < :to")
+  List<Long> checkoutIdsBetween(
+      @Param("types") Collection<LedgerEntryType> types,
+      @Param("from") Instant from,
+      @Param("to") Instant to);
+
+  /** 그 주문의 그 종류 기록에 적힌 상대 번호(결제 키). */
+  @Query(
+      "select distinct e.externalId from LedgerEntry e where e.checkoutId = :checkoutId"
+          + " and e.type in :types and e.externalId is not null")
+  List<String> externalIds(
+      @Param("checkoutId") Long checkoutId, @Param("types") Collection<LedgerEntryType> types);
+
   /** 주문마다 그 종류의 합과 마지막 시각. */
   record TypeTotal(Long checkoutId, LedgerEntryType type, long amount, Instant lastAt) {}
 

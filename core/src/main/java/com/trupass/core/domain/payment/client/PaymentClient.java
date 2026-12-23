@@ -2,6 +2,8 @@ package com.trupass.core.domain.payment.client;
 
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
+import java.time.Instant;
+import java.util.List;
 
 /**
  * 사용자 → Trupass 결제(PG) 연동. service는 이 인터페이스만 안다.
@@ -19,6 +21,15 @@ public interface PaymentClient {
 
   /** 결제사 이름(설정값 {@code trupass.clients.payment}와 같다). 주문에 적어 두고, 같은 결제사 설정일 때만 그 주문을 이어 간다. */
   String provider();
+
+  /** 지난 결제를 {@link #transactions}와 {@link #totals}로 조회할 수 있는가. 못 하면 결제 대사를 하지 않는다. */
+  boolean supportsRecords();
+
+  /** {@code from}부터 {@code to} 전까지 있었던 거래(승인 · 취소)의 결제. 한 결제가 거래 수만큼 여러 번 나올 수 있다. */
+  List<PaymentClientResDTO.Transaction> transactions(Instant from, Instant to);
+
+  /** 결제 하나의 지금까지 합계. 없는 결제면 PAYMENT_NOT_FOUND로 실패한다. */
+  PaymentClientResDTO.PaymentTotals totals(String paymentId);
 
   /** 사용자 결제를 승인한다(COLLECT). 주문당 1건이다. */
   PaymentClientResDTO.Approval approve(PaymentClientReqDTO.Approve request);

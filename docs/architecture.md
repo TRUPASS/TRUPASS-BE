@@ -87,6 +87,7 @@ core/src/main/java/com/trupass/core/
 │   ├── payment/     사용자 결제: 승인·부분 취소·웹훅
 │   ├── mandate/     사용자 서명 검증, 서명 원본·영수증 보관
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
+│   ├── reconciliation/ 결제사 기록과 원장을 하루 단위로 맞춰 보기
 │   ├── document/    여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일
 │   ├── user/        사용자 (Google 계정으로 가입)
 │   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
@@ -138,7 +139,8 @@ payment/
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
-| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | 결제사 정산 내역과의 기간별 대사 |
+| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
+| `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 출발 전 알림, 브라우저 푸시 |
 | `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
@@ -542,6 +544,25 @@ FROM ledger_entries
 WHERE 'CUSTOMER_DEPOSIT' IN (credit_account, debit_account)
 GROUP BY checkout_id
 HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amount END) <> 0;
+```
+
+### 결제 대사 (`reconciliation`)
+
+결제사에 남은 결제 · 취소와 원장의 `CUSTOMER_PAYMENT` · `CUSTOMER_REFUND`를 맞춰 본다. 응답을 잃어 적지 못한 결제, 두 번 된 결제, 웹훅이 오지 않은 외부 취소처럼 주문 진행 중에는 드러나지 않는 어긋남을 찾는다.
+
+- `PaymentReconciler`가 1시간마다(`trupass.payment.reconcile-interval`) 지난 7일 가운데 아직 보지 않은 날을 본다. 하루(한국 시간)가 끝나고 3시간 뒤부터 그 날을 본다. 결제사 호출이 실패하면 그 날을 적지 않고 다음 주기에 다시 본다. 끄려면 `trupass.payment.reconcile-enabled=false`.
+- 그 날 결제사 거래(`GET /v1/transactions`)가 있었던 주문과 원장에 결제 · 환불이 적힌 주문을 모으고, 주문마다 지금까지 낸 돈과 돌려받은 돈의 합을 양쪽에서 읽어 비교한다. 하루치 합이 아니라 누적이라, 자정을 넘긴 기록이나 나눠 한 취소를 다르게 세지 않는다.
+- 다르면 `payment_differences`에 적고 오류 로그(`payment difference`)를 남긴다. 원장이나 결제를 고치지는 않는다. 1시간마다 다시 보고, 맞으면 `resolved_at`을 적는다.
+- 결제사에는 있지만 주문번호가 우리 것이 아닌 결제는 `unknown_payments`에 세기만 한다. 같은 상점 키를 로컬과 운영에서 함께 쓰면 생긴다.
+- Mock PG는 재시작하면 지난 결제를 잊으므로 대사하지 않는다(`PaymentClient.supportsRecords`).
+
+```sql
+-- 아직 풀리지 않은 차이
+SELECT d.checkout_id, c.public_id, c.status, d.day, d.payment_ids,
+       d.pg_paid, d.ledger_paid, d.pg_refunded, d.ledger_refunded
+FROM payment_differences d JOIN checkouts c ON c.id = d.checkout_id
+WHERE d.resolved_at IS NULL
+ORDER BY d.found_at;
 ```
 
 ### 주문 공개 API (`checkout/controller`)
