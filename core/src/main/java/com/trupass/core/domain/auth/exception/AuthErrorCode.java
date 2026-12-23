@@ -16,7 +16,8 @@ public enum AuthErrorCode implements BaseErrorCode {
   SESSION_EXPIRED(HttpStatus.UNAUTHORIZED, "AUTH401_4", "세션이 만료되었습니다. 다시 로그인해 주세요."),
   GOOGLE_LOGIN_NOT_CONFIGURED(
       HttpStatus.INTERNAL_SERVER_ERROR, "AUTH500_1", "Google 로그인 설정(client ID)이 없습니다."),
-  GOOGLE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "AUTH502_1", "Google 인증 서버에 연결하지 못했습니다.");
+  GOOGLE_UNAVAILABLE(
+      HttpStatus.BAD_GATEWAY, "AUTH502_1", "Google 인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
   private final HttpStatus status;
   private final String code;
