@@ -1,6 +1,15 @@
 # 1단계 초안. API_DOMAIN(예: api.trupass.app)의 DNS A 레코드를 EC2에 연결하면 Caddy가 TLS 인증서를 자동 발급한다.
 {
 	email {$ACME_EMAIL}
+
+	# core가 응답하지 않으면(배포 중 502) 요청이 접근 로그와 따로 이 로그에도 남는다. 아래 접근 로그와 똑같이 가린다.
+	log {
+		format filter {
+			wrap json
+			request>headers>X-Step-Up-Token delete
+			request>uri regexp ^/shared-trips/[^?]+ /shared-trips/-
+		}
+	}
 }
 
 {$API_DOMAIN} {
@@ -21,11 +30,13 @@
 	}
 
 	# 패스키 재확인 토큰(X-Step-Up-Token)은 액세스 로그에 남기지 않는다. Caddy가 기본으로 가리는 헤더(Authorization, Cookie 등)에 들어 있지 않다.
+	# 일정 공유 링크의 token은 아는 사람이 곧 일정을 볼 수 있는 값이라 주소에서 가린다.
 	log {
 		output stdout
 		format filter {
 			wrap json
 			request>headers>X-Step-Up-Token delete
+			request>uri regexp ^/shared-trips/[^?]+ /shared-trips/-
 		}
 	}
 }
