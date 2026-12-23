@@ -85,6 +85,10 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   /** 진행 중인데 지금 설정한 결제사가 아닌 주문 수. 설정을 되돌려야 이어 갈 수 있다. */
   long countByStatusInAndPaymentProviderNot(Collection<CheckoutStatus> statuses, String provider);
 
+  /** 그 카드로 결제하는 주문 중 그 상태인 것이 있는가. */
+  boolean existsByPaymentMethodIdAndStatusIn(
+      Long paymentMethodId, Collection<CheckoutStatus> statuses);
+
   /** 주문번호로 찾아 잠근다(결제사 웹훅). */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select c from Checkout c where c.publicId = :publicId")

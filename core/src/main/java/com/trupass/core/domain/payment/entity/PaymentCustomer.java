@@ -23,6 +23,10 @@ public class PaymentCustomer {
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
+  /** 탈퇴한 시각. 있으면 이 고객의 카드를 모두 지운다. */
+  @Column(name = "withdrawn_at")
+  private Instant withdrawnAt;
+
   protected PaymentCustomer() {}
 
   private PaymentCustomer(Long userId, String customerKey, Instant now) {
