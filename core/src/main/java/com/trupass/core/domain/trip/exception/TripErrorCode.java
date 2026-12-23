@@ -7,6 +7,8 @@ import org.springframework.http.HttpStatus;
 public enum TripErrorCode implements BaseErrorCode {
   /** 없거나 남의 여행이거나 예약이 끝나지 않은 주문이다. */
   TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "TRIP404_1", "여행을 찾을 수 없습니다."),
+  /** 취소했거나 취소하는 중이거나 확인 중인 여행은 캘린더에 담지 않는다. */
+  CALENDAR_NOT_CONFIRMED(HttpStatus.CONFLICT, "TRIP409_1", "예약이 확정된 여행만 캘린더에 담을 수 있습니다."),
   AGENT_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE, "TRIP503_1", "지금은 AI 추천을 할 수 없습니다. 잠시 후 다시 시도해 주세요."),
   AGENT_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "TRIP504_1", "AI 추천이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."),

@@ -5,7 +5,14 @@ import com.trupass.core.domain.trip.service.TripService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -45,5 +52,26 @@ public class TripController {
   public ApiResponse<TripResDTO.TripDetail> detail(
       @LoginUserId Long userId, @PathVariable Long tripId) {
     return ApiResponse.onSuccess(tripService.detail(userId, tripId));
+  }
+
+  @GetMapping("/{tripId}/calendar")
+  @Operation(
+      summary = "여행 일정 캘린더 파일(.ics)",
+      description =
+          "가는 편 · 오는 편(시각이 있는 일정)과 숙소(종일 일정)를 담은 iCalendar 파일이다. 휴대폰 · 구글 · 애플 캘린더에 담을 수 있다. 성공하면 "
+              + "ApiResponse 로 감싸지 않은 text/calendar 이고, 실패하면 다른 API 처럼 JSON 이다. Authorization 헤더가 필요해 링크로 바로 열 "
+              + "수 없다(받아서 blob 으로 저장한다). 파일 이름은 trupass-{orderNo}.ics 를 쓴다. 예약번호와 여행자 이름은 넣지 않는다. 내 여행에 "
+              + "없으면 TRIP404_1, 취소했거나 취소하는 중이거나 확인 중인 여행이면 TRIP409_1.")
+  @io.swagger.v3.oas.annotations.responses.ApiResponse(
+      responseCode = "200",
+      content = @Content(mediaType = "text/calendar", schema = @Schema(type = "string")))
+  public ResponseEntity<byte[]> calendar(@LoginUserId Long userId, @PathVariable Long tripId) {
+    TripService.CalendarFile file = tripService.calendar(userId, tripId);
+    return ResponseEntity.ok()
+        .contentType(new MediaType("text", "calendar", StandardCharsets.UTF_8))
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.attachment().filename(file.fileName()).build().toString())
+        .body(file.content().getBytes(StandardCharsets.UTF_8));
   }
 }
