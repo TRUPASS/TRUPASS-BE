@@ -22,6 +22,7 @@ class TripCalendarTest {
                 "1 Sukhumvit Rd",
                 leg("KE 651", "ICN", "BKK", "2026-12-18T18:05", "2026-12-18T22:05", 360),
                 leg("KE 652", "BKK", "ICN", "2026-12-21T23:30", "2026-12-22T06:55", 325)),
+            false,
             MADE_AT,
             "https://fe.example/trips/417");
 
@@ -32,7 +33,9 @@ class TripCalendarTest {
             "UID:trip-417-outbound@trupass\r\nDTSTAMP:20261201T000000Z\r\n"
                 + "DTSTART:20261218T090500Z\r\nDTEND:20261218T150500Z\r\n")
         .contains("DTSTART:20261221T163000Z\r\nDTEND:20261221T215500Z\r\n")
-        .contains("DTSTART;VALUE=DATE:20261218\r\nDTEND;VALUE=DATE:20261222\r\n");
+        .contains("UID:trip-417-inbound@trupass\r\n", "UID:trip-417-stay@trupass\r\n")
+        .contains("DTSTART;VALUE=DATE:20261218\r\nDTEND;VALUE=DATE:20261222\r\n")
+        .doesNotContain("METHOD", "테스트", "목업카드", "1234");
     assertThat(unfold(file))
         .contains("SUMMARY:대한항공 KE 651 인천 → 수완나품\r\n", "LOCATION:인천 공항 (ICN)\r\n")
         .contains("SUMMARY:숙소: 방콕 호텔\r\n", "LOCATION:1 Sukhumvit Rd\r\n")
@@ -48,6 +51,7 @@ class TripCalendarTest {
                 null,
                 leg(null, "ICN", "NRT", "2026-12-18T09:10", "2026-12-18T11:35", 145),
                 null),
+            false,
             MADE_AT,
             null);
 
@@ -56,7 +60,25 @@ class TripCalendarTest {
   }
 
   @Test
-  void 시간대를_모르는_공항이면_현지_시각_그대로_적고_끝은_걸리는_시간으로_센다() {
+  void 테스트_예약이면_제목과_설명에_적는다() {
+    String file =
+        TripCalendar.of(
+            trip(
+                "호텔",
+                null,
+                leg("KE 703", "ICN", "NRT", "2026-12-18T09:10", "2026-12-18T11:35", 145),
+                null),
+            true,
+            MADE_AT,
+            null);
+
+    assertThat(unfold(file))
+        .contains("SUMMARY:(테스트) 대한항공 KE 703 인천 → 나리타\r\n", "SUMMARY:(테스트) 숙소: 호텔\r\n")
+        .contains("\\n테스트 예약입니다. 실제 항공권 · 숙소가 아니므로 탑승 · 투숙에 쓸 수 없습니다.\\n");
+  }
+
+  @Test
+  void 도착_공항의_시간대를_모르면_끝을_걸리는_시간으로_세고_출발_공항도_모르면_현지_시각_그대로_적는다() {
     String file =
         TripCalendar.of(
             trip(
@@ -64,11 +86,12 @@ class TripCalendarTest {
                 null,
                 leg("KE 1", "ICN", "HNL", "2026-12-18T21:00", "2026-12-18T10:30", 510),
                 leg("KE 2", "HNL", "ICN", "2026-12-21T12:00", "2026-12-22T17:30", null)),
+            false,
             MADE_AT,
             null);
 
     assertThat(file)
-        .contains("DTSTART:20261218T210000\r\nDTEND:20261219T053000\r\n")
+        .contains("DTSTART:20261218T120000Z\r\nDTEND:20261218T203000Z\r\n")
         .contains("DTSTART:20261221T120000\r\nSUMMARY:");
   }
 
@@ -82,6 +105,7 @@ class TripCalendarTest {
                 null,
                 leg("KE 703", "ICN", "NRT", "2026-12-18T09:10", "2026-12-18T11:35", 145),
                 null),
+            false,
             MADE_AT,
             null);
 

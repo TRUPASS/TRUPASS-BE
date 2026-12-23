@@ -618,7 +618,7 @@ ORDER BY d.found_at;
 - 예약번호는 판매자별 CONFIRM 단계의 번호, 주문번호는 `Checkout.orderNo`(`TP-20261110-0417`)다.
 - V25 전에 만든 주문은 복사본이 없어 내 여행에 나오지 않는다.
 
-**캘린더 파일:** `GET /trips/{tripId}/calendar`가 가는 편 · 오는 편과 숙소(종일)를 iCalendar로 준다. 확정된 여행만 준다(`TRIP409_1`). 공급사가 준 공항 현지 시각을 공항 시간대(`AirportZones`)로 UTC로 바꿔 적고, 시간대를 모르는 공항이면 현지 시각 그대로 적는다. 캘린더는 함께 보는 일이 많아 예약번호 · 이름 · 금액은 넣지 않는다. UID가 여행마다 같아 다시 담으면 일정이 늘지 않고 바뀐다.
+**캘린더 파일:** `GET /trips/{tripId}/calendar`가 가는 편 · 오는 편과 숙소(종일)를 iCalendar로 준다. 확정된 여행만 준다(`TRIP409_1`). 공급사가 준 공항 현지 시각을 공항 시간대(`AirportZones`)로 UTC로 바꿔 적고, 출발 공항의 시간대를 모르면 현지 시각 그대로 적는다. 캘린더는 함께 보는 일이 많아 예약번호 · 이름 · 금액은 넣지 않고, 테스트 예약이면 제목과 설명에 적는다(`trupass.documents.test-notice`). UID는 여행마다 같다. 다시 담을 때 일정이 바뀌는지 하나 더 생기는지는 캘린더 앱에 달렸다.
 
 **출발 전 안내:** `DepartureReminder`가 10분마다(`trupass.trip.reminder-interval`) 곧 떠나는 여행을 찾아 출발 일주일 전과 하루 전에 한 번씩 알린다.
 

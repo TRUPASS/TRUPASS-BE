@@ -36,6 +36,7 @@ public class TripService {
   private final CheckoutTripService checkoutTripService;
   private final PlaceRecommendationService placeRecommendationService;
   private final String appUrl;
+  private final boolean testNotice;
   private final Clock clock;
 
   public TripService(
@@ -46,6 +47,7 @@ public class TripService {
     this.checkoutTripService = checkoutTripService;
     this.placeRecommendationService = placeRecommendationService;
     this.appUrl = properties.documents().appUrl().strip();
+    this.testNotice = properties.documents().testNotice();
     this.clock = clock;
   }
 
@@ -148,7 +150,10 @@ public class TripService {
     return new CalendarFile(
         "trupass-" + booked.checkout().orderNo() + ".ics",
         TripCalendar.of(
-            booked.trip(), clock.instant(), appUrl.isEmpty() ? null : appUrl + "/trips/" + tripId));
+            booked.trip(),
+            testNotice,
+            clock.instant(),
+            appUrl.isEmpty() ? null : appUrl + "/trips/" + tripId));
   }
 
   public record CalendarFile(String fileName, String content) {}
