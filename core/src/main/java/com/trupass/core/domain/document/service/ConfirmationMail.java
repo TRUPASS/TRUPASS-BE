@@ -9,7 +9,7 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 
-/** 예약 확정 메일의 제목과 본문. 여행자 이름과 카드 정보는 본문에 적지 않는다(첨부 문서에만 있다). */
+/** 예약 확정 메일(취소한 여행이면 취소 메일)의 제목과 본문. 여행자 이름과 카드 정보는 본문에 적지 않는다(첨부 문서에만 있다). */
 @Component
 class ConfirmationMail {
 
@@ -52,8 +52,21 @@ class ConfirmationMail {
     lines.add(
         "결제 금액: " + TripDocumentWriter.money(checkout.getTotalAmount(), checkout.getCurrency()));
 
-    String heading = title + " 예약이 확정됐습니다";
-    String attached = "결제 영수증과 항공 · 숙소 예약 확정서를 PDF로 첨부했습니다.";
+    boolean cancelled = detail.booked().cancelled();
+    if (cancelled) {
+      long refunded = checkout.getRefundedAmount();
+      lines.add("환불 금액: " + TripDocumentWriter.money(refunded, checkout.getCurrency()));
+      lines.add(
+          "취소 수수료: "
+              + TripDocumentWriter.money(
+                  checkout.getTotalAmount() - refunded, checkout.getCurrency()));
+    }
+
+    String heading = title + (cancelled ? " 예약이 취소됐습니다" : " 예약이 확정됐습니다");
+    String attached =
+        cancelled
+            ? "환불은 결제한 카드로 처리되며, 카드사에 따라 며칠 걸릴 수 있습니다. 환불 내역이 있는 영수증을 PDF로 첨부했습니다."
+            : "결제 영수증과 항공 · 숙소 예약 확정서를 PDF로 첨부했습니다.";
     StringBuilder plain = new StringBuilder(heading).append("\n\n");
     StringBuilder html =
         new StringBuilder("<!DOCTYPE html><html lang=\"ko\"><body><h2>")

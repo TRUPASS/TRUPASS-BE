@@ -13,7 +13,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 
-/** 예약 확정 메일 한 통의 발송 대기 · 결과(V26). 새 행은 {@code DocumentMailRepository#enqueue}로만 넣는다. */
+/** 예약 확정 · 취소 메일 한 통의 발송 대기 · 결과(V26). 새 행은 {@code DocumentMailRepository#enqueue}로만 넣는다. */
 @Entity
 @Table(name = "document_mails")
 public class DocumentMail {

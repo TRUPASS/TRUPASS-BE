@@ -8,6 +8,7 @@ import com.trupass.core.domain.checkout.entity.CheckoutTrip;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
+import com.trupass.core.domain.checkout.event.CheckoutCancelledEvent;
 import com.trupass.core.domain.checkout.event.CheckoutCompletedEvent;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
@@ -30,6 +31,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -49,7 +51,13 @@ import org.springframework.transaction.annotation.Transactional;
 class CheckoutStore {
   private static final Logger log = LoggerFactory.getLogger(CheckoutStore.class);
 
+  /** 실행자가 맡아 끝까지 진행해야 하는 상태. */
   static final Set<CheckoutStatus> RUNNING =
+      EnumSet.of(
+          CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING, CheckoutStatus.CANCELLING);
+
+  /** 예약하거나 되돌리는 중이라 판매자에게 여행자 여권 정보가 필요할 수 있는 상태. */
+  private static final Set<CheckoutStatus> BOOKING =
       EnumSet.of(CheckoutStatus.IN_PROGRESS, CheckoutStatus.COMPENSATING);
 
   /**
@@ -58,13 +66,15 @@ class CheckoutStore {
    */
   record Lease(Long checkoutId, String token) {}
 
-  /** 결제 권한 월 한도에 세는 상태: 승인한 뒤 돈이 나갔거나 나갈 수 있는 주문. 되돌려 끝난 주문과 초안은 세지 않는다. */
+  /** 결제 권한 월 한도에 세는 상태: 승인한 뒤 돈이 나갔거나 나갈 수 있는 주문(취소했으면 돌려준 돈을 뺀다). 되돌려 끝난 주문과 초안은 세지 않는다. */
   static final Set<CheckoutStatus> COUNTED_FOR_LIMIT =
       EnumSet.of(
           CheckoutStatus.IN_PROGRESS,
           CheckoutStatus.COMPENSATING,
           CheckoutStatus.COMPLETED,
-          CheckoutStatus.NEEDS_MANUAL_REVIEW);
+          CheckoutStatus.NEEDS_MANUAL_REVIEW,
+          CheckoutStatus.CANCELLING,
+          CheckoutStatus.CANCELLED);
 
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
@@ -405,7 +415,7 @@ class CheckoutStore {
   /** 탈퇴한 회원의 끝난 주문에서 여권 정보를 지운다. 탈퇴 트랜잭션 안에서 돈다. */
   @Transactional
   void clearPassports(Long userId) {
-    travelerRepository.clearPassportsOfUser(userId, RUNNING);
+    travelerRepository.clearPassportsOfUser(userId, BOOKING);
   }
 
   @Transactional(readOnly = true)
@@ -605,6 +615,180 @@ class CheckoutStore {
         deposit);
     checkout.finishUnsettled(CheckoutErrorCode.LEDGER_UNSETTLED.getCode(), now);
     return CheckoutStatus.NEEDS_MANUAL_REVIEW;
+  }
+
+  // ---------------------------------------------------------------- 예약 취소
+
+  /** 내 주문과 그 여행을 읽어 지금 취소할 수 있는지 본다. 규칙은 {@link #startCancellation}과 같다. */
+  @Transactional(readOnly = true)
+  Snapshot loadCancellable(Long userId, Long checkoutId, Instant now) {
+    Snapshot snapshot =
+        loadOwned(userId, checkoutId)
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    requireCancellable(snapshot.checkout(), now);
+    return snapshot;
+  }
+
+  /**
+   * 취소를 시작한다(COMPLETED → CANCELLING). 주문 행을 잠그므로 두 번 눌러도 하나만 통과한다.
+   *
+   * @param agreedRefund 사용자가 확인한 환불 금액
+   * @throws GeneralException 내 주문이 아니면 {@code CHECKOUT404_1}, 완료된 주문이 아니면 {@code CHECKOUT409_1},
+   *     출발일이 됐으면 {@code CHECKOUT409_7}
+   */
+  @Transactional
+  Snapshot startCancellation(Long userId, Long checkoutId, long agreedRefund, Instant now) {
+    Checkout checkout =
+        checkoutRepository
+            .findOwnedForUpdate(checkoutId, userId)
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    requireCancellable(checkout, now);
+    checkout.requestCancellation(agreedRefund, now);
+    return snapshot(checkoutRepository.saveAndFlush(checkout));
+  }
+
+  private void requireCancellable(Checkout checkout, Instant now) {
+    if (checkout.getStatus() != CheckoutStatus.COMPLETED) {
+      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
+    }
+    CheckoutTrip trip =
+        tripRepository
+            .findById(checkout.getId())
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.INVALID_STATUS));
+    if (!trip.cancellableOn(LocalDate.ofInstant(now, SEOUL))) {
+      throw new GeneralException(CheckoutErrorCode.CANCEL_DEADLINE_PASSED);
+    }
+  }
+
+  /**
+   * 취소를 한 번 이어 간다.
+   *
+   * @return 이번 요청을 이어 간 횟수(이번 포함)
+   */
+  @Transactional
+  int cancellationAttempted(Lease lease, Instant now) {
+    Checkout checkout = fence(lease);
+    checkout.cancellationAttempted(now);
+    return checkout.getCancelAttempts();
+  }
+
+  /** 취소하며 외부를 부르기 직전. 진행을 늘린다. 다른 실행자에게 넘어갔으면 {@link LeaseLostException}. */
+  @Transactional
+  void extendLease(Lease lease, Instant leaseUntil) {
+    fence(lease);
+    checkoutRepository.extendLease(lease.checkoutId(), lease.token(), leaseUntil);
+  }
+
+  /** 판매자 예약이 취소됐다. 돌려받은 돈을 원장에 적는다. 통화가 주문과 다르면 돌려받은 돈을 셀 수 없어 사람이 확인하게 남긴다. */
+  @Transactional
+  void itemCancelled(
+      Lease lease, Long itemId, String bookingId, @Nullable Money refunded, Instant now) {
+    Checkout checkout = fence(lease);
+    CheckoutItem item = itemOf(lease, itemId);
+    if (refunded != null && !refunded.currency().equals(checkout.getCurrency())) {
+      item.cancelled(0, CheckoutErrorCode.AMOUNT_MISMATCH.getCode(), now);
+      return;
+    }
+    long amount = refunded == null ? 0 : refunded.amount();
+    item.cancelled(amount, null, now);
+    if (amount > 0) {
+      ledgerService.record(
+          IdempotencyKey.of(checkout.getPublicId(), item.getMerchantId(), "REFUND"),
+          checkout.getId(),
+          LedgerEntryType.MERCHANT_REFUND,
+          item.getMerchantId(),
+          refunded,
+          bookingId,
+          now);
+    }
+  }
+
+  /** 판매자 예약을 취소하지 못했다(거절됐거나 취소됐는지 모른다). */
+  @Transactional
+  void itemCancelFailed(Lease lease, Long itemId, String errorCode) {
+    fence(lease);
+    itemOf(lease, itemId).cancelFailed(errorCode);
+  }
+
+  /**
+   * 판매자가 취소를 거절했다. 아직 아무 예약도 취소되지 않았고 결과를 모르는 것도 없으면, 예약을 그대로 두고 완료 상태로 돌아간다.
+   *
+   * @return 돌아갔으면 true. 이미 취소된(또는 취소됐는지 모르는) 예약이 있으면 아무것도 하지 않고 false
+   */
+  @Transactional
+  boolean rejectCancellation(Lease lease, String errorCode, Instant now) {
+    Checkout checkout = fence(lease);
+    boolean untouched =
+        itemRepository.findByCheckoutIdOrderBySeqAsc(lease.checkoutId()).stream()
+            .allMatch(item -> !item.isCancelled() && item.getCancelError() == null);
+    if (untouched) {
+      checkout.cancellationRejected(errorCode, now);
+    }
+    return untouched;
+  }
+
+  /**
+   * 취소하며 사용자에게 돌려줬다. 원장에 적고 주문에 금액을 남긴다. 돌려줄 돈이 없으면 {@code paymentId} 없이 0으로 부른다.
+   *
+   * @param amount 이번에 돌려준 금액
+   */
+  @Transactional
+  void customerRefundedByCancellation(
+      Lease lease, @Nullable String paymentId, long amount, Instant now) {
+    Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
+    checkout.refunded(amount, now);
+    if (amount > 0) {
+      ledgerService.record(
+          IdempotencyKey.of(checkout.getPublicId(), IdempotencyKey.PLATFORM, "CANCEL_REFUND"),
+          checkout.getId(),
+          LedgerEntryType.CUSTOMER_REFUND,
+          IdempotencyKey.PLATFORM,
+          new Money(amount, checkout.getCurrency()),
+          paymentId,
+          now);
+    }
+  }
+
+  /**
+   * 취소를 끝낸다. 예약이 모두 취소됐고, 사용자가 확인한 금액 이상을 돌려줬고, 원장에서 맡은 돈이 0이면 {@code CANCELLED}로 닫고 {@link
+   * CheckoutCancelledEvent}를 발행한다. 아니면 수동 확인으로 닫는다.
+   *
+   * @param refundError 사용자 환불에 실패한 코드. 환불했으면 null
+   * @return 실제로 닫은 상태
+   */
+  @Transactional
+  CheckoutStatus finishCancellation(Lease lease, @Nullable String refundError, Instant now) {
+    Checkout checkout = fence(lease);
+    recordMissingPayments(checkout.getId());
+    String error = refundError;
+    if (error == null) {
+      error =
+          itemRepository.findByCheckoutIdOrderBySeqAsc(lease.checkoutId()).stream()
+              .map(CheckoutItem::getCancelError)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+    }
+    if (error == null && ledgerService.customerDeposit(checkout.getId()) != 0) {
+      error = CheckoutErrorCode.LEDGER_UNSETTLED.getCode();
+    }
+    if (error == null && checkout.getRefundedAmount() < checkout.getCancelAgreedRefund()) {
+      error = CheckoutErrorCode.REFUND_CHANGED.getCode();
+    }
+    checkout.finishCancellation(error, now);
+    if (error == null) {
+      events.publishEvent(new CheckoutCancelledEvent(checkout.getId(), checkout.getUserId()));
+    }
+    return checkout.getStatus();
+  }
+
+  private CheckoutItem itemOf(Lease lease, Long itemId) {
+    CheckoutItem item = itemRepository.findById(itemId).orElseThrow();
+    if (!item.getCheckoutId().equals(lease.checkoutId())) {
+      throw new IllegalArgumentException("item " + itemId + " is not in " + lease.checkoutId());
+    }
+    return item;
   }
 
   /**

@@ -126,6 +126,49 @@ class TripFlowTest {
   }
 
   @Test
+  void 취소한_여행은_따로_나오고_취소하는_중이거나_못_끝낸_여행은_다가오는_쪽에_남는다() throws Exception {
+    long cancelling = trip("CANCELLING", null, "2026-12-18", 2);
+    long incomplete = trip("NEEDS_MANUAL_REVIEW", "CHECKOUT500_3", "2026-12-19", 2);
+    long first = trip("CANCELLED", null, "2026-12-20", 2);
+    long second = trip("CANCELLED", null, "2026-11-20", 2);
+    cancelledAt(first, "2026-11-30T10:00:00Z");
+    cancelledAt(second, "2026-11-30T09:00:00Z");
+
+    String body = body(list());
+
+    assertThat(ids(body, "upcoming")).containsExactly(cancelling, incomplete);
+    assertThat(JsonPath.<List<String>>read(body, "$.result.upcoming[*].status"))
+        .containsExactly("CANCELLING", "UNDER_REVIEW");
+    assertThat(ids(body, "past")).isEmpty();
+    assertThat(ids(body, "cancelled")).as("최근에 취소한 순").containsExactly(first, second);
+    detail(first)
+        .andExpect(jsonPath("$.result.summary.status").value("CANCELLED"))
+        .andExpect(jsonPath("$.result.cancellable").value(false))
+        .andExpect(jsonPath("$.result.cancellation.refundedAmount").value(480_000))
+        .andExpect(jsonPath("$.result.cancellation.feeAmount").value(20_000))
+        .andExpect(jsonPath("$.result.cancellation.cancelledAt").value("2026-11-30T10:00:00Z"));
+    detail(cancelling)
+        .andExpect(jsonPath("$.result.cancellable").value(false))
+        .andExpect(jsonPath("$.result.cancellation").isEmpty());
+  }
+
+  private void cancelledAt(long id, String at) {
+    jdbc.update(
+        "UPDATE checkouts SET cancelled_at = ?::timestamptz, refunded_amount = 480000 WHERE id = ?",
+        at,
+        id);
+  }
+
+  @Test
+  void 출발_전날까지만_취소할_수_있다() throws Exception {
+    long tomorrow = trip("COMPLETED", null, "2026-12-02", 2);
+    long today = trip("COMPLETED", null, "2026-12-01", 2);
+
+    detail(tomorrow).andExpect(jsonPath("$.result.cancellable").value(true));
+    detail(today).andExpect(jsonPath("$.result.cancellable").value(false));
+  }
+
+  @Test
   void 남의_여행은_없는_여행과_같다() throws Exception {
     long mine = trip("COMPLETED", null, "2026-12-18", 2);
     session = stepUp.verifiedLogin("trip-other-" + UUID.randomUUID());

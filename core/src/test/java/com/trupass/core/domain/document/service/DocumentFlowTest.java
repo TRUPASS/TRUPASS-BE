@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
+import com.trupass.core.domain.checkout.event.CheckoutCancelledEvent;
 import com.trupass.core.domain.checkout.event.CheckoutCompletedEvent;
 import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
@@ -201,6 +202,70 @@ class DocumentFlowTest {
     verify(mailClient, never()).send(any());
     assertThat(mail("status")).isEqualTo("FAILED");
     assertThat(mail("error_code")).isEqualTo("DOCUMENT409_1");
+  }
+
+  // ---------------------------------------------------------------- 취소
+
+  @Test
+  void 취소하는_중이면_문서를_주지_않고_메일은_나중에_보낸다() throws Exception {
+    complete();
+    jdbc.update("UPDATE checkouts SET status = 'CANCELLING' WHERE id = ?", tripId);
+
+    list().andExpect(jsonPath("$.result.documents.length()").value(0));
+    for (ResultActions result : List.of(pdf(""), resend())) {
+      result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DOCUMENT409_2"));
+    }
+    sender.sendDue();
+    verify(mailClient, never()).send(any());
+    assertThat(mail("status")).isEqualTo("PENDING");
+    assertThat(mail("error_code")).isEqualTo("DOCUMENT409_2");
+  }
+
+  @Test
+  void 확정_메일이_나가기_전에_취소하면_취소_메일만_영수증을_붙여_보낸다() throws Exception {
+    complete();
+    cancelled();
+    cancelled();
+    assertThat(mails()).as("확정 메일이 남아 있어도 취소 메일을 적고, 두 번 알려도 한 통이다").isEqualTo(2);
+
+    sender.sendDue();
+
+    ArgumentCaptor<MailClientReqDTO.Mail> sent = ArgumentCaptor.captor();
+    verify(mailClient, times(1)).send(sent.capture());
+    assertThat(sent.getValue().subject()).contains("예약이 취소됐습니다");
+    assertThat(sent.getValue().attachments())
+        .extracting(MailClientReqDTO.Attachment::fileName)
+        .containsExactly(fileName("-receipt"));
+    assertThat(
+            jdbc.queryForList(
+                "SELECT reason || ' ' || status FROM document_mails WHERE checkout_id = ? ORDER BY id",
+                String.class,
+                tripId))
+        .containsExactly("CONFIRMED FAILED", "CANCELLED SENT");
+  }
+
+  @Test
+  void 취소한_여행은_영수증만_받을_수_있다() throws Exception {
+    cancelled();
+
+    list()
+        .andExpect(jsonPath("$.result.documents.length()").value(1))
+        .andExpect(jsonPath("$.result.documents[0].type").value("RECEIPT"));
+    pdf("").andExpect(status().isOk());
+    pdf("?type=RECEIPT").andExpect(status().isOk());
+    pdf("?type=FLIGHT")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("DOCUMENT409_3"));
+  }
+
+  /** 1만 원을 떼고 취소했다. */
+  private void cancelled() {
+    jdbc.update(
+        "UPDATE checkouts SET status = 'CANCELLED', cancel_requested_at = now(), cancel_agreed_refund"
+            + " = 490000, refunded_amount = 490000, cancelled_at = now() WHERE id = ?",
+        tripId);
+    transaction.executeWithoutResult(
+        tx -> events.publishEvent(new CheckoutCancelledEvent(tripId, session.userId())));
   }
 
   // ---------------------------------------------------------------- 확정 메일

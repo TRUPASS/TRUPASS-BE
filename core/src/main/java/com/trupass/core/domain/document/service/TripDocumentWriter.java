@@ -20,7 +20,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
- * 여행 문서를 PDF로 만든다. 저장하지 않고 부를 때마다 주문에 복사해 둔 값으로 다시 만든다(주문은 바뀌지 않으므로 내용이 같다). 여권 정보와 생년월일은 적지 않는다.
+ * 여행 문서를 PDF로 만든다. 저장하지 않고 부를 때마다 주문에 복사해 둔 값으로 다시 만든다(취소하기 전까지 내용이 같다). 취소한 여행의 영수증에는 환불 내역을 함께
+ * 적는다. 여권 정보와 생년월일은 적지 않는다.
  */
 @Component
 class TripDocumentWriter {
@@ -73,6 +74,20 @@ class TripDocumentWriter {
     }
     sheet.rule();
     sheet.strongRow("합계", money(checkout.getTotalAmount(), checkout.getCurrency()));
+    if (detail.booked().cancelled()) {
+      long refunded = checkout.getRefundedAmount();
+      sheet.section("취소 · 환불");
+      sheet.row("취소일시", DATE_TIME.format(checkout.getCancelledAt().atZone(SEOUL)) + " (한국 시간)");
+      for (BookedItem item : detail.items()) {
+        long itemRefund = item.refundedAmount() == null ? 0 : item.refundedAmount();
+        sheet.row(
+            label(item.category()) + " 수수료",
+            money(item.amount() - itemRefund, checkout.getCurrency()));
+      }
+      sheet.rule();
+      sheet.strongRow("환불 금액", money(refunded, checkout.getCurrency()));
+      sheet.row("남은 결제", money(checkout.getTotalAmount() - refunded, checkout.getCurrency()));
+    }
     sheet.section("안내");
     sheet.note("Trupass 주문의 결제 내역을 확인하는 문서입니다. 세금계산서 · 현금영수증 · 카드 매출전표를 대신하지 않습니다.");
   }

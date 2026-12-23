@@ -83,7 +83,8 @@ curl -i -X POST localhost:9001/merchants/A/holds -H 'Content-Type: application/j
 | `POST /holds/{holdId}/release` | hold 해제(여러 번 불러도 성공) |
 | `POST /holds/{holdId}/pay` | 정산 (`{"amount","currency"}`, 금액이 다르면 422, 만료면 410) |
 | `POST /holds/{holdId}/confirm` | 예약 확정 → `bookingId` |
-| `POST /bookings/{bookingId}/cancel` | 예약 취소 |
+| `GET /bookings/{bookingId}/cancellation` | 지금 취소하면 돌려줄 금액과 수수료 |
+| `POST /bookings/{bookingId}/cancel` | 예약 취소. 확정하고 24시간이 지나면 10%를 뗀다(설정 `mock.cancel-free-window`, `mock.cancel-fee-percent`) |
 
 멱등 규칙: 2xx·4xx 응답은 저장해서 재생하고, 5xx·타임아웃은 저장하지 않아 같은 키로 재시도할 수 있다. 같은 키를 다른 요청 본문에 쓰면 422다.
 

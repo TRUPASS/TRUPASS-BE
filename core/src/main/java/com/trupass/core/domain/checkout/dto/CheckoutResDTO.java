@@ -53,7 +53,8 @@ public final class CheckoutResDTO {
       Long checkoutId,
       @Schema(
               description =
-                  "DRAFT | IN_PROGRESS | COMPENSATING | COMPLETED | COMPENSATED | NEEDS_MANUAL_REVIEW. 앞의 셋이면 다시 읽는다")
+                  "DRAFT | IN_PROGRESS | COMPENSATING | CANCELLING | COMPLETED | COMPENSATED | CANCELLED | "
+                      + "NEEDS_MANUAL_REVIEW. IN_PROGRESS · COMPENSATING · CANCELLING 이면 다시 읽는다")
           String status,
       long totalAmount,
       String currency,
@@ -61,7 +62,39 @@ public final class CheckoutResDTO {
       List<CheckoutProgressStep> steps,
       Instant createdAt,
       @Schema(nullable = true) @Nullable Instant approvedAt,
-      @Schema(nullable = true) @Nullable Instant finishedAt) {}
+      @Schema(nullable = true) @Nullable Instant finishedAt,
+      @Schema(description = "마지막 예약 취소 요청. 취소를 요청한 적이 없으면 null", nullable = true)
+          @Nullable CheckoutCancellation cancellation) {}
+
+  @Schema(description = "예약 취소 요청의 진행과 결과")
+  public record CheckoutCancellation(
+      Instant requestedAt,
+      @Schema(description = "요청할 때 확인한 환불 금액") long agreedRefundAmount,
+      @Schema(description = "실제로 돌려준 금액. 아직이면 null", nullable = true) @Nullable Long refundedAmount,
+      @Schema(description = "취소가 끝난 시각. CANCELLED가 아니면 null", nullable = true)
+          @Nullable Instant cancelledAt,
+      @Schema(
+              description =
+                  "취소하지 못한 까닭. status가 COMPLETED면 판매자가 거절해 예약이 그대로 남은 것이고, NEEDS_MANUAL_REVIEW면 운영자가 확인한다",
+              nullable = true)
+          @Nullable String errorCode) {}
+
+  @Schema(description = "지금 취소하면 돌려받을 금액. 취소 확인 화면에 보여 준다")
+  public record CheckoutCancellationQuote(
+      Long checkoutId,
+      @Schema(description = "결제한 금액") long totalAmount,
+      @Schema(description = "돌려받을 금액. 취소를 요청할 때 그대로 보낸다") long refundAmount,
+      @Schema(description = "판매자 취소 수수료 합계") long feeAmount,
+      String currency,
+      List<CheckoutCancellationItem> items) {}
+
+  @Schema(description = "항목별 환불 예상")
+  public record CheckoutCancellationItem(
+      OfferCategory category,
+      String title,
+      @Schema(description = "결제한 금액") long amount,
+      long refundAmount,
+      @Schema(description = "판매자 취소 수수료") long feeAmount) {}
 
   @Schema(description = "진행 단계 하나")
   public record CheckoutProgressStep(

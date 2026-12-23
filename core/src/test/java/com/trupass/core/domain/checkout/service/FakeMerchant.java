@@ -30,6 +30,7 @@ final class FakeMerchant implements MerchantClient {
     HOLD,
     PAY,
     CONFIRM,
+    CANCEL_QUOTE,
     CANCEL,
     RELEASE
   }
@@ -227,6 +228,25 @@ final class FakeMerchant implements MerchantClient {
           bookingHolds.put(bookingId, holdId);
           return new MerchantClientResDTO.Booking(bookingId, holdId, merchantId, Instant.now());
         });
+  }
+
+  /** 취소 견적. 부작용이 없어 멱등키가 없고, 심은 실패만 한 번씩 던진다. */
+  @Override
+  public MerchantClientResDTO.CancellationQuote quoteCancellation(
+      String merchantId, String bookingId) {
+    calls.add(Op.CANCEL_QUOTE + " " + merchantId);
+    Deque<Planned> queue = plans.get(Op.CANCEL_QUOTE + " " + merchantId);
+    Planned planned = queue == null ? null : queue.poll();
+    if (planned != null) {
+      throw new GeneralException(planned.code());
+    }
+    String holdId = bookingHolds.get(bookingId);
+    if (holdId == null) {
+      throw new GeneralException(MerchantErrorCode.REJECTED);
+    }
+    HoldState hold = requireHold(holdId);
+    return new MerchantClientResDTO.CancellationQuote(
+        bookingId, Money.krw(hold.amount() - refundFees.getOrDefault(merchantId, 0L)));
   }
 
   @Override

@@ -1,6 +1,7 @@
 package com.trupass.mockmerchant;
 
 import com.trupass.mockmerchant.model.BookingResponse;
+import com.trupass.mockmerchant.model.CancellationQuoteResponse;
 import com.trupass.mockmerchant.model.CreateHoldRequest;
 import com.trupass.mockmerchant.model.CreateQuoteRequest;
 import com.trupass.mockmerchant.model.HoldResponse;
@@ -69,6 +70,11 @@ public class MerchantController {
   @ResponseStatus(HttpStatus.CREATED)
   public BookingResponse confirm(@PathVariable String holdId) {
     return store.confirm(holdId);
+  }
+
+  @GetMapping("/bookings/{bookingId}/cancellation")
+  public CancellationQuoteResponse quoteCancellation(@PathVariable String bookingId) {
+    return store.quoteCancellation(bookingId);
   }
 
   @PostMapping("/bookings/{bookingId}/cancel")

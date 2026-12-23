@@ -24,6 +24,18 @@ class ConfirmationMailTest {
   }
 
   @Test
+  void 취소한_여행이면_취소됐다고_쓰고_환불_금액과_수수료를_적는다() {
+    ConfirmationMail.Text mail =
+        new ConfirmationMail(TripDocumentWriterTest.properties(false, ""))
+            .write(TripDocumentWriterTest.cancelled());
+
+    assertThat(mail.subject()).isEqualTo("[Trupass] 도쿄 3박 4일 예약이 취소됐습니다");
+    assertThat(mail.plain())
+        .contains("환불 금액: 470,000원", "취소 수수료: 30,000원", "영수증을 PDF로 첨부했습니다")
+        .doesNotContain("확정");
+  }
+
+  @Test
   void 숙소_이름은_HTML로_해석되지_않게_바꾼다() {
     ConfirmationMail.Text mail =
         new ConfirmationMail(TripDocumentWriterTest.properties(true, ""))

@@ -24,7 +24,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,7 +81,6 @@ public class CheckoutService {
   private final MandateAuthorizationService mandateAuthorizationService;
   private final StepUpService stepUpService;
   private final Clock clock;
-  private final SimpleAsyncTaskExecutor executor;
 
   public CheckoutService(
       CheckoutStore store,
@@ -97,8 +95,6 @@ public class CheckoutService {
     this.mandateAuthorizationService = mandateAuthorizationService;
     this.stepUpService = stepUpService;
     this.clock = clock;
-    this.executor = new SimpleAsyncTaskExecutor("checkout-");
-    this.executor.setVirtualThreads(true);
   }
 
   /**
@@ -127,7 +123,7 @@ public class CheckoutService {
       throw e;
     }
     Long checkoutId = created.checkout().getId();
-    executor.execute(() -> runner.run(checkoutId));
+    runner.runInBackground(checkoutId);
     log.info("checkout started: checkout={} items={}", checkoutId, created.items().size());
     return view(created);
   }
@@ -186,7 +182,7 @@ public class CheckoutService {
       }
       throw e;
     }
-    executor.execute(() -> runner.run(checkoutId));
+    runner.runInBackground(checkoutId);
     log.info("checkout approved: checkout={} total={}", checkoutId, checkout.getTotalAmount());
     return progress(approved);
   }
@@ -239,7 +235,19 @@ public class CheckoutService {
             .toList(),
         checkout.getCreatedAt(),
         checkout.getApprovedAt(),
-        checkout.getFinishedAt());
+        checkout.getFinishedAt(),
+        cancellation(checkout));
+  }
+
+  private static CheckoutResDTO.@Nullable CheckoutCancellation cancellation(Checkout checkout) {
+    return checkout.getCancelRequestedAt() == null
+        ? null
+        : new CheckoutResDTO.CheckoutCancellation(
+            checkout.getCancelRequestedAt(),
+            checkout.getCancelAgreedRefund(),
+            checkout.getRefundedAmount(),
+            checkout.getCancelledAt(),
+            checkout.getCancelError());
   }
 
   /** 내 주문의 진행 상태. 남의 주문이면 없는 주문과 같이 {@code CHECKOUT404_1}. */

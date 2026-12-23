@@ -14,7 +14,8 @@ public final class TripResDTO {
   @Schema(description = "내 여행")
   public record MyTrips(
       @Schema(description = "다가오는 여행과 여행 중인 여행. 출발이 빠른 순") List<TripSummary> upcoming,
-      @Schema(description = "지난 여행. 최근에 다녀온 순") List<TripSummary> past) {}
+      @Schema(description = "지난 여행. 최근에 다녀온 순") List<TripSummary> past,
+      @Schema(description = "취소한 여행(status = CANCELLED). 최근에 취소한 순") List<TripSummary> cancelled) {}
 
   /** 여행이 언제인가(한국 날짜 기준). */
   public enum TripPhase {
@@ -27,8 +28,12 @@ public final class TripResDTO {
   public enum TripStatus {
     /** 예약 확정 */
     CONFIRMED,
-    /** 예약은 남아 있지만 결제가 결제사에서 취소돼 운영자가 확인 중 */
-    UNDER_REVIEW
+    /** 결제가 결제사에서 취소됐거나 예약 취소를 끝내지 못해 운영자가 확인 중 */
+    UNDER_REVIEW,
+    /** 취소하는 중 */
+    CANCELLING,
+    /** 취소했고 환불까지 끝남 */
+    CANCELLED
   }
 
   @Schema(description = "여행 한 건 요약")
@@ -57,7 +62,17 @@ public final class TripResDTO {
       TripStay stay,
       @Schema(description = "날짜별 일정. 날짜 순") List<TripDay> schedule,
       TripPlaces places,
-      TripPayment payment) {}
+      TripPayment payment,
+      @Schema(description = "지금 취소할 수 있는지. true면 GET /checkouts/{tripId}/cancellation 으로 환불 금액을 본다")
+          boolean cancellable,
+      @Schema(description = "취소한 여행의 환불. 취소가 끝나지 않았으면 null", nullable = true)
+          @Nullable TripCancellation cancellation) {}
+
+  @Schema(description = "취소와 환불")
+  public record TripCancellation(
+      @Schema(description = "취소가 끝난 시각") Instant cancelledAt,
+      @Schema(description = "카드로 돌려준 금액") long refundedAmount,
+      @Schema(description = "판매자 취소 수수료") long feeAmount) {}
 
   @Schema(description = "항공. 시각은 공항 현지 시각이다")
   public record TripFlight(

@@ -43,7 +43,13 @@ public interface MerchantClient {
   MerchantClientResDTO.Booking confirm(
       String merchantId, String holdId, IdempotencyKey idempotencyKey);
 
-  /** 확정된 예약을 취소한다(CONFIRM/PAY 되돌리기). 판매자 환불 금액이 있으면 함께 돌려준다. */
+  /**
+   * 확정된 예약을 지금 취소하면 돌려받을 금액을 묻는다. 예약은 그대로다. 취소할 수 없는 예약이면 REJECTED로 실패한다. 실제로 돌려받은 금액은 {@link
+   * #cancel}의 응답을 따른다(그사이 수수료가 바뀔 수 있다).
+   */
+  MerchantClientResDTO.CancellationQuote quoteCancellation(String merchantId, String bookingId);
+
+  /** 확정된 예약을 취소한다(CONFIRM/PAY 되돌리기, 사용자의 예약 취소). 판매자 환불 금액이 있으면 함께 돌려준다. */
   MerchantClientResDTO.Cancellation cancel(
       String merchantId, String bookingId, IdempotencyKey idempotencyKey);
 }

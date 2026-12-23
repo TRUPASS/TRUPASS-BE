@@ -228,6 +228,98 @@ class CheckoutApiFlowTest {
     return mockMvc.perform(get("/trips/" + tripId).header("Authorization", session.bearer()));
   }
 
+  // ---------------------------------------------------------------- 예약 취소
+
+  @Test
+  void 환불_금액을_확인하고_패스키로_재확인하면_취소하고_환불한다() throws Exception {
+    mandate(1_000_000, 900_000, true, true, "AUTO_WITHIN_LIMIT");
+    stepUp.seedPasskey(session.userId());
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    long checkoutId = checkoutId(createDraft(travelers, true));
+    long second = checkoutId(createDraft(travelers, true));
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitEnd(checkoutId);
+    merchant.refundFee("A", 30_000);
+
+    cancellationQuote(checkoutId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.totalAmount").value(500_000))
+        .andExpect(jsonPath("$.result.refundAmount").value(470_000))
+        .andExpect(jsonPath("$.result.feeAmount").value(30_000))
+        .andExpect(jsonPath("$.result.items[0].category").value("FLIGHT"))
+        .andExpect(jsonPath("$.result.items[0].feeAmount").value(30_000))
+        .andExpect(jsonPath("$.result.items[1].refundAmount").value(200_000));
+
+    cancel(checkoutId, 470_000, null)
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PASSKEY403_2"));
+    String token =
+        stepUp.tokenFor(session, StepUpAction.BOOKING_CANCEL, String.valueOf(checkoutId));
+    cancel(checkoutId, 470_001, token)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_8"));
+    cancel(checkoutId, 470_000, token)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("CANCELLING"))
+        .andExpect(jsonPath("$.result.cancellation.agreedRefundAmount").value(470_000));
+
+    String done = awaitEnd(checkoutId);
+    assertThat((String) JsonPath.read(done, "$.result.status")).isEqualTo("CANCELLED");
+    assertThat((Integer) JsonPath.read(done, "$.result.cancellation.refundedAmount"))
+        .isEqualTo(470_000);
+    trip(checkoutId)
+        .andExpect(jsonPath("$.result.summary.status").value("CANCELLED"))
+        .andExpect(jsonPath("$.result.payment.paidAt").value("2026-12-01T00:00:00Z"))
+        .andExpect(jsonPath("$.result.cancellation.feeAmount").value(30_000));
+    cancellationQuote(checkoutId)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_1"));
+    // 월 한도 90만 원에서 취소한 주문은 수수료 3만 원만 센다.
+    approve(second, null).andExpect(status().isOk());
+    awaitEnd(second);
+  }
+
+  @Test
+  void 완료되지_않았거나_남의_주문이거나_금액이_없으면_취소하지_못한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+
+    cancellationQuote(checkoutId)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CHECKOUT409_1"));
+    mockMvc
+        .perform(
+            post("/checkouts/" + checkoutId + "/cancellation")
+                .header("Authorization", session.bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON400_1"));
+    session = stepUp.verifiedLogin("checkout-api-other-" + UUID.randomUUID());
+    cancellationQuote(checkoutId)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("CHECKOUT404_1"));
+  }
+
+  private ResultActions cancellationQuote(long checkoutId) throws Exception {
+    return mockMvc.perform(
+        get("/checkouts/" + checkoutId + "/cancellation")
+            .header("Authorization", session.bearer()));
+  }
+
+  private ResultActions cancel(long checkoutId, long refundAmount, String stepUpToken)
+      throws Exception {
+    var request =
+        post("/checkouts/" + checkoutId + "/cancellation")
+            .header("Authorization", session.bearer())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"refundAmount\":" + refundAmount + "}");
+    if (stepUpToken != null) {
+      request.header(StepUpTestSupport.HEADER, stepUpToken);
+    }
+    return mockMvc.perform(request);
+  }
+
   // ---------------------------------------------------------------- 승인 방식 · 재확인
 
   @Test
@@ -521,7 +613,7 @@ class CheckoutApiFlowTest {
               .getResponse()
               .getContentAsString();
       String status = JsonPath.read(body, "$.result.status");
-      if (!status.equals("IN_PROGRESS") && !status.equals("COMPENSATING")) {
+      if (!List.of("IN_PROGRESS", "COMPENSATING", "CANCELLING").contains(status)) {
         return body;
       }
       Thread.sleep(50);

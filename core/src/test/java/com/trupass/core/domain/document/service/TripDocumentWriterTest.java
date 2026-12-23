@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 
 import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.CheckoutTrip;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedDetail;
 import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedItem;
 import com.trupass.core.domain.checkout.service.CheckoutTripService.BookedTraveler;
@@ -43,6 +44,17 @@ class TripDocumentWriterTest {
         .contains("목업카드 **** 1234")
         .contains("300,000원", "200,000원", "500,000원")
         .doesNotContain("HONG");
+  }
+
+  @Test
+  void 취소한_여행의_영수증에는_수수료와_환불_금액을_적는다() throws Exception {
+    String text = text(writer.write(cancelled(), TRAVELERS, only("RECEIPT")));
+
+    assertThat(text)
+        .contains("합계", "500,000원")
+        .contains("취소 · 환불", "2026년 12월 3일 (목) 10:00 (한국 시간)")
+        .contains("항공 수수료", "30,000원", "숙소 수수료", "0원")
+        .contains("환불 금액", "470,000원", "남은 결제");
   }
 
   @Test
@@ -164,9 +176,25 @@ class TripDocumentWriterTest {
     return new BookedDetail(
         new BookedTrip(checkout, trip),
         List.of(
-            new BookedItem(OfferCategory.FLIGHT, "대한항공 KE703 · KE704 (2명)", 300_000, "7K2M9Q"),
-            new BookedItem(OfferCategory.STAY, "신주쿠 호텔 3박", 200_000, "2093115512")),
+            new BookedItem(
+                OfferCategory.FLIGHT, "대한항공 KE703 · KE704 (2명)", 300_000, "7K2M9Q", null),
+            new BookedItem(OfferCategory.STAY, "신주쿠 호텔 3박", 200_000, "2093115512", null)),
         Instant.parse("2026-11-30T15:00:05Z"));
+  }
+
+  /** 항공 수수료 3만 원을 떼고 취소한 여행. */
+  static BookedDetail cancelled() {
+    BookedDetail detail = detail("신주쿠 호텔", null, true);
+    Checkout checkout = detail.booked().checkout();
+    given(checkout.getStatus()).willReturn(CheckoutStatus.CANCELLED);
+    given(checkout.getRefundedAmount()).willReturn(470_000L);
+    given(checkout.getCancelledAt()).willReturn(Instant.parse("2026-12-03T01:00:00Z"));
+    return new BookedDetail(
+        detail.booked(),
+        List.of(
+            new BookedItem(OfferCategory.FLIGHT, "항공", 300_000, "7K2M9Q", 270_000L),
+            new BookedItem(OfferCategory.STAY, "숙소", 200_000, "2093115512", 200_000L)),
+        detail.paidAt());
   }
 
   private static CheckoutTrip.Leg leg(

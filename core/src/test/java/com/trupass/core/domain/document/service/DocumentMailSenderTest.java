@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import com.trupass.core.domain.checkout.service.CheckoutTripService;
 import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientResDTO;
+import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.code.GeneralErrorCode;
 import java.util.List;
@@ -19,9 +20,9 @@ import org.springframework.dao.DataAccessResourceFailureException;
 
 class DocumentMailSenderTest {
   private static final DocumentMailStore.Claim FIRST =
-      new DocumentMailStore.Claim(1L, 417L, 10L, 1);
+      new DocumentMailStore.Claim(1L, 417L, 10L, MailReason.CONFIRMED, 1);
   private static final DocumentMailStore.Claim SECOND =
-      new DocumentMailStore.Claim(2L, 418L, 20L, 1);
+      new DocumentMailStore.Claim(2L, 418L, 20L, MailReason.CONFIRMED, 1);
   private static final MailClientResDTO.Accepted ACCEPTED =
       new MailClientResDTO.Accepted("m-1", true);
 

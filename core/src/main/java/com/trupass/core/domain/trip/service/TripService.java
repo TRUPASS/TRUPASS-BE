@@ -45,11 +45,12 @@ public class TripService {
     this.clock = clock;
   }
 
-  /** 내 여행 목록. 여행 중인 여행은 다가오는 여행에 넣는다. */
+  /** 내 여행 목록. 여행 중인 여행은 다가오는 여행에 넣는다. 취소한 여행은 날짜와 상관없이 따로 준다. */
   public TripResDTO.MyTrips list(Long userId) {
     LocalDate today = today();
+    List<BookedTrip> booked = checkoutTripService.booked(userId);
     List<TripSummary> trips =
-        checkoutTripService.booked(userId).stream().map(b -> summary(b, today)).toList();
+        booked.stream().filter(b -> !b.cancelled()).map(b -> summary(b, today)).toList();
     return new TripResDTO.MyTrips(
         trips.stream()
             .filter(t -> t.phase() != TripPhase.PAST)
@@ -61,6 +62,12 @@ public class TripService {
                 Comparator.comparing(TripSummary::endDate)
                     .thenComparing(TripSummary::tripId)
                     .reversed())
+            .toList(),
+        booked.stream()
+            .filter(BookedTrip::cancelled)
+            .sorted(
+                Comparator.comparing((BookedTrip b) -> b.checkout().getCancelledAt()).reversed())
+            .map(b -> summary(b, today))
             .toList());
   }
 
@@ -115,7 +122,18 @@ public class TripService {
                 .toList(),
             trip.getCardCompany(),
             trip.getCardLast4(),
-            detail.paidAt()));
+            detail.paidAt()),
+        detail.booked().cancellableOn(today()),
+        cancellation(checkout));
+  }
+
+  private static TripResDTO.@Nullable TripCancellation cancellation(Checkout checkout) {
+    return checkout.getCancelledAt() == null
+        ? null
+        : new TripResDTO.TripCancellation(
+            checkout.getCancelledAt(),
+            checkout.getRefundedAmount(),
+            checkout.getTotalAmount() - checkout.getRefundedAmount());
   }
 
   private LocalDate today() {
@@ -133,7 +151,7 @@ public class TripService {
         checkout.getId(),
         checkout.orderNo(),
         trip.title(),
-        booked.underReview() ? TripStatus.UNDER_REVIEW : TripStatus.CONFIRMED,
+        status(booked),
         phase,
         Math.max(0, ChronoUnit.DAYS.between(today, trip.getStartDate())),
         trip.getDestinationName(),
@@ -145,6 +163,14 @@ public class TripService {
         trip.getStay().hotelName(),
         checkout.getTotalAmount(),
         checkout.getCurrency());
+  }
+
+  private static TripStatus status(BookedTrip booked) {
+    return booked.underReview()
+        ? TripStatus.UNDER_REVIEW
+        : booked.cancelling()
+            ? TripStatus.CANCELLING
+            : booked.cancelled() ? TripStatus.CANCELLED : TripStatus.CONFIRMED;
   }
 
   private static @Nullable String bookingNo(BookedDetail detail, OfferCategory category) {

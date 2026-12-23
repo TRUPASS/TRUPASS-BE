@@ -164,6 +164,21 @@ public class MockMerchantClient implements MerchantClient {
   }
 
   @Override
+  public MerchantClientResDTO.CancellationQuote quoteCancellation(
+      String merchantId, String bookingId) {
+    CancellationQuoteDto quote =
+        call(() ->
+            restClient
+                .get()
+                .uri("/bookings/{bookingId}/cancellation", bookingId)
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .body(CancellationQuoteDto.class));
+    return new MerchantClientResDTO.CancellationQuote(
+        quote.bookingId(), new Money(quote.refundAmount(), quote.currency()));
+  }
+
+  @Override
   public MerchantClientResDTO.Cancellation cancel(
       String merchantId, String bookingId, IdempotencyKey idempotencyKey) {
     BookingDto booking =
@@ -175,7 +190,11 @@ public class MockMerchantClient implements MerchantClient {
                 .retrieve()
                 .body(BookingDto.class));
     return new MerchantClientResDTO.Cancellation(
-        booking.bookingId(), new Money(booking.amount(), booking.currency()), booking.updatedAt());
+        booking.bookingId(),
+        booking.refundAmount() == null
+            ? null
+            : new Money(booking.refundAmount(), booking.currency()),
+        booking.updatedAt());
   }
 
   private <T> T call(Supplier<T> request) {
@@ -283,8 +302,12 @@ public class MockMerchantClient implements MerchantClient {
       String merchantId,
       String status,
       long amount,
+      Long refundAmount,
       String currency,
       Instant updatedAt) {}
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  record CancellationQuoteDto(String bookingId, long refundAmount, String currency) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
   record ErrorDto(String code, String message) {}

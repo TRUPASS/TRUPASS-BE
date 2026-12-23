@@ -27,6 +27,17 @@ public enum CheckoutErrorCode implements BaseErrorCode {
   PAYMENT_CANCELLED_OUTSIDE(HttpStatus.CONFLICT, "CHECKOUT409_6", "결제가 결제사에서 취소돼 운영자가 확인하고 있습니다."),
   /** 초안을 만든 뒤 결제 권한이 바뀌었다(폐기하고 새로 등록). 새 권한으로 주문을 다시 만든다. */
   MANDATE_CHANGED(HttpStatus.CONFLICT, "CHECKOUT409_5", "결제 권한이 바뀌었습니다. 주문을 다시 만들어 주세요."),
+  /** 출발일(한국 날짜)이 됐다. 그 뒤로는 항공사 · 숙소가 직접 처리한다. */
+  CANCEL_DEADLINE_PASSED(
+      HttpStatus.CONFLICT, "CHECKOUT409_7", "출발일부터는 취소할 수 없습니다. 항공사와 숙소에 직접 문의해 주세요."),
+  /** 사용자가 확인한 환불 금액보다 지금 돌려받을 금액이 적다. 새 금액을 보여 주고 다시 확인받는다. */
+  REFUND_CHANGED(HttpStatus.CONFLICT, "CHECKOUT409_8", "환불 금액이 바뀌었습니다. 새 금액을 확인해 주세요."),
+  /** 결제한 결제사가 지금 설정과 달라 환불할 수 없다. */
+  REFUND_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE, "CHECKOUT503_2", "지금은 결제를 환불할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+  /** 취소를 끝내지 못했거나 확인한 금액보다 적게 돌려받았다. 응답이 아니라 주문의 실패 코드로 남는다. */
+  CANCEL_INCOMPLETE(
+      HttpStatus.INTERNAL_SERVER_ERROR, "CHECKOUT500_3", "예약 취소를 끝내지 못해 운영자가 확인하고 있습니다."),
   PAYMENT_CANCEL_UNSUPPORTED(
       HttpStatus.SERVICE_UNAVAILABLE,
       "CHECKOUT503_1",

@@ -44,6 +44,9 @@ public final class MerchantClientResDTO {
 
   public record Booking(String bookingId, String holdId, String merchantId, Instant confirmedAt) {}
 
+  /** 지금 취소하면 돌려받을 금액. 수수료는 예약 금액에서 이것을 뺀 값이다. */
+  public record CancellationQuote(String bookingId, Money refundAmount) {}
+
   /**
    * 예약 취소 결과.
    *
