@@ -554,6 +554,7 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
    - 판매자 견적(`MerchantClient.quote`, 멱등키 `{publicId}:{판매자}:QUOTE`)으로 금액을 확정한다. 견적이 검색 금액과 달라도 초안을 만들고 `priceChanged`와 항목별 `amount`(견적) · `searchedAmount`(검색)로 알린다. 사용자는 바뀐 금액을 보고 승인한다.
    - 결제 권한(`MandateAuthorizationService.authorize`)이 허락해야 한다: 유효한 권한(`MANDATE404_2`), 허용 항목(`MANDATE422_1`), 원화(`MANDATE422_4`), 1회 한도(`MANDATE422_2`), 월 한도(`MANDATE422_3`, 이번 달 한국 시간으로 승인한 주문 금액 합 + 이 주문). 견적 전에 검색 금액으로 한 번, 견적 뒤 견적 금액으로 한 번 본다. 결제 카드는 결제 권한에 연결된 카드다.
    - 승인 기한(`expiresAt`)은 가장 이른 견적 만료와 `trupass.checkout.draft-ttl`(10분) 중 이른 쪽이다.
+   - 승인하지 않은 초안은 기한이 지나고 `trupass.checkout.draft-retention`(24시간) 뒤에 `CheckoutDraftCleaner`가 지운다(1시간마다). 초안에 복사한 여권번호 · 생년월일을 남겨 두지 않기 위해서다. 지운 초안은 `CHECKOUT404_1`이다.
 2. `POST /checkouts/{id}/approve` → `CheckoutService.approve`: 초안을 승인하고(DRAFT → IN_PROGRESS) 엔진을 뒤에서 시작한다.
    - 결제 권한을 다시 본다(그사이 폐기 · 한도 사용). 초안을 만든 권한 · 카드가 아니면 `CHECKOUT409_5`.
    - 승인 방식이 결제마다 패스키(`PASSKEY_EVERY_PAYMENT`)면 재확인 토큰(`CHECKOUT_APPROVE`, 대상 = 주문 ID)을 확인한다. 한도 안 자동(`AUTO_WITHIN_LIMIT`)이면 받지 않는다. 토큰은 Redis라 트랜잭션 밖에서 먼저 확인한다.

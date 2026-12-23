@@ -850,6 +850,16 @@ class CheckoutStore {
     return checkoutRepository.findResumable(RUNNING, now, paymentChargeService.provider());
   }
 
+  /**
+   * 승인 기한이 {@code before}보다 앞선 초안을 많아야 {@code limit}개 지운다. 항목 · 단계 · 여행자 · 여행도 함께 지워진다.
+   *
+   * @return 지운 초안 수
+   */
+  @Transactional
+  int purgeDrafts(Instant before, int limit) {
+    return checkoutRepository.deleteExpiredDrafts(before, limit);
+  }
+
   /** 진행 중인데 지금 설정한 결제사가 아니라 이어 갈 수 없는 주문 수. */
   @Transactional(readOnly = true)
   long runningOnOtherProvider() {
