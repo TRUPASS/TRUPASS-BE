@@ -24,10 +24,18 @@ dependencies = [
 [tool.uv.sources]
 ap2 = { git = "https://github.com/google-agentic-commerce/AP2.git", rev = "e1ea56db72a6385bce3e5c1112b3a56ce60acb43" }
 
+[tool.uv]
+# AP2 SDK(e1ea56d)가 알려진 취약점이 있는 버전을 정확히 고정하고 있어, 고쳐진 버전으로 덮어쓴다.
+# AP2 커밋을 올릴 때 그쪽 고정이 풀렸는지 보고, 풀렸으면 지운다.
+override-dependencies = [
+    "cryptography==51.0.1",
+    "jwcrypto==1.6.4",
+    "pytest==9.0.3",
+]
+
 [dependency-groups]
 dev = [
-    # AP2 SDK가 pytest==9.0.2를 런타임 의존성으로 고정하고 있어 그 버전을 따른다.
-    "pytest==9.0.2",
+    "pytest==9.0.3",
     "ruff==0.17.4",
     "mypy==2.4.1",
 ]
