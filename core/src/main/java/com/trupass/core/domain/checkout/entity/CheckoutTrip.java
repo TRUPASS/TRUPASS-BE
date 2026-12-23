@@ -223,6 +223,10 @@ public class CheckoutTrip implements Persistable<Long> {
     return stay;
   }
 
+  public Long getCheckoutId() {
+    return checkoutId;
+  }
+
   public String getCardCompany() {
     return cardCompany;
   }

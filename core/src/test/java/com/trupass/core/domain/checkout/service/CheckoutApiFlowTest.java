@@ -271,6 +271,18 @@ class CheckoutApiFlowTest {
         .andExpect(jsonPath("$.result.summary.status").value("CANCELLED"))
         .andExpect(jsonPath("$.result.payment.paidAt").value("2026-12-01T00:00:00Z"))
         .andExpect(jsonPath("$.result.cancellation.feeAmount").value(30_000));
+    mockMvc
+        .perform(get("/payments").header("Authorization", session.bearer()))
+        .andExpect(jsonPath("$.result.items.length()").value(1))
+        .andExpect(jsonPath("$.result.items[0].status").value("PARTIALLY_REFUNDED"))
+        .andExpect(jsonPath("$.result.items[0].amount").value(500_000))
+        .andExpect(jsonPath("$.result.items[0].refundedAmount").value(470_000))
+        .andExpect(jsonPath("$.result.items[0].paidAt").value("2026-12-01T00:00:00Z"));
+    mockMvc
+        .perform(get("/notifications").header("Authorization", session.bearer()))
+        .andExpect(jsonPath("$.result.items.length()").value(2))
+        .andExpect(jsonPath("$.result.items[0].type").value("BOOKING_CANCELLED"))
+        .andExpect(jsonPath("$.result.items[1].type").value("BOOKING_CONFIRMED"));
     cancellationQuote(checkoutId)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CHECKOUT409_1"));

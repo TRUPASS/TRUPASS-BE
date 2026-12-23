@@ -10,6 +10,8 @@ import com.trupass.core.domain.checkout.entity.enums.CheckoutStepStatus;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import com.trupass.core.domain.checkout.event.CheckoutCancelledEvent;
 import com.trupass.core.domain.checkout.event.CheckoutCompletedEvent;
+import com.trupass.core.domain.checkout.event.CheckoutNoticeEvent;
+import com.trupass.core.domain.checkout.event.CheckoutNoticeEvent.Notice;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.checkout.repository.CheckoutItemRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
@@ -395,6 +397,7 @@ class CheckoutStore {
         now);
     if (checkout.getStatus() == CheckoutStatus.COMPLETED) {
       checkout.paymentCancelledOutside(CheckoutErrorCode.PAYMENT_CANCELLED_OUTSIDE.getCode(), now);
+      notice(checkout, Notice.UNDER_REVIEW);
     }
     return Optional.of(checkoutId);
   }
@@ -606,6 +609,13 @@ class CheckoutStore {
       if (status == CheckoutStatus.COMPLETED) {
         events.publishEvent(new CheckoutCompletedEvent(checkout.getId(), checkout.getUserId()));
       }
+      notice(
+          checkout,
+          switch (status) {
+            case COMPLETED -> Notice.CONFIRMED;
+            case COMPENSATED -> Notice.FAILED;
+            default -> Notice.UNDER_REVIEW;
+          });
       return status;
     }
     log.error(
@@ -614,6 +624,7 @@ class CheckoutStore {
         status,
         deposit);
     checkout.finishUnsettled(CheckoutErrorCode.LEDGER_UNSETTLED.getCode(), now);
+    notice(checkout, Notice.UNDER_REVIEW);
     return CheckoutStatus.NEEDS_MANUAL_REVIEW;
   }
 
@@ -723,6 +734,7 @@ class CheckoutStore {
             .allMatch(item -> !item.isCancelled() && item.getCancelError() == null);
     if (untouched) {
       checkout.cancellationRejected(errorCode, now);
+      notice(checkout, Notice.CANCELLATION_REJECTED);
     }
     return untouched;
   }
@@ -780,7 +792,15 @@ class CheckoutStore {
     if (error == null) {
       events.publishEvent(new CheckoutCancelledEvent(checkout.getId(), checkout.getUserId()));
     }
+    notice(checkout, error == null ? Notice.CANCELLED : Notice.UNDER_REVIEW);
     return checkout.getStatus();
+  }
+
+  /** 사용자에게 알릴 결과를 같은 트랜잭션에서 알린다. */
+  private void notice(Checkout checkout, Notice notice) {
+    events.publishEvent(
+        new CheckoutNoticeEvent(
+            checkout.getId(), checkout.getUserId(), checkout.getOrderName(), notice));
   }
 
   private CheckoutItem itemOf(Lease lease, Long itemId) {

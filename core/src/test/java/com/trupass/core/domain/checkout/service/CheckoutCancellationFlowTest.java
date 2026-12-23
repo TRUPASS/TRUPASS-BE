@@ -184,6 +184,7 @@ class CheckoutCancellationFlowTest {
     assertThat(merchant.holdStatus("B")).isEqualTo("CONFIRMED");
     verify(paymentClient, never()).cancel(any());
     assertThat(cancelledMails()).isZero();
+    assertThat(notices()).containsExactly("BOOKING_CONFIRMED", "CANCELLATION_REJECTED");
 
     // 다시 요청하면 새 멱등키라 저장된 거절을 다시 받지 않는다.
     Checkout done = cancel(150_000);
@@ -204,6 +205,7 @@ class CheckoutCancellationFlowTest {
     assertThat(capturedRefund().cancelAmount()).isEqualTo(Money.krw(100_000));
     assertThat(ledgerService.customerDeposit(checkoutId)).isZero();
     assertThat(cancelledMails()).isZero();
+    assertThat(notices()).containsExactly("BOOKING_CONFIRMED", "BOOKING_UNDER_REVIEW");
   }
 
   @Test
@@ -406,6 +408,13 @@ class CheckoutCancellationFlowTest {
             PaymentStatusChangedEvent.Status.CANCELLED,
             Money.krw(150_000),
             clock.instant()));
+  }
+
+  private List<String> notices() {
+    return jdbc.queryForList(
+        "SELECT notification_type FROM notifications WHERE checkout_id = ? ORDER BY id",
+        String.class,
+        checkoutId);
   }
 
   private int cancelledMails() {

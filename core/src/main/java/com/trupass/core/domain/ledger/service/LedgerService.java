@@ -7,6 +7,10 @@ import com.trupass.core.domain.ledger.repository.LedgerEntryRepository;
 import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -57,5 +61,36 @@ public class LedgerService {
   @Transactional(readOnly = true)
   public long customerRefunded(Long checkoutId) {
     return repository.sumByType(checkoutId, LedgerEntryType.CUSTOMER_REFUND);
+  }
+
+  /**
+   * 그 주문으로 사용자가 낸 돈과 돌려받은 돈.
+   *
+   * @param paidAt 결제한 시각. 결제가 없으면 null
+   * @param refundedAt 마지막으로 돌려준 시각. 없으면 null
+   */
+  public record CustomerTotals(
+      long paid, @Nullable Instant paidAt, long refunded, @Nullable Instant refundedAt) {}
+
+  /** 주문마다 사용자가 낸 돈과 돌려받은 돈. 원장에 없는 주문은 빠진다. */
+  @Transactional(readOnly = true)
+  public Map<Long, CustomerTotals> customerTotals(Collection<Long> checkoutIds) {
+    if (checkoutIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<Long, CustomerTotals> totals = new HashMap<>();
+    for (LedgerEntryRepository.TypeTotal t :
+        repository.totals(
+            checkoutIds,
+            List.of(LedgerEntryType.CUSTOMER_PAYMENT, LedgerEntryType.CUSTOMER_REFUND))) {
+      CustomerTotals before =
+          totals.getOrDefault(t.checkoutId(), new CustomerTotals(0, null, 0, null));
+      totals.put(
+          t.checkoutId(),
+          t.type() == LedgerEntryType.CUSTOMER_PAYMENT
+              ? new CustomerTotals(t.amount(), t.lastAt(), before.refunded(), before.refundedAt())
+              : new CustomerTotals(before.paid(), before.paidAt(), t.amount(), t.lastAt()));
+    }
+    return totals;
   }
 }

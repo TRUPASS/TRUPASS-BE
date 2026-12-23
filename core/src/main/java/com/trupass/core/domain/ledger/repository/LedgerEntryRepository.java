@@ -3,6 +3,9 @@ package com.trupass.core.domain.ledger.repository;
 import com.trupass.core.domain.ledger.entity.LedgerEntry;
 import com.trupass.core.domain.ledger.entity.enums.LedgerAccount;
 import com.trupass.core.domain.ledger.entity.enums.LedgerEntryType;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -26,4 +29,15 @@ public interface LedgerEntryRepository extends Repository<LedgerEntry, Long> {
       "select coalesce(sum(e.amount), 0) from LedgerEntry e"
           + " where e.checkoutId = :checkoutId and e.type = :type")
   long sumByType(@Param("checkoutId") Long checkoutId, @Param("type") LedgerEntryType type);
+
+  /** 주문마다 그 종류의 합과 마지막 시각. */
+  record TypeTotal(Long checkoutId, LedgerEntryType type, long amount, Instant lastAt) {}
+
+  @Query(
+      "select new com.trupass.core.domain.ledger.repository.LedgerEntryRepository$TypeTotal("
+          + "e.checkoutId, e.type, sum(e.amount), max(e.occurredAt)) from LedgerEntry e"
+          + " where e.checkoutId in :checkoutIds and e.type in :types group by e.checkoutId, e.type")
+  List<TypeTotal> totals(
+      @Param("checkoutIds") Collection<Long> checkoutIds,
+      @Param("types") Collection<LedgerEntryType> types);
 }
