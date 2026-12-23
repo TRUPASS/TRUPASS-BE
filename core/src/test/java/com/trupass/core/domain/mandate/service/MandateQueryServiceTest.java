@@ -29,11 +29,14 @@ class MandateQueryServiceTest {
   private static final LocalDate VALID_UNTIL = LocalDate.parse("2027-11-09");
 
   private final MandateRepository mandateRepository = mock(MandateRepository.class);
+  private final MandateUsage mandateUsage = mock(MandateUsage.class);
 
   @Test
   void 유효한_권한이_있으면_registered가_true이고_권한을_돌려준다() {
     given(mandateRepository.findByUserIdAndStatus(USER_ID, MandateStatus.ACTIVE))
         .willReturn(Optional.of(mandate()));
+    given(mandateUsage.usedThisMonth(USER_ID, Instant.parse("2026-12-01T00:00:00Z")))
+        .willReturn(500_000L);
 
     MandateResDTO.Me me = service(Instant.parse("2026-12-01T00:00:00Z")).me(USER_ID);
 
@@ -57,7 +60,7 @@ class MandateQueryServiceTest {
     assertThat(mandate.status()).isEqualTo(MandateStatus.ACTIVE);
     assertThat(mandate.signedAt()).isEqualTo(SIGNED_AT);
     assertThat(mandate.revokedAt()).isNull();
-    assertThat(mandate.monthlyUsedAmount()).isZero();
+    assertThat(mandate.monthlyUsedAmount()).isEqualTo(500_000L);
   }
 
   @Test
@@ -97,12 +100,14 @@ class MandateQueryServiceTest {
   @Test
   void 권한_증명서는_등록_응답_필드에_서명_원문을_더하고_기기_이름은_null이다() {
     given(mandateRepository.findByIdAndUserId(7L, USER_ID)).willReturn(Optional.of(mandate()));
+    given(mandateUsage.usedThisMonth(USER_ID, Instant.parse("2026-12-01T00:00:00Z")))
+        .willReturn(500_000L);
 
     MandateResDTO.Certificate certificate =
         service(Instant.parse("2026-12-01T00:00:00Z")).certificate(USER_ID, 7L);
 
     MandateResDTO.Mandate mandate =
-        MandateResDTO.Mandate.of(mandate(), LocalDate.parse("2026-12-01"), 0);
+        MandateResDTO.Mandate.of(mandate(), LocalDate.parse("2026-12-01"), 500_000);
     assertThat(certificate)
         .isEqualTo(
             MandateResDTO.Certificate.of(mandate, null, "{\"type\":\"trupass.mandate.v1\"}"));
@@ -151,7 +156,8 @@ class MandateQueryServiceTest {
   }
 
   private MandateQueryService service(Instant now) {
-    return new MandateQueryService(mandateRepository, Clock.fixed(now, ZoneOffset.UTC));
+    return new MandateQueryService(
+        mandateRepository, mandateUsage, Clock.fixed(now, ZoneOffset.UTC));
   }
 
   private static Mandate mandate() {
