@@ -24,10 +24,12 @@ import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,6 +50,9 @@ public class CheckoutDraftService {
   private static final Logger log = LoggerFactory.getLogger(CheckoutDraftService.class);
   private static final int TITLE_MAX = 200;
   private static final int ORDER_NAME_MAX = 100;
+
+  /** 입국할 때 남아 있어야 안전한 여권 유효기간(개월). 나라마다 달라서 모자라도 막지 않고 알리기만 한다. */
+  private static final int PASSPORT_SAFE_MONTHS = 6;
 
   private final SearchQueryService searchQueryService;
   private final TravelerService travelerService;
@@ -91,9 +96,9 @@ public class CheckoutDraftService {
    *
    * @throws GeneralException 조합이 없으면 {@code COMBINATION404_1}(검색 결과 없음 · 남의 검색은 {@code
    *     SEARCH404_*}), 내 여행자가 아니면 {@code TRAVELER404_1}, 여행자 수가 검색 인원과 다르면 {@code CHECKOUT400_2},
-   *     여권 없는 여행자가 있으면 {@code CHECKOUT400_3}, 결제 권한 문제는 {@code MANDATE404_2} · {@code
-   *     MANDATE422_*}, 판매자 오류는 {@code MERCHANT*}, 견적 통화가 다르면 {@code CHECKOUT409_2}, 결제사가 결제 취소를 못
-   *     하면 {@code CHECKOUT503_1}
+   *     여권 없는 여행자가 있으면 {@code CHECKOUT400_3}, 해외 여행이 끝나기 전에 만료되는 여권이 있으면 {@code CHECKOUT400_4}, 결제
+   *     권한 문제는 {@code MANDATE404_2} · {@code MANDATE422_*}, 판매자 오류는 {@code MERCHANT*}, 견적 통화가 다르면
+   *     {@code CHECKOUT409_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
   public CheckoutResDTO.CheckoutDraft create(Long userId, CheckoutReqDTO.CreateCheckout request) {
     if (!paymentChargeService.supportsCancel()) {
@@ -108,6 +113,10 @@ public class CheckoutDraftService {
     }
     if (travelers.stream().anyMatch(t -> !t.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
+    }
+    if (travelers.stream()
+        .anyMatch(t -> passportExpiresBefore(t.passportExpiresOn(), selected.endsOn(), selected))) {
+      throw new GeneralException(CheckoutErrorCode.PASSPORT_EXPIRES_DURING_TRIP);
     }
 
     String currency = combination.currency();
@@ -187,7 +196,13 @@ public class CheckoutDraftService {
         created.checkout().getId(),
         total,
         total != searched);
-    return draft(created, store.travelers(created.checkout().getId()), grant);
+    return draft(created, store.travelers(created.checkout().getId()), selected, grant);
+  }
+
+  /** 여권이 그날 전에 만료되는지(만료일 당일까지 유효하다). 국내 여행은 여권을 쓰지 않아 보지 않는다. */
+  private static boolean passportExpiresBefore(
+      @Nullable LocalDate expiresOn, LocalDate day, SelectedTrip selected) {
+    return !selected.domestic() && expiresOn != null && expiresOn.isBefore(day);
   }
 
   /** 내 여행에 보일 복사본. 견적을 받은 바로 그 조합이다. */
@@ -234,8 +249,11 @@ public class CheckoutDraftService {
   static CheckoutResDTO.CheckoutDraft draft(
       CheckoutStore.Snapshot snapshot,
       List<CheckoutTraveler> travelers,
+      SelectedTrip selected,
       MandateAuthorizationService.Grant grant) {
     var checkout = snapshot.checkout();
+    LocalDate passportSafeUntil =
+        selected.outbound().arrivingAt().toLocalDate().plusMonths(PASSPORT_SAFE_MONTHS);
     List<CheckoutResDTO.CheckoutDraftItem> items =
         snapshot.items().stream().map(CheckoutDraftService::draftItem).toList();
     return new CheckoutResDTO.CheckoutDraft(
@@ -256,7 +274,8 @@ public class CheckoutDraftService {
                     t.getNameKo(),
                     t.getFamilyName(),
                     t.getGivenName(),
-                    t.getPassportNumber() == null ? null : Traveler.mask(t.getPassportNumber())))
+                    t.getPassportNumber() == null ? null : Traveler.mask(t.getPassportNumber()),
+                    passportExpiresBefore(t.getPassportExpiresOn(), passportSafeUntil, selected)))
             .toList());
   }
 

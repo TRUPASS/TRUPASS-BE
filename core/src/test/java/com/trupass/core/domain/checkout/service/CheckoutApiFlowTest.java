@@ -382,6 +382,68 @@ class CheckoutApiFlowTest {
   }
 
   @Test
+  void 여행이_끝나기_전에_만료되는_여권은_거절하고_끝나는_날까지_유효하면_받는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long safe = traveler(true);
+    // 여행은 2026-12-18 ~ 20
+    createDraft(List.of(safe, traveler(LocalDate.of(2026, 12, 19))), true)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("CHECKOUT400_4"));
+    assertThat(merchant.calls()).as("판매자에게 묻기 전에 거절한다").isEmpty();
+
+    createDraft(List.of(safe, traveler(LocalDate.of(2026, 12, 20))), true)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.result.travelers[0].passportExpiresSoon").value(false))
+        .andExpect(jsonPath("$.result.travelers[1].passportExpiresSoon").value(true));
+  }
+
+  @Test
+  void 입국일부터_6개월_안에_만료되는_여권은_막지_않고_알린다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+
+    createDraft(
+            List.of(traveler(LocalDate.of(2027, 6, 17)), traveler(LocalDate.of(2027, 6, 18))), true)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.result.travelers[0].passportExpiresSoon").value(true))
+        .andExpect(jsonPath("$.result.travelers[1].passportExpiresSoon").value(false));
+  }
+
+  @Test
+  void 편도면_체크아웃_날까지_여권이_유효해야_한다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    SelectedTrip roundTrip = selected(combination(1), "NRT");
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(
+            new SelectedTrip(
+                roundTrip.combination(),
+                roundTrip.searchVersionId(),
+                roundTrip.destinationCityCode(),
+                roundTrip.destinationName(),
+                false,
+                roundTrip.outbound(),
+                null,
+                roundTrip.checkIn(),
+                LocalDate.of(2026, 12, 22)));
+
+    createDraft(List.of(traveler(LocalDate.of(2026, 12, 21))), true)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("CHECKOUT400_4"));
+    createDraft(List.of(traveler(LocalDate.of(2026, 12, 22))), true)
+        .andExpect(status().isCreated());
+  }
+
+  @Test
+  void 국내_여행은_여권_만료일을_보지_않는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    given(searchQueryService.selectedTrip(eq(session.userId()), eq(SEARCH_ID), anyInt()))
+        .willReturn(selected(combination(1), "CJU", true));
+
+    createDraft(List.of(traveler(LocalDate.of(2026, 12, 19))), true)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.result.travelers[0].passportExpiresSoon").value(false));
+  }
+
+  @Test
   void 남의_주문은_없는_주문과_같다() throws Exception {
     mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
     long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
@@ -491,6 +553,23 @@ class CheckoutApiFlowTest {
         .travelerId();
   }
 
+  /** 본인이 아닌 여행자. 여권 만료일만 정한다. */
+  private long traveler(LocalDate passportExpiresOn) {
+    return travelerService
+        .create(
+            session.userId(),
+            new TravelerReqDTO.CreateTraveler(
+                false,
+                null,
+                "PARK",
+                "SEOJUN",
+                LocalDate.of(1992, 2, 2),
+                TravelerGender.MALE,
+                "KR",
+                new TravelerReqDTO.TravelerPassport("M11112222", passportExpiresOn, "KR")))
+        .travelerId();
+  }
+
   private long travelerWithoutPassport() {
     return travelerService
         .create(
@@ -540,11 +619,17 @@ class CheckoutApiFlowTest {
   }
 
   private static SelectedTrip selected(SearchResDTO.Combination combination, String arrival) {
+    return selected(combination, arrival, false);
+  }
+
+  private static SelectedTrip selected(
+      SearchResDTO.Combination combination, String arrival, boolean domestic) {
     return new SelectedTrip(
         combination,
         901L,
         "TYO",
         "도쿄",
+        domestic,
         new SearchResDTO.FlightLeg(
             "ICN",
             arrival,

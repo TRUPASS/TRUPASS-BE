@@ -46,7 +46,9 @@ public class CheckoutController {
               + "함께 보여 준다. expiresAt 까지 POST /checkouts/{checkoutId}/approve 로 승인해야 한다. passkeyRequired 가 true 면 "
               + "승인 전에 패스키 재확인(action = CHECKOUT_APPROVE, targetId = checkoutId)을 받는다. 여행자는 검색 인원과 같은 수를 "
               + "중복 없이 보내고, 모두 여권 정보가 있어야 한다. 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 여행자 수가 다르면 "
-              + "CHECKOUT400_2, 여권 없는 여행자가 있으면 CHECKOUT400_3, 내 여행자가 아니면 TRAVELER404_1, 조합이 없으면 "
+              + "CHECKOUT400_2, 여권 없는 여행자가 있으면 CHECKOUT400_3, 해외 여행이 끝나는 날 전에 만료되는 여권이 있으면 "
+              + "CHECKOUT400_4(입국일부터 6개월 안에 만료되면 막지 않고 travelers[].passportExpiresSoon = true 로 알린다), "
+              + "내 여행자가 아니면 TRAVELER404_1, 조합이 없으면 "
               + "COMBINATION404_1, 유효한 결제 권한이 없으면 MANDATE404_2, 허용하지 않은 항목이면 MANDATE422_1, 1회 한도 초과 "
               + "MANDATE422_2, 월 한도 초과 MANDATE422_3, 판매자 오류는 MERCHANT*, 결제사가 결제 취소를 못 하는 설정이면 "
               + "CHECKOUT503_1.")

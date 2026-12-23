@@ -12,6 +12,11 @@ public enum CheckoutErrorCode implements BaseErrorCode {
       HttpStatus.BAD_REQUEST, "CHECKOUT400_2", "여행자 수가 검색한 인원과 다릅니다. 인원만큼 여행자를 골라 주세요."),
   /** 항공권 예약에는 모든 탑승객의 여권 정보가 필요하다. */
   PASSPORT_REQUIRED(HttpStatus.BAD_REQUEST, "CHECKOUT400_3", "항공권을 예약하려면 모든 여행자의 여권 정보가 필요합니다."),
+  /** 해외 여행인데 여행이 끝나는 날 전에 만료되는 여권이 있다. */
+  PASSPORT_EXPIRES_DURING_TRIP(
+      HttpStatus.BAD_REQUEST,
+      "CHECKOUT400_4",
+      "여행이 끝나기 전에 만료되는 여권이 있습니다. 여권을 갱신한 뒤 새 여권 정보를 넣어 주세요."),
   CHECKOUT_NOT_FOUND(HttpStatus.NOT_FOUND, "CHECKOUT404_1", "주문을 찾을 수 없습니다."),
   INVALID_STATUS(HttpStatus.CONFLICT, "CHECKOUT409_1", "현재 주문 상태에서 할 수 없는 요청입니다."),
   AMOUNT_MISMATCH(HttpStatus.CONFLICT, "CHECKOUT409_2", "확정된 금액과 요청 금액이 다릅니다."),

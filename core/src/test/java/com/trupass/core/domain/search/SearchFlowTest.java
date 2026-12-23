@@ -654,10 +654,49 @@ class SearchFlowTest {
     assertThat(trip.checkOut().toString())
         .isEqualTo(offers.read("$.result.flights[0].stays[0].checkOut"));
     assertThat(trip.destinationName()).isEqualTo("오사카");
+    assertThat(trip.domestic()).as("서울 → 오사카").isFalse();
+    assertThat(trip.endsOn()).isEqualTo(trip.inbound().arrivingAt().toLocalDate());
     assertThatThrownBy(() ->
             searchQueryService.selectedTrip(
                 userId(accessToken("sub-search-selected-other")), searchId, 1))
         .isInstanceOf(GeneralException.class);
+  }
+
+  @Test
+  void 출발과_도착이_같은_나라면_국내_여행이다() throws Exception {
+    AgentClientResDTO.Plan base = plan();
+    AgentClientResDTO.Requirements r = base.requirements();
+    given(agentClient.plan(any()))
+        .willReturn(
+            new AgentClientResDTO.Plan(
+                base.promptId(),
+                new AgentClientResDTO.Requirements(
+                    r.origin(),
+                    "제주",
+                    r.departureDate(),
+                    r.returnDate(),
+                    r.travelers(),
+                    r.budgetKrw(),
+                    r.purpose(),
+                    r.coreTravelGoal(),
+                    r.desiredSatisfaction(),
+                    r.minTravelerRating(),
+                    r.accommodationPreferences(),
+                    r.transportPreferences(),
+                    r.departurePeriod(),
+                    r.additionalCities()),
+                base.geminiCalled(),
+                base.promptTokens(),
+                base.outputTokens()));
+    String token = accessToken("sub-search-domestic");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    SelectedTrip trip = searchQueryService.selectedTrip(userId(token), searchId, 1);
+
+    assertThat(trip.destinationCityCode()).isEqualTo("CJU");
+    assertThat(trip.domestic()).isTrue();
   }
 
   @Test
