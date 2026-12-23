@@ -407,6 +407,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 - **1단계:** EC2 한 대 + `infra/docker-compose.prod.yml` + Caddy 자동 TLS(`infra/caddy/Caddyfile`). 이미지는 main 머지 시 `ghcr.io/trupass/trupass-{core,mock-merchant,agent}`로 push된다. FE는 Vercel.
 - 운영 주소: API `https://api.trupass.online`(EC2, Caddy), FE `https://www.trupass.online`(Vercel).
 - main에 머지되면 `docker-publish.yml`이 이미지를 push한 뒤 `deploy` job이 EC2에 SSH로 접속해 `infra/` 파일을 맞추고 `docker compose pull` → `up -d --wait`로 배포한다.
+  - core가 다시 뜨는 40초쯤 동안 조회(GET)는 Caddy가 최대 60초 기다렸다가 보낸다. 결제 승인 같은 쓰기는 바로 502로 끝난다. 사용자가 떠난 뒤에 실행되지 않게 하려는 것이다.
   - repository secrets: `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`(배포 전용 키)
   - 서버에 미리 해 둘 것: `/opt/trupass/.env`(`.env.example`의 운영 키 포함), `docker login ghcr.io`(`read:packages` PAT)
 - **패스키 재확인(#56)을 머지하기 전에:** main에 머지하면 바로 운영에 올라가고 자동 롤백은 없다. 설정이 없어도 서버는 뜨지만 탈퇴 · 결제수단 등록 · 삭제 · 패스키 API가 `PASSKEY503_2`로 닫힌다(로그인 · 검색은 그대로다).
