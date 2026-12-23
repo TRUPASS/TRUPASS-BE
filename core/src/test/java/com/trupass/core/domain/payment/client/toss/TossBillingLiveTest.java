@@ -19,8 +19,8 @@ import org.springframework.web.client.RestClient;
 /**
  * 토스 테스트 상점에 실제로 붙는 수동 테스트. CI에서는 환경 변수가 없어서 건너뛴다. 테스트 키라 돈은 빠지지 않는다.
  *
- * <p>순서: 빌링키 발급 → 자동결제 → 같은 멱등 키로 재요청(같은 결제) → 빌링키 삭제 → 삭제한 키로 결제 거절. 실행 방법은 {@code
- * tools/toss-billing-test/README.md}를 본다.
+ * <p>순서: 빌링키 발급 → 자동결제 → 같은 멱등 키로 재요청(같은 결제) → 일부 취소 → 같은 멱등 키로 취소 재요청(한 번만 취소) → 나머지 취소 → 이미 취소된
+ * 결제 전액 취소(성공으로 본다) → 빌링키 삭제 → 삭제한 키로 결제 거절. 실행 방법은 {@code tools/toss-billing-test/README.md}를 본다.
  *
  * <ul>
  *   <li>{@code TOSS_SECRET_KEY}: API 개별 연동 테스트 시크릿 키(test_sk_)
@@ -32,7 +32,7 @@ import org.springframework.web.client.RestClient;
 class TossBillingLiveTest {
 
   @Test
-  void 빌링키_발급부터_자동결제와_삭제까지() {
+  void 빌링키_발급부터_자동결제와_취소와_삭제까지() {
     String customerKey = System.getenv("TOSS_LIVE_CUSTOMER_KEY");
     var client = new TossPaymentClient(restClient(), System.getenv("TOSS_SECRET_KEY"));
 
@@ -73,6 +73,21 @@ class TossBillingLiveTest {
         "[toss-live] replay same paymentKey=%s%n", replay.paymentId().equals(approval.paymentId()));
     assertThat(replay.paymentId()).isEqualTo(approval.paymentId());
 
+    var partial = cancel(approval.paymentId(), Money.krw(400), orderId + "-c1");
+    var cancelled = client.cancel(partial);
+    assertThat(cancelled.cancelledAmount()).isEqualTo(Money.krw(400));
+    assertThat(cancelled.remainingAmount()).isEqualTo(Money.krw(600));
+    assertThat(client.cancel(partial).remainingAmount())
+        .as("같은 멱등 키로 다시 불러도 한 번만 취소한다")
+        .isEqualTo(Money.krw(600));
+    var rest = client.cancel(cancel(approval.paymentId(), null, orderId + "-c2"));
+    assertThat(rest.remainingAmount()).isEqualTo(Money.krw(0));
+    var again = client.cancel(cancel(approval.paymentId(), null, orderId + "-c3"));
+    assertThat(again.remainingAmount()).isEqualTo(Money.krw(0));
+    System.out.printf(
+        "[toss-live] cancelled: partial=%s rest=%s remaining=%s%n",
+        cancelled.cancelledAmount(), rest.cancelledAmount(), again.remainingAmount());
+
     var revoke = new PaymentClientReqDTO.RevokeBillingKey(issued.billingKey(), customerKey);
     client.revokeBillingKey(revoke);
     client.revokeBillingKey(revoke);
@@ -91,6 +106,11 @@ class TossBillingLiveTest {
         .extracting(e -> ((GeneralException) e).getErrorCode())
         .isEqualTo(PaymentErrorCode.PAYMENT_REJECTED);
     System.out.println("[toss-live] charge after revoke rejected OK");
+  }
+
+  private static PaymentClientReqDTO.Cancel cancel(String paymentId, Money amount, String key) {
+    return new PaymentClientReqDTO.Cancel(
+        paymentId, amount, "TRUPASS 취소 테스트", new IdempotencyKey(key));
   }
 
   private static RestClient restClient() {
