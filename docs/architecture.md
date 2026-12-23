@@ -367,6 +367,10 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
   2. 하루 횟수(`trupass.places.daily-limit`, Redis `place:rate:{userId}:{yyyyMMdd}`, 장애 때 통과)를 센다. 위의 거절은 세지 않는다.
   3. 수정 요청을 앞서 보낸 수정 요청에 이어 붙여(항공 · 숙소 선택은 그대로) 위 흐름을 돌리고 저장한다. 실제로 쓴 수정 요청(최근 5개, 1,000자 안)을 행에 남기고 응답 `revisions`로 보여 준다.
 - `GET …/places`: 마지막 추천. 그 뒤 조합의 숙소를 바꿨으면 `hotel.current = false`다.
+- `GET …/places/map-info`: 마지막 추천의 장소마다 Google Maps 평점(Place Details)과 숙소에서 실제 길로 걸어가는 시간(Routes API)을 준다.
+  - 유료이고 약관상 저장할 수 없어 추천 응답과 나눴다. 화면이 장소를 보여 줄 때 한 번 부르고, 서버는 DB에도 메모리에도 두지 않는다. 오래 두는 것은 장소 ID뿐이다(사진과 같은 30일 캐시).
+  - 응답은 언제나 성공이다. 키가 없거나 한도(`trupass.places.google-map-info`)가 찼거나 3초 안에 못 받은 값은 비우고, 화면은 추천 응답의 어림값("도보 약 8분", 직선거리 × 1.3)을 그대로 쓴다. 후보 고르기 · 순위도 어림값으로 한다.
+  - 화면은 `attribution`("Google Maps")과 도보 시간을 보여 줄 때의 `walkNotice`(베타 안내)를 함께 보여야 하고, Google이 아닌 지도와 같이 쓰지 않는다(약관).
 - 저장: `place_recommendations`(검색 버전마다 `recommendation_no` 1, 2, 3 …, 기준 숙소 · 동네 · 적용한 수정 요청 · 구절 · 선정 방식 · 안내. 숙소 좌표는 공급사가 준 것만 적고 Google Places로 찾은 좌표는 `null`로 두어 응답할 때 위치 검색 캐시에서 채운다, V11) → `place_recommendation_groups` · `place_recommendation_items`(고른 때의 이름 · 좌표 · 이유를 그대로, `places`를 참조하지 않는다) · `place_recommendation_sources`(근거 제목 · 링크, 발췌는 두지 않는다) · `place_recommendation_reviews`.
 - 표시 전용 후기는 `reviews_expire_at`이 지나면 `GET`에서 지우고 다시 찾는다. 다시 찾을 시각은 모두 찾았으면 `trupass.places.review-ttl`(24시간) 뒤, 실패한 장소가 있으면 10분 뒤다(실패한 장소는 오래된 후기를 남기지 않고 비운다). 동시에 여러 `GET`이 와도 `UPDATE … WHERE reviews_expire_at <= now`로 차례를 잡은 요청 하나만 다시 찾고, 나머지는 저장된 후기를 그대로 보여 준다. 후기를 바꿀 때는 추천 행을 잠근다.
 - "후기 검색에 실패한 장소가 N곳 있습니다" 안내는 저장하지 않고 마지막으로 찾았을 때의 실패 수(`review_failures`)로 그때그때 만든다. 다시 찾아 성공하면 사라진다. `GET`은 추천 행 · 항목 · 후기를 한 스냅샷(REPEATABLE READ, 읽기 전용)에서 읽어 안내와 후기가 어긋나지 않는다.

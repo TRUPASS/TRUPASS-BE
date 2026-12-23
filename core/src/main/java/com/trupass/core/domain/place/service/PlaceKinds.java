@@ -202,7 +202,7 @@ final class PlaceKinds {
   /**
    * 규칙으로 쓰는 한 줄 이유. 웹 근거에 이름이 나왔으면 그 수를, 아니면 숙소에서의 거리를 쓴다. 입력에 있는 사실만 쓴다.
    *
-   * <p>예: "웹 검색 결과 2건에 나온 미술관", "숙소에서 도보 5분 거리의 라멘집", "숙소에서 2.4km 거리의 공원".
+   * <p>예: "웹 검색 결과 2건에 나온 미술관", "숙소에서 도보 약 5분 거리의 라멘집", "숙소에서 2.4km 거리의 공원".
    */
   static String why(String kind, int evidenceCount, double distanceMeters) {
     if (evidenceCount > 0) {

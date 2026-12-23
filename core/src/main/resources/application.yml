@@ -171,6 +171,18 @@ trupass:
       max-width-px: 480
       # 한 응답에서 사진을 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 찾은 사진만 준다.
       timeout: 3s
+    # 추천 장소의 Google Maps 평점과 실제 도보 시간(GET …/places/map-info). 키는 위 search.google-places 것을 같이 쓰고, 키가 비어 있으면 부르지 않는다.
+    # 약관상 저장할 수 없어서 화면이 부를 때마다 Google을 부른다. 무료 제공량(평점 월 1,000곳, 도보 월 10,000곳) 안쪽으로 한도를 둔다. 0 이하면 끈다.
+    # 도보 시간은 Google Cloud 콘솔에서 Routes API를 켜고 키의 API 제한에도 넣어야 한다. 켜지 않으면 403을 받고 어림값("도보 약 N분")만 보인다.
+    google-map-info:
+      rating-enabled: ${TRUPASS_PLACES_GOOGLE_RATING_ENABLED:true}
+      rating-monthly-limit: ${TRUPASS_PLACES_GOOGLE_RATING_MONTHLY_LIMIT:900}
+      rating-daily-limit: ${TRUPASS_PLACES_GOOGLE_RATING_DAILY_LIMIT:120}
+      walk-enabled: ${TRUPASS_PLACES_GOOGLE_WALK_ENABLED:true}
+      # 도보는 요청 수로 센다. 한 요청이 최대 20곳이고 요금은 장소마다 붙는다(450번 × 20곳 = 9,000곳).
+      walk-monthly-limit: ${TRUPASS_PLACES_GOOGLE_WALK_MONTHLY_LIMIT:450}
+      walk-daily-limit: ${TRUPASS_PLACES_GOOGLE_WALK_DAILY_LIMIT:60}
+      timeout: 3s
   # 사용자 결제(PG). clients.payment=toss일 때만 쓴다. 토스 API 개별 연동 테스트 키(test_sk_)만 받는다.
   payment:
     toss:

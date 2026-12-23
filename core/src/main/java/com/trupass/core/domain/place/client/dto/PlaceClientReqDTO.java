@@ -91,4 +91,7 @@ public final class PlaceClientReqDTO {
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record SelectionEvidence(int no, String title, String snippet, String site) {}
+
+  /** 지도 위의 한 점. */
+  public record Point(double latitude, double longitude) {}
 }

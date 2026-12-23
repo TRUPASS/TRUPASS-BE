@@ -320,6 +320,7 @@ public record TrupassProperties(
    *     {@code reviewTtl} 뒤 후기를 다시 찾을 때도 메모리에 남아 있으면 검색 API를 다시 부르지 않아, 화면의 후기 · 사진은 최대 {@code
    *     reviewTtl + reviewCacheTtl} 전 결과일 수 있다. 못 찾은 결과("없음")는 이 값과 상관없이 길어도 6시간만 둔다. 0 이하면 두지 않는다.
    * @param googlePhoto 이미지 검색으로 사진을 못 찾은 장소의 Google Places 사진.
+   * @param googleMapInfo 추천 장소의 Google Maps 평점과 도보 경로.
    */
   public record Places(
       @DefaultValue("8s") Duration readTimeout,
@@ -332,7 +333,8 @@ public record TrupassProperties(
       @DefaultValue Exa exa,
       @DefaultValue Kakao kakao,
       @DefaultValue LinkPreview linkPreview,
-      @DefaultValue GooglePhoto googlePhoto) {}
+      @DefaultValue GooglePhoto googlePhoto,
+      @DefaultValue GoogleMapInfo googleMapInfo) {}
 
   /**
    * 이미지 검색으로 대표 사진을 못 찾은 추천 장소의 Google Places 사진. 키와 주소는 {@code trupass.search.google-places} 것을 같이
@@ -359,6 +361,30 @@ public record TrupassProperties(
       @DefaultValue("6h") Duration missTtl,
       @DefaultValue("30d") Duration idTtl,
       @DefaultValue("480") int maxWidthPx,
+      @DefaultValue("3s") Duration timeout) {}
+
+  /**
+   * 추천 장소의 Google Maps 평점(Place Details Enterprise)과 도보 경로(Routes API). 키는 {@code
+   * trupass.search.google-places} 것을 같이 쓰고, 키가 비어 있으면 부르지 않는다. 약관상 저장할 수 없어 부를 때마다 센다. 한도가 0 이하면
+   * 부르지 않는다.
+   *
+   * @param routesBaseUrl Routes API 주소.
+   * @param ratingEnabled 평점을 받을지.
+   * @param ratingMonthlyLimit 한 달(한국 시간)에 평점을 받을 수 있는 장소 수.
+   * @param ratingDailyLimit 하루(한국 시간)에 평점을 받을 수 있는 장소 수.
+   * @param walkEnabled 도보 경로를 받을지.
+   * @param walkMonthlyLimit 한 달(한국 시간)에 도보 경로를 물을 수 있는 횟수. 한 번에 최대 20곳을 묻고 요금은 장소마다 붙는다.
+   * @param walkDailyLimit 하루(한국 시간)에 도보 경로를 물을 수 있는 횟수.
+   * @param timeout 한 응답에서 기다리는 전체 기한이자 호출 하나의 읽기 타임아웃. 넘으면 그때까지 받은 값만 준다.
+   */
+  public record GoogleMapInfo(
+      @DefaultValue("https://routes.googleapis.com") String routesBaseUrl,
+      @DefaultValue("true") boolean ratingEnabled,
+      @DefaultValue("900") int ratingMonthlyLimit,
+      @DefaultValue("120") int ratingDailyLimit,
+      @DefaultValue("true") boolean walkEnabled,
+      @DefaultValue("450") int walkMonthlyLimit,
+      @DefaultValue("60") int walkDailyLimit,
       @DefaultValue("3s") Duration timeout) {}
 
   /** 자체 호스팅 SearXNG 주소(예: {@code http://localhost:8888}). 비어 있으면 쓰지 않는다. */
