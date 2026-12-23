@@ -50,6 +50,7 @@ services:
       PGDATABASE: ${POSTGRES_DB}
     volumes:
       - ./backup/pg-backup.sh:/backup/pg-backup.sh:ro
+      - ./backup/pg-restore.sh:/backup/pg-restore.sh:ro
       - ./backups:/backups
     depends_on:
       postgres:
