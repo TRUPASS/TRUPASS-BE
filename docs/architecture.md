@@ -135,10 +135,11 @@ payment/
 | --- | --- | --- |
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
-| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다) | |
+| `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
-| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액) | 결제사 정산 내역과의 기간별 대사 |
+| `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | 결제사 정산 내역과의 기간별 대사 |
+| `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 출발 전 알림, 브라우저 푸시 |
 | `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
@@ -564,6 +565,23 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
 - **상태:** `SENT`는 SES가 받았다는 뜻이고 받은편지함에 닿았다는 뜻은 아니다. Mock이면 `SIMULATED`라 화면이 보냈다고 쓰지 않게 한다.
 - **다시 보내기:** 여행마다 24시간에 5번(`DOCUMENT429_1`). 보낼 메일이 이미 있으면 늘리지 않는다.
 - 확인 중인 예약은 결제가 취소됐을 수 있어 문서를 주지 않는다(목록은 빈 배열, 내려받기 · 다시 보내기는 `DOCUMENT409_1`). 취소하는 중에도 같다(`DOCUMENT409_2`).
+
+### 결제 내역 (`checkout`)
+
+`GET /payments`는 결제한 주문을 최근 순으로 준다. 내 여행과 달리 예약에 실패해 돌려준 결제도 나온다. 금액과 시각은 원장(`CUSTOMER_PAYMENT` · `CUSTOMER_REFUND`)에서 읽는다.
+
+- 나오는 주문: 결제 키를 받은 주문과, 결제됐는지 몰라 확인 중인 주문. 결제하기 전에 끝난 주문은 나오지 않는다.
+- `tripId`가 있으면 내 여행에 있는 주문이라 상세와 영수증을 볼 수 있다. 예약에 실패한 주문은 영수증이 없다.
+- 주문 ID로 나눠 읽는다(`before` · `nextBefore`). 읽는 사이 새 주문이 생겨도 같은 줄이 두 번 나오지 않는다.
+
+### 알림 (`notification`)
+
+화면 위 종에 보이는 알림이다. 예약 확정 · 실패 · 확인 중 · 취소 완료 · 취소 거절을 알린다.
+
+- 주문 결과를 적는 트랜잭션에서 `CheckoutNoticeEvent`를 받아 한 줄을 함께 적는다. 결과가 되돌려지면 알림도 남지 않는다.
+- 종류(`type`)와 주문 이름(`subject`)만 준다. 문장과 이동할 곳은 화면이 정한다.
+- 목록을 읽는 것만으로는 읽음이 되지 않는다. 화면이 보여 준 가장 최근 알림까지 `POST /notifications/read`로 알린다. 그사이 새로 온 알림은 읽지 않은 채 남는다.
+- 실시간으로 밀어 주지 않는다. 화면이 옮겨질 때 읽지 않은 수를 다시 읽는다. 탈퇴하면 모두 지운다.
 
 자세한 결정 배경은 [ADR-0002](adr/0002-money-flow-user-trupass-merchant.md).
 

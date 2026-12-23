@@ -94,6 +94,14 @@ public class CheckoutTripService {
     this.travelerRepository = travelerRepository;
   }
 
+  /** 내 여행에 나오는 주문인가(예약이 끝난 적이 있는가). */
+  static boolean isBooked(Checkout checkout) {
+    return BOOKED.contains(checkout.getStatus())
+        || (checkout.getStatus() == CheckoutStatus.NEEDS_MANUAL_REVIEW
+            && checkout.getFailureCode() != null
+            && AFTER_BOOKED.contains(checkout.getFailureCode()));
+  }
+
   /** 예약이 끝난 내 여행 전부. 순서는 부르는 쪽이 정한다. */
   public List<BookedTrip> booked(Long userId) {
     return tripRepository

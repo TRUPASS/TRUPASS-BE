@@ -2,11 +2,13 @@ package com.trupass.core.domain.checkout.repository;
 
 import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStepType;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -87,4 +89,17 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select c from Checkout c where c.publicId = :publicId")
   Optional<Checkout> findByPublicIdForUpdate(@Param("publicId") String publicId);
+
+  /** 결제한 내 주문(결제 키를 받은 주문)과 결제됐는지 확인 중인 주문을 최근 순으로. */
+  @Query(
+      "select c from Checkout c where c.userId = :userId and c.id < :before"
+          + " and (c.status = :review or exists (select 1 from CheckoutStep s"
+          + " where s.checkoutId = c.id and s.type = :collect and s.externalId is not null))"
+          + " order by c.id desc")
+  List<Checkout> findPaid(
+      @Param("userId") Long userId,
+      @Param("before") long before,
+      @Param("collect") CheckoutStepType collect,
+      @Param("review") CheckoutStatus review,
+      Limit limit);
 }
