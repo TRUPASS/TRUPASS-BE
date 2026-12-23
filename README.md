@@ -413,6 +413,49 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   - 패스키(#56) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 사용자의 패스키를 지우지 않는다. 그사이 탈퇴한 사용자의 행이 남으므로, 다시 올린 뒤 `DELETE FROM passkey_credentials WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다.
   - 여행자 정보(V19) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 `travelers`를 모르므로 탈퇴한 사용자의 여행자(이름 · 생년월일 · 여권)를 지우지 않는다. 다시 올려도 이미 끝난 탈퇴는 다시 처리되지 않으므로, 다시 올린 뒤 `DELETE FROM travelers WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 새 여행자가 생기지 않는다(API가 없다).
 
+## DB 백업과 복구
+
+운영 DB는 EC2 한 대의 컨테이너다. `infra/backup/pg-backup.sh`가 서버의 `/opt/trupass/backups`에 백업한다.
+
+| 언제 | 파일 | 보관 |
+| --- | --- | --- |
+| 배포할 때마다, 새 이미지를 올리기 직전 | `before-deploy-<UTC 시각>_<그때 떠 있던 이미지 태그>.dump` | 최근 7개 |
+| 하루에 한 번(`db-backup` 서비스) | `daily-<UTC 시각>.dump` | 최근 7개 |
+
+- 배포 전 백업이 실패하면 배포가 멈추고, 떠 있던 서비스는 그대로다.
+- 디스크 여유가 DB 크기 + 512MB보다 적으면 백업하지 않고 실패로 끝낸다(백업이 디스크를 채워 DB를 멈추지 않게). 배포도 멈추므로, 로그에 `디스크 여유`가 보이면 디스크부터 비운다.
+- 파일에는 회원 · 여행자 정보가 들어 있다. root만 읽을 수 있게 만든다. 여권 · 결제 토큰은 암호문 그대로라, 복구하려면 같은 `TRUPASS_ENCRYPTION_KEY`가 있어야 한다. 키는 백업과 다른 곳에 따로 보관한다.
+- **탈퇴한 회원의 정보도 백업이 지워질 때까지 남는다(하루 백업은 약 7일, 배포 전 백업은 배포 7번 동안).** 개인정보 처리방침에 이 기간을 적는다.
+- **같은 디스크에 있어서 서버나 디스크를 통째로 잃으면 함께 사라진다.** AWS 콘솔에서 EC2의 EBS 볼륨에 매일 스냅샷(Data Lifecycle Manager)을 걸어 두면 막을 수 있다. 아직 하지 않았다.
+- 손으로 백업(서버에서): `cd /opt/trupass && docker compose -f docker-compose.prod.yml run --rm --no-deps db-backup once manual`
+
+**복구(서버에서).** 백업한 뒤에 생긴 가입 · 주문은 사라진다. 결제사와 판매자에는 남아 있으므로, 그 사이 끝난 주문이 있는지 먼저 확인한다. `pg-restore.sh`는 옆에 새 DB를 만들어 넣은 뒤 이름을 한 번에 바꾸므로, 중간에 실패하면 지금 DB가 그대로 남는다.
+
+1. DB를 쓰는 서비스와 백업을 멈춘다. 배포가 돌고 있으면 끝난 뒤에 한다.
+
+   ```bash
+   cd /opt/trupass && docker compose -f docker-compose.prod.yml stop core agent db-backup
+   ```
+2. 복구할 파일을 고른다. 아래는 가장 최근 배포 직전 백업이다.
+
+   ```bash
+   FILE=$(sudo ls -1 backups | grep '^before-deploy-.*\.dump$' | tail -n 1) && echo "$FILE"
+   ```
+3. 복구한다. `복구 완료`가 나와야 한다.
+
+   ```bash
+   docker compose -f docker-compose.prod.yml run --rm --no-deps -T --entrypoint /bin/sh db-backup /backup/pg-restore.sh "$FILE"
+   ```
+4. 백업한 때의 이미지로 띄운다. 태그는 파일 이름의 `_` 뒤에 있다. 새 이미지를 띄우면 DB 구조가 다시 바뀐다. 하루 백업에는 태그가 없으므로, 그다음 `before-deploy` 파일의 태그를 쓴다(없으면 지금 이미지다).
+
+   ```bash
+   TAG=$(echo "$FILE" | sed 's/^[^_]*_//; s/\.dump$//') && echo "$TAG" && IMAGE_TAG=$TAG docker compose -f docker-compose.prod.yml up -d --wait
+   ```
+5. 서비스가 정상인 것을 확인한 뒤 `<DB 이름>_before_restore` DB를 지운다. 남아 있으면 다음 복구가 시작되지 않는다.
+
+- 백업한 뒤에 한 탈퇴와 결제 권한 해지는 다시 적용하고, 모든 로그인을 끊는다(다시 로그인해야 한다). 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
+- 백업한 뒤에 가입한 회원의 번호는 다시 쓰지 않는다. 그 사람은 다시 로그인하면 새로 가입한다.
+
 ## CI
 
 - `ci.yml`: PR마다 경로 필터로 바뀐 부분만 검사한다.
