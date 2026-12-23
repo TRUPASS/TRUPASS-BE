@@ -65,6 +65,10 @@ public class CheckoutTrip implements Persistable<Long> {
   @Column(name = "destination_name", length = 100)
   private @Nullable String destinationName;
 
+  /** 출발 도시와 도착 도시가 같은 나라인지. 모르면 false(해외로 본다). */
+  @Column(nullable = false)
+  private boolean domestic;
+
   @Column(name = "start_date", nullable = false)
   private LocalDate startDate;
 
@@ -121,6 +125,7 @@ public class CheckoutTrip implements Persistable<Long> {
       Long stayOfferId,
       @Nullable String destinationCityCode,
       @Nullable String destinationName,
+      boolean domestic,
       int nights,
       int travelerCount,
       String airlineName,
@@ -135,6 +140,7 @@ public class CheckoutTrip implements Persistable<Long> {
     this.stayOfferId = stayOfferId;
     this.destinationCityCode = destinationCityCode;
     this.destinationName = destinationName;
+    this.domestic = domestic;
     this.startDate = outbound.departingAt().toLocalDate();
     this.endDate = inbound == null ? stay.checkOut() : inbound.arrivingAt().toLocalDate();
     this.nights = nights;
@@ -180,6 +186,10 @@ public class CheckoutTrip implements Persistable<Long> {
 
   public @Nullable String getDestinationName() {
     return destinationName;
+  }
+
+  public boolean isDomestic() {
+    return domestic;
   }
 
   /** 그날(한국 날짜) 취소할 수 있는가. 출발 전날까지다. */

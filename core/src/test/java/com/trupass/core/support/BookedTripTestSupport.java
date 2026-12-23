@@ -60,6 +60,7 @@ public class BookedTripTestSupport {
             902L,
             "TYO",
             "도쿄",
+            false,
             nights,
             2,
             "대한항공",
