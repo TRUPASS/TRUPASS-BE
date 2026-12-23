@@ -296,7 +296,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - 여권은 기본 정보와 따로 바꾼다. 응답은 여권번호를 끝 4자리만 보이므로(`*****5678`), 한 요청에 넣으면 FE가 수정할 때마다 번호를 다시 받아야 한다.
 - 영문 이름 · 여권번호 · 국가 코드는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. 영문 이름은 영문 · 공백 · 하이픈만, 여권번호는 영문 · 숫자 6~20자, 국가는 두 글자 코드(ISO 3166-1 alpha-2, JDK 국가 목록과 대조해 `ZZ`처럼 없는 코드는 거절)다. 칸이 틀리면 `COMMON400_1`.
-- 날짜는 한국 날짜로 본다. 생년월일은 1900-01-01부터 오늘까지(`TRAVELER400_1`), 여권은 만료일 당일까지 유효하다(`TRAVELER400_2`). 여행 날짜 기준 남은 유효기간(예: 6개월) 검사는 주문 쪽에서 한다.
+- 날짜는 한국 날짜로 본다. 생년월일은 1900-01-01부터 오늘까지(`TRAVELER400_1`), 여권은 만료일 당일까지 유효하다(`TRAVELER400_2`). 여행 날짜 기준 남은 유효기간은 주문을 만들 때 본다(`CHECKOUT400_4`).
 - 여권번호는 `EncryptedStringConverter`(AES-GCM)로 암호화해 넣는다. 여권 세 칸은 함께 있거나 함께 비어 있다(`ck_travelers_passport`). 로그에 남지 않게 여권 요청 · 값 객체의 `toString()`도 번호를 가린다.
 - 본인은 한 명만 둔다(`TRAVELER409_1`). 저장 전에 확인하고, 동시에 두 요청이 통과하면 부분 유니크 인덱스 `uk_travelers_user_self`가 하나를 막아 같은 코드로 바꾼다.
 - 최대 10명(`TRAVELER409_2`). 저장 전에 세기만 해서 동시에 등록하면 한두 명 넘을 수 있다. 남용을 막는 한도라 잠그지 않았다.
@@ -502,7 +502,7 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
 
 1. `POST /checkouts` → `CheckoutDraftService.create`: 초안(DRAFT)을 만든다. 돈은 움직이지 않는다.
    - 검색 버전의 지금 조합(`SearchQueryService.combination`)을 항공 · 숙소 항목으로 바꾼다. Mock 연동에서 항공은 `trupass.checkout.flight-merchant-id`(A), 숙소는 `trupass.checkout.stay-merchant-id`(B) 판매자다.
-   - 여행자는 검색 인원과 같은 수(`CHECKOUT400_2`), 모두 여권 정보가 있어야 한다(`CHECKOUT400_3`). 판매자 개인정보 제공 동의가 없으면 `COMMON400_1`. 고른 여행자를 `checkout_travelers`에 복사한다(여권번호 암호화). 여행자를 고치거나 지워도 주문은 그대로다.
+   - 여행자는 검색 인원과 같은 수(`CHECKOUT400_2`), 모두 여권 정보가 있어야 한다(`CHECKOUT400_3`). 해외 여행이면 여권이 여행이 끝나는 날(오는 편 도착일, 편도면 체크아웃 날)까지 유효해야 한다(`CHECKOUT400_4`). 입국일부터 6개월 안에 만료되면 막지 않고 `travelers[].passportExpiresSoon`으로 알린다(6개월을 요구하는지는 나라마다 다르다). 국내 여행(출발 · 도착 도시가 같은 나라)은 만료일을 보지 않는다. 판매자 개인정보 제공 동의가 없으면 `COMMON400_1`. 고른 여행자를 `checkout_travelers`에 복사한다(여권번호 암호화). 여행자를 고치거나 지워도 주문은 그대로다.
    - 판매자 견적(`MerchantClient.quote`, 멱등키 `{publicId}:{판매자}:QUOTE`)으로 금액을 확정한다. 견적이 검색 금액과 달라도 초안을 만들고 `priceChanged`와 항목별 `amount`(견적) · `searchedAmount`(검색)로 알린다. 사용자는 바뀐 금액을 보고 승인한다.
    - 결제 권한(`MandateAuthorizationService.authorize`)이 허락해야 한다: 유효한 권한(`MANDATE404_2`), 허용 항목(`MANDATE422_1`), 원화(`MANDATE422_4`), 1회 한도(`MANDATE422_2`), 월 한도(`MANDATE422_3`, 이번 달 한국 시간으로 승인한 주문 금액 합 + 이 주문). 견적 전에 검색 금액으로 한 번, 견적 뒤 견적 금액으로 한 번 본다. 결제 카드는 결제 권한에 연결된 카드다.
    - 승인 기한(`expiresAt`)은 가장 이른 견적 만료와 `trupass.checkout.draft-ttl`(10분) 중 이른 쪽이다.

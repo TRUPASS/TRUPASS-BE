@@ -199,10 +199,19 @@ public class SearchQueryService {
             .byCode(v.getDestinationCityCode())
             .map(CityCatalog.City::nameKo)
             .orElse(v.getDestinationText()),
+        domestic(v),
         SearchResponseMapper.leg(flight.getOutbound()),
         flight.getInbound() == null ? null : SearchResponseMapper.leg(flight.getInbound()),
         checkIn,
         checkOut);
+  }
+
+  private boolean domestic(SearchVersion v) {
+    Optional<String> origin =
+        cities.byCode(v.getOriginCityCode()).map(CityCatalog.City::countryCode);
+    return origin.isPresent()
+        && origin.equals(
+            cities.byCode(v.getDestinationCityCode()).map(CityCatalog.City::countryCode));
   }
 
   /** 한 번에 읽은 조합과 그 항공 · 숙소. */

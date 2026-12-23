@@ -41,7 +41,12 @@ public final class CheckoutResDTO {
       @Schema(nullable = true) @Nullable String nameKo,
       String familyName,
       String givenName,
-      @Schema(nullable = true) @Nullable String passportNumberMasked) {}
+      @Schema(nullable = true) @Nullable String passportNumberMasked,
+      @Schema(
+              description =
+                  "해외 여행인데 입국일부터 6개월 안에 여권이 만료되는지. 6개월 이상을 요구하는 나라가 있어, true면 목적지의 입국 조건을 "
+                      + "확인하라고 알린다. 결제는 막지 않는다")
+          boolean passportExpiresSoon) {}
 
   @Schema(description = "주문 진행 상태. 결제 진행 화면이 승인 뒤 끝날 때까지 다시 읽는다")
   public record CheckoutProgress(
