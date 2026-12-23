@@ -32,7 +32,7 @@ TRUPASS-BE/
 `docker compose -f infra/docker-compose.yml up` 한 줄로 core, agent, mock-merchant, DB가 같이 뜬다.
 
 ```
-FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (→ Duffel)
+FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (또는 Duffel · LiteAPI)
                                   │  ▲            Mock PG (→ 토스페이먼츠)
                                   │  │
                           /compose│  │/internal/tools/*
@@ -134,7 +134,7 @@ payment/
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
-| `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `DuffelMerchantClient`, `MerchantErrorCode` | client 구현 |
+| `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | 서명 검증([ADR-0003](adr/0003-webauthn-library-candidates.md)), client 구현 |
@@ -391,7 +391,7 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 ```yaml
 trupass:
   clients:
-    merchant: mock          # mock | duffel
+    merchant: mock          # mock | supplier (항공 Duffel · 숙소 LiteAPI)
     payment: mock           # mock | toss
     audit: localfile        # localfile | s3 (s3면 trupass.audit.s3.bucket 필요)
     mail: mock              # mock | ses (ses면 trupass.documents.mail.from 필요)
@@ -400,7 +400,7 @@ trupass:
     place-selection: agent  # agent | mock
 ```
 
-환경 변수로는 `TRUPASS_CLIENTS_MERCHANT=duffel`처럼 바꾼다. 값은 enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
+환경 변수로는 `TRUPASS_CLIENTS_MERCHANT=supplier`처럼 바꾼다. 값은 enum이라 오타가 있으면 애플리케이션이 뜨지 않는다.
 구현체 연결은 `global/config/ClientConfig` 한 곳에서만 한다.
 
 ## 5. agent 구조
@@ -471,7 +471,7 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
 - HOLD 금액이 주문 항목보다 높거나 통화가 다르면, hold id와 되돌리기 전환을 한 트랜잭션에 적고 결제(COLLECT) 전에 멈춘다(`CHECKOUT409_2`).
 - 설정된 결제사가 결제 취소를 못 하면(`PaymentClient.supportsCancel`. Mock PG와 토스는 모두 한다) 주문을 시작하지 않고(`CHECKOUT503_1`) 재개도 하지 않는다. 실패했을 때 사용자 결제를 되돌릴 수 없는 주문을 만들지 않기 위해서다.
 - 결제는 payment 도메인의 `PaymentChargeService`(billing key 자동결제 · 취소)를 거친다. checkout이 결제수단 리포지토리를 직접 쓰지 않는다(규칙 4).
-- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다.
+- 판매자는 Mock 판매자(`MockMerchantClient`, mock-merchant HTTP) 또는 실제 공급사(`SupplierMerchantClient`, 아래)로, 결제는 Mock PG 또는 토스(`TRUPASS_CLIENTS_PAYMENT=toss`, 테스트 키만)로 돈다.
 - 주문은 결제한 결제사(`checkouts.payment_provider`)와 같은 설정일 때만 진행 · 재개한다. 다른 결제사는 그 결제를 몰라 "승인되지 않았다"고 답하고, 그러면 승인된 결제를 두고 되돌림 완료로 닫을 수 있다. 설정이 다른 주문이 있으면 `CheckoutResumer`가 에러 로그를 남기고, 설정을 되돌리면 이어 간다.
 - 토스 취소(`TossPaymentClient.cancel`): `POST /v1/payments/{paymentKey}/cancel`에 단계와 같은 규칙의 멱등키를 보낸다(토스는 15일 동안 처음 결과를 돌려준다).
   - 취소 거절은 `PAYMENT422_5`다. 엔진이 `PAYMENT422_1`을 "승인되지 않았다"로 읽어 되돌림 완료로 닫으므로 그 코드를 쓰지 않는다.
@@ -487,6 +487,29 @@ HOLD × 판매자 수     (재고만 잡는다. 돈은 움직이지 않는다)
   - 그래도 다시 띄운 뒤에 카드를 쓰고 결제 · 예약을 취소할 수 있다. Mock PG는 자기가 낸 모양의 billing key를 받아 주고, 결제 키에 금액을 담아 두었다가 되살린다. 결제 키는 멱등키로 만들어 같은 키로 다시 승인하면 같은 결제가 나온다. mock-merchant는 예약번호에 금액과 확정 시각을 담는다.
   - 다시 띄우기 전에 일부를 취소한 것과 폐기한 billing key는 잊는다. 폐기한 카드는 DB에서 지워져 있어 결제에 쓰이지 않는다.
   - mock-merchant를 다시 띄우면 확정하지 않은 hold와 견적은 잃는다. core는 DB에 성공으로 적힌 단계를 판매자에게 다시 확인하지 않는다.
+
+### 실제 판매자 예약 (`merchant/client/supplier` · `duffel` · `liteapi`)
+
+`trupass.clients.merchant=supplier`면 항공은 Duffel, 숙소는 LiteAPI로 예약한다. 테스트 키만 받는다. 주문 항목의 `merchant_id`로 나눠 부르고, `DUFFEL` · `LITEAPI`가 아니면 mock-merchant를 부른다. 설정을 바꾸기 전에 만든 주문도 이어 가고 취소할 수 있다.
+
+| 단계 | Duffel | LiteAPI |
+| --- | --- | --- |
+| 견적 | `GET /air/offers/{id}` | `POST /rates/prebook` |
+| HOLD | 나중에 결제할 수 있는 표면 결제 없는 주문(`type=hold`). 아니면 값만 다시 확인 | `GET /prebooks/{id}`로 값만 다시 확인 |
+| PAY | 잡아 둔 주문은 `POST /air/payments`, 아니면 결제와 함께 주문(`type=instant`). Duffel 잔액 | `POST /rates/book`(`ACC_CREDIT_CARD`) |
+| CONFIRM | 결제된 주문 조회. PNR을 예약번호로 | `clientReference`로 예약 조회. 호텔 확인번호가 있으면 예약번호로 |
+| 취소 견적 | 취소를 만들기만 한다(확정하지 않으면 예약은 그대로) | 견적 API가 없어 예약의 취소 규정으로 계산 |
+| 취소 | 취소를 만들고 확정 | `PUT /bookings/{id}` |
+
+- **다시 부를 때 새로 만들지 않는다.** Duffel은 멱등키를 받지 않고, 응답을 잃은 주문을 다시 보내지 말라고 한다. 엔진은 앞서 불렀을 수 있는 HOLD · PAY에 `again`을 넘기고, 공급사 구현체는 그때 만들어진 것을 찾기만 한다(Duffel은 `offer_id`, LiteAPI는 `clientReference`). 못 찾으면 결과를 모르는 실패로 남아 수동 확인으로 간다. 두 번 예약하는 것보다 사람이 보는 쪽을 골랐다.
+- **CONFIRM은 거절(`MERCHANT422_1`)로 답하지 않는다.** 되돌리기가 CONFIRM 거절을 "대금이 가지 않았다"로 읽기 때문이다. 주문이 없거나 결제 전으로 보이면 모르는 결과로 답한다.
+- 예약 · 결제를 보내기 전의 조회는 두 번 실패하면 확실한 실패로 끝낸다. 돈이 움직이지 않았으므로 되돌리고 닫는다.
+- 금액: Duffel 테스트 계정은 USD다. 견적 번호(`checkout_items.offer_id`)에 공급사 금액과 그때의 원화 금액을 함께 적는다(`off_1|USD|40140|561960`). 공급사 금액이 그대로면 환율이 달라져도 견적 금액을 쓴다. 환불은 결제한 원화 금액에 공급사 환불 비율을 곱한다.
+- Duffel이 돈이 아닌 것(크레딧 · 바우처)으로 돌려주는 취소는 확정하지 않고 거절한다.
+- 여행자의 여권 정보는 판매자를 부르기 직전에 읽어 넘기고 로그에 남기지 않는다(`Traveler.toString`에서 뺀다). 연락처는 여행자 것이 아니라 Trupass 것을 쓴다.
+- 여행자가 쓰는 예약번호(PNR)는 `checkout_items.booking_reference`(V30)에 적는다. 비어 있으면 CONFIRM 단계의 번호를 보여 준다. 취소할 때는 언제나 CONFIRM 단계의 번호를 쓴다.
+- 예약 응답을 130초까지 기다리므로 `trupass.checkout.lease`가 그보다 넉넉해야 한다(예약 호출 두 번 + 조회 네 번, 기본값으로 380초). 짧으면 기동하지 않는다. 7분을 권한다.
+- 실제 테스트 키로 부른 적은 아직 없다. 요청 · 응답은 두 공급사 문서를 보고 맞췄다.
 
 ### 원장 (`ledger`)
 
@@ -518,7 +541,7 @@ HAVING SUM(CASE WHEN credit_account = 'CUSTOMER_DEPOSIT' THEN amount ELSE -amoun
 검색에서 고른 조합을 사용자가 한 번 승인하면 판매자별로 예약 · 결제가 진행된다(노션 "결제·정산 흐름" Case 1 · 3).
 
 1. `POST /checkouts` → `CheckoutDraftService.create`: 초안(DRAFT)을 만든다. 돈은 움직이지 않는다.
-   - 검색 버전의 지금 조합(`SearchQueryService.combination`)을 항공 · 숙소 항목으로 바꾼다. Mock 연동에서 항공은 `trupass.checkout.flight-merchant-id`(A), 숙소는 `trupass.checkout.stay-merchant-id`(B) 판매자다.
+   - 검색 버전의 지금 조합(`SearchQueryService.combination`)을 항공 · 숙소 항목으로 바꾼다. 어느 판매자에게 맡길지는 `MerchantClient.merchantFor`가 정한다(Mock은 A · B, 실제 공급사는 `DUFFEL` · `LITEAPI`).
    - 여행자는 검색 인원과 같은 수(`CHECKOUT400_2`), 모두 여권 정보가 있어야 한다(`CHECKOUT400_3`). 해외 여행이면 여권이 여행이 끝나는 날(오는 편 도착일, 편도면 체크아웃 날)까지 유효해야 한다(`CHECKOUT400_4`). 입국일부터 6개월 안에 만료되면 막지 않고 `travelers[].passportExpiresSoon`으로 알린다(6개월을 요구하는지는 나라마다 다르다). 국내 여행(출발 · 도착 도시가 같은 나라)은 만료일을 보지 않는다. 판매자 개인정보 제공 동의가 없으면 `COMMON400_1`. 고른 여행자를 `checkout_travelers`에 복사한다(여권번호 암호화). 여행자를 고치거나 지워도 주문은 그대로다.
    - 판매자 견적(`MerchantClient.quote`, 멱등키 `{publicId}:{판매자}:QUOTE`)으로 금액을 확정한다. 견적이 검색 금액과 달라도 초안을 만들고 `priceChanged`와 항목별 `amount`(견적) · `searchedAmount`(검색)로 알린다. 사용자는 바뀐 금액을 보고 승인한다.
    - 결제 권한(`MandateAuthorizationService.authorize`)이 허락해야 한다: 유효한 권한(`MANDATE404_2`), 허용 항목(`MANDATE422_1`), 원화(`MANDATE422_4`), 1회 한도(`MANDATE422_2`), 월 한도(`MANDATE422_3`, 이번 달 한국 시간으로 승인한 주문 금액 합 + 이 주문). 견적 전에 검색 금액으로 한 번, 견적 뒤 견적 금액으로 한 번 본다. 결제 카드는 결제 권한에 연결된 카드다.

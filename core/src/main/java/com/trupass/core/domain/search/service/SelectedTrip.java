@@ -22,7 +22,12 @@ public record SelectedTrip(
     SearchResDTO.FlightLeg outbound,
     SearchResDTO.@Nullable FlightLeg inbound,
     LocalDate checkIn,
-    LocalDate checkOut) {
+    LocalDate checkOut,
+    SupplierOffer flightOffer,
+    SupplierOffer stayOffer) {
+
+  /** 검색 공급사와 그 공급사의 상품 번호. 주문이 예약할 때 쓴다. */
+  public record SupplierOffer(String source, String offerId) {}
 
   /** 여행이 끝나는 날. 오는 편 도착일이고, 편도면 체크아웃 날이다(내 여행의 끝나는 날과 같다). */
   public LocalDate endsOn() {

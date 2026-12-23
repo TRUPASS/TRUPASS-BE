@@ -60,6 +60,11 @@ final class FakeMerchant implements MerchantClient {
   private final Map<String, Runnable> hooks = new ConcurrentHashMap<>();
   private final Map<String, Long> quotePrices = new ConcurrentHashMap<>();
   private final Map<String, Long> refundFees = new ConcurrentHashMap<>();
+  private final Map<String, String> references = new ConcurrentHashMap<>();
+  private final Map<String, MerchantClientReqDTO.SearchedOffer> searchedOffers =
+      new ConcurrentHashMap<>();
+  private final List<String> repeats = Collections.synchronizedList(new ArrayList<>());
+  private volatile List<MerchantClientReqDTO.Traveler> travelers = List.of();
   private final Map<String, OfferCategory> categories =
       new ConcurrentHashMap<>(Map.of("A", OfferCategory.FLIGHT, "B", OfferCategory.STAY));
 
@@ -73,6 +78,45 @@ final class FakeMerchant implements MerchantClient {
     hooks.clear();
     quotePrices.clear();
     refundFees.clear();
+    references.clear();
+    searchedOffers.clear();
+    repeats.clear();
+    travelers = List.of();
+  }
+
+  /** 판매자 {@code merchantId}가 확정할 때 여행자가 쓰는 예약번호를 따로 주게 한다. */
+  void reference(String merchantId, String reference) {
+    references.put(merchantId, reference);
+  }
+
+  /** 견적 때 받은, 검색에서 고른 상품. */
+  MerchantClientReqDTO.SearchedOffer searchedOffer(String merchantId) {
+    return searchedOffers.get(merchantId);
+  }
+
+  /** HOLD · PAY에서 마지막으로 받은 여행자. */
+  List<MerchantClientReqDTO.Traveler> travelers() {
+    return travelers;
+  }
+
+  /** "앞서 불렀을 수 있다"고 알려 온 HOLD · PAY 호출("PAY A"처럼). */
+  List<String> repeats() {
+    synchronized (repeats) {
+      return List.copyOf(repeats);
+    }
+  }
+
+  private void received(
+      Op op, String merchantId, List<MerchantClientReqDTO.Traveler> received, boolean again) {
+    travelers = received;
+    if (again) {
+      repeats.add(op + " " + merchantId);
+    }
+  }
+
+  @Override
+  public String merchantFor(OfferCategory category) {
+    return category == OfferCategory.FLIGHT ? "A" : "B";
   }
 
   /** 판매자가 예약을 취소할 때 {@code fee}를 떼고 돌려주게 한다. */
@@ -137,6 +181,7 @@ final class FakeMerchant implements MerchantClient {
    */
   @Override
   public MerchantClientResDTO.Quote quote(MerchantClientReqDTO.Quote request) {
+    searchedOffers.put(request.merchantId(), request.offer());
     return handle(
         Op.QUOTE,
         request.merchantId(),
@@ -157,6 +202,7 @@ final class FakeMerchant implements MerchantClient {
 
   @Override
   public MerchantClientResDTO.Hold hold(MerchantClientReqDTO.Hold request) {
+    received(Op.HOLD, request.merchantId(), request.travelers(), request.again());
     return handle(
         Op.HOLD,
         request.merchantId(),
@@ -197,6 +243,7 @@ final class FakeMerchant implements MerchantClient {
 
   @Override
   public MerchantClientResDTO.Payment pay(MerchantClientReqDTO.Pay request) {
+    received(Op.PAY, request.merchantId(), request.travelers(), request.again());
     return handle(
         Op.PAY,
         request.merchantId(),
@@ -226,7 +273,8 @@ final class FakeMerchant implements MerchantClient {
           holds.put(holdId, hold.with("CONFIRMED"));
           String bookingId = "b_" + holdId;
           bookingHolds.put(bookingId, holdId);
-          return new MerchantClientResDTO.Booking(bookingId, holdId, merchantId, Instant.now());
+          return new MerchantClientResDTO.Booking(
+              bookingId, references.get(merchantId), holdId, merchantId, Instant.now());
         });
   }
 

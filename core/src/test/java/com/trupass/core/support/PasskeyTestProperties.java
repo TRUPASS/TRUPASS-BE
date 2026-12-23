@@ -48,6 +48,7 @@ public final class PasskeyTestProperties {
         null,
         null,
         passkey,
+        null,
         null);
   }
 }

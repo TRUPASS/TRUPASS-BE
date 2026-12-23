@@ -42,8 +42,8 @@ import org.springframework.stereotype.Service;
  * <p>순서: 조합 · 여행자 확인 → 결제 권한 미리 보기(검색 금액) → 판매자 견적(외부 호출, 트랜잭션 밖) → 결제 권한 허락(견적 금액) → 저장. 견적 금액이 검색
  * 금액과 달라도 초안을 만들고 {@code priceChanged}로 알린다. 사용자는 바뀐 금액을 보고 승인한다.
  *
- * <p>Mock 판매자 연동에서는 항공을 {@code trupass.checkout.flight-merchant-id}(기본 A), 숙소를 {@code
- * trupass.checkout.stay-merchant-id}(기본 B) 판매자에게 견적받는다.
+ * <p>항공 · 숙소를 어느 판매자에게 맡길지는 {@code MerchantClient.merchantFor}가 정한다(Mock은 A · B, 실제 공급사는 DUFFEL ·
+ * LITEAPI).
  */
 @Service
 public class CheckoutDraftService {
@@ -61,8 +61,6 @@ public class CheckoutDraftService {
   private final PaymentChargeService paymentChargeService;
   private final CheckoutStore store;
   private final Clock clock;
-  private final String flightMerchantId;
-  private final String stayMerchantId;
   private final Duration draftTtl;
 
   public CheckoutDraftService(
@@ -73,8 +71,6 @@ public class CheckoutDraftService {
       PaymentChargeService paymentChargeService,
       CheckoutStore store,
       Clock clock,
-      @Value("${trupass.checkout.flight-merchant-id:A}") String flightMerchantId,
-      @Value("${trupass.checkout.stay-merchant-id:B}") String stayMerchantId,
       @Value("${trupass.checkout.draft-ttl:10m}") Duration draftTtl) {
     this.searchQueryService = searchQueryService;
     this.travelerService = travelerService;
@@ -83,13 +79,16 @@ public class CheckoutDraftService {
     this.paymentChargeService = paymentChargeService;
     this.store = store;
     this.clock = clock;
-    this.flightMerchantId = flightMerchantId;
-    this.stayMerchantId = stayMerchantId;
     this.draftTtl = draftTtl;
   }
 
   /** 판매자에게 물을 항목 하나. */
-  private record Wanted(String merchantId, OfferCategory category, String title, long amount) {}
+  private record Wanted(
+      String merchantId,
+      OfferCategory category,
+      SelectedTrip.SupplierOffer offer,
+      String title,
+      long amount) {}
 
   /**
    * 초안을 만든다.
@@ -123,13 +122,15 @@ public class CheckoutDraftService {
     List<Wanted> wanted =
         List.of(
             new Wanted(
-                flightMerchantId,
+                merchantClient.merchantFor(OfferCategory.FLIGHT),
                 OfferCategory.FLIGHT,
+                selected.flightOffer(),
                 flightTitle(combination),
                 combination.flightAmount()),
             new Wanted(
-                stayMerchantId,
+                merchantClient.merchantFor(OfferCategory.STAY),
                 OfferCategory.STAY,
+                selected.stayOffer(),
                 stayTitle(combination),
                 combination.stayAmount()));
     Set<OfferCategory> categories = EnumSet.noneOf(OfferCategory.class);
@@ -149,6 +150,7 @@ public class CheckoutDraftService {
           merchantClient.quote(
               new MerchantClientReqDTO.Quote(
                   w.merchantId(),
+                  new MerchantClientReqDTO.SearchedOffer(w.offer().source(), w.offer().offerId()),
                   w.title(),
                   new Money(w.amount(), currency),
                   IdempotencyKey.of(publicId, w.merchantId(), "QUOTE")));

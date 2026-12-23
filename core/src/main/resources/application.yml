@@ -60,7 +60,7 @@ springdoc:
 trupass:
   # 외부 연동 구현체 선택 (global/config/ClientConfig)
   clients:
-    merchant: mock # mock | duffel
+    merchant: mock # mock | supplier (항공 Duffel · 숙소 LiteAPI, 테스트 환경. supplier면 trupass.supplier.contact-*, trupass.checkout.lease=7m 필요)
     payment: mock # mock | toss
     audit: localfile # localfile | s3 (S3 Object Lock 버킷. s3면 trupass.audit.s3.bucket 필요)
     mail: mock # mock | ses (예약 확정 메일. mock은 보내지 않는다. ses면 trupass.documents.mail.from 필요)
@@ -75,6 +75,10 @@ trupass:
     # agent의 INTERNAL_API_KEY와 같은 값. 비어 있으면 agent가 503/401로 거절한다.
     agent-internal-api-key: ${INTERNAL_API_KEY:}
     agent-read-timeout: 30s
+  # 실제 판매자 예약(clients.merchant=supplier). 키는 아래 검색과 같은 것을 쓴다. 연락처는 항공사·호텔이 일정 변경을 알릴 Trupass 것이다.
+  supplier:
+    contact-email: ${TRUPASS_SUPPLIER_CONTACT_EMAIL:}
+    contact-phone: ${TRUPASS_SUPPLIER_CONTACT_PHONE:}
   # 항공·숙소 검색 (domain/search). Duffel·LiteAPI는 테스트·샌드박스 키만 받는다. Ignav·SerpApi는 실제 키라 운영에서만 켠다.
   search:
     read-timeout: 20s

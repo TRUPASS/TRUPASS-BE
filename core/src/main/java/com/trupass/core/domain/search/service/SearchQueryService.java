@@ -203,7 +203,9 @@ public class SearchQueryService {
         SearchResponseMapper.leg(flight.getOutbound()),
         flight.getInbound() == null ? null : SearchResponseMapper.leg(flight.getInbound()),
         checkIn,
-        checkOut);
+        checkOut,
+        new SelectedTrip.SupplierOffer(flight.getSource(), flight.getExternalOfferId()),
+        new SelectedTrip.SupplierOffer(stay.getSource(), stay.getExternalOfferId()));
   }
 
   private boolean domestic(SearchVersion v) {

@@ -10,7 +10,10 @@ import com.trupass.core.domain.mandate.client.localfile.LocalFileAuditClient;
 import com.trupass.core.domain.mandate.client.s3.S3AuditClient;
 import com.trupass.core.domain.merchant.client.MerchantClient;
 import com.trupass.core.domain.merchant.client.duffel.DuffelMerchantClient;
+import com.trupass.core.domain.merchant.client.liteapi.LiteApiMerchantClient;
 import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
+import com.trupass.core.domain.merchant.client.supplier.SupplierContact;
+import com.trupass.core.domain.merchant.client.supplier.SupplierMerchantClient;
 import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.client.webauthn4j.Webauthn4jVerifier;
 import com.trupass.core.domain.payment.client.PaymentClient;
@@ -67,15 +70,19 @@ import com.trupass.core.domain.search.client.paid.PaidStayGeocodeClient;
 import com.trupass.core.domain.search.client.paid.PaidStaySearchClient;
 import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.repository.SearchProviderCallRepository;
+import com.trupass.core.domain.search.service.KrwConverter;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.http.HttpAgentClient;
+import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -88,7 +95,8 @@ import software.amazon.awssdk.services.sesv2.SesV2Client;
  * 외부 연동 구현체를 설정 한 줄로 고른다. service는 인터페이스({@code XxxClient})만 알고, 구현체는 여기서만 연결한다(ArchUnit이 검사).
  *
  * <ul>
- *   <li>{@code trupass.clients.merchant} = mock | duffel
+ *   <li>{@code trupass.clients.merchant} = mock | supplier(항공은 Duffel, 숙소는 LiteAPI. {@code
+ *       trupass.supplier.contact-*}와 {@code trupass.checkout.lease=7m}이 필요하다)
  *   <li>{@code trupass.clients.payment} = mock | toss (토스 자동결제 승인은 최대 60초라 read-timeout을 따로 둔다)
  *   <li>{@code trupass.clients.audit} = localfile | s3 (s3면 trupass.audit.s3.bucket이 있어야 뜬다)
  *   <li>{@code trupass.clients.mail} = mock | ses (ses면 trupass.documents.mail.from이 있어야 뜬다. mock은
@@ -127,16 +135,79 @@ public class ClientConfig {
 
   @Bean
   MerchantClient merchantClient(
-      TrupassProperties properties, RestClient.Builder restClientBuilder) {
+      TrupassProperties properties,
+      RestClient.Builder restClientBuilder,
+      KrwConverter krwConverter,
+      Clock clock,
+      @Value("${trupass.checkout.flight-merchant-id:A}") String flightMerchantId,
+      @Value("${trupass.checkout.stay-merchant-id:B}") String stayMerchantId,
+      @Value("${trupass.checkout.lease:2m}") Duration checkoutLease) {
+    MockMerchantClient mock =
+        new MockMerchantClient(
+            restClientBuilder.clone().baseUrl(properties.services().mockMerchantBaseUrl()).build(),
+            flightMerchantId,
+            stayMerchantId);
     return switch (properties.clients().merchant()) {
-      case MOCK ->
-          new MockMerchantClient(
-              restClientBuilder
-                  .clone()
-                  .baseUrl(properties.services().mockMerchantBaseUrl())
-                  .build());
-      case DUFFEL -> new DuffelMerchantClient();
+      case MOCK -> mock;
+      case SUPPLIER ->
+          supplierMerchantClient(
+              properties, restClientBuilder, krwConverter::toKrw, clock, checkoutLease, mock);
     };
+  }
+
+  /**
+   * 항공은 Duffel, 숙소는 LiteAPI. 키 · 연락처가 없으면 기동을 멈춘다.
+   *
+   * <p>주문을 맡은 시간({@code trupass.checkout.lease})이 단계 하나보다 짧으면, 예약 응답을 기다리는 사이 다른 실행자가 넘겨받아 결과를 모르는
+   * 주문이 된다. 그래서 짧으면 기동을 멈춘다.
+   */
+  private static MerchantClient supplierMerchantClient(
+      TrupassProperties properties,
+      RestClient.Builder builder,
+      UnaryOperator<Money> toKrw,
+      Clock clock,
+      Duration checkoutLease,
+      MerchantClient mock) {
+    var supplier = properties.supplier();
+    // 단계 하나에서 가장 오래 걸리는 경우: 예약 호출 두 번과 그 앞뒤 조회 네 번.
+    Duration longestStep =
+        supplier.bookingTimeout().multipliedBy(2).plus(supplier.readTimeout().multipliedBy(4));
+    if (checkoutLease.compareTo(longestStep) < 0) {
+      throw new IllegalStateException(
+          "trupass.clients.merchant=supplier 이면 trupass.checkout.lease(TRUPASS_CHECKOUT_LEASE)가 "
+              + longestStep.toSeconds()
+              + "초 이상이어야 한다. 예: 7m");
+    }
+    SupplierContact contact =
+        new SupplierContact(supplier.contactEmail().strip(), supplier.contactPhone().strip());
+    String duffelUrl = properties.search().duffel().baseUrl();
+    String liteapiUrl = supplier.liteapiBookingBaseUrl();
+    return new SupplierMerchantClient(
+        new DuffelMerchantClient(
+            supplierRestClient(properties, builder, duffelUrl, supplier.readTimeout()),
+            supplierRestClient(properties, builder, duffelUrl, supplier.bookingTimeout()),
+            properties.search().duffel().accessToken(),
+            contact,
+            toKrw,
+            clock),
+        new LiteApiMerchantClient(
+            supplierRestClient(properties, builder, liteapiUrl, supplier.readTimeout()),
+            supplierRestClient(properties, builder, liteapiUrl, supplier.bookingTimeout()),
+            properties.search().liteapi().apiKey(),
+            contact,
+            toKrw,
+            clock),
+        mock);
+  }
+
+  private static RestClient supplierRestClient(
+      TrupassProperties properties, RestClient.Builder builder, String baseUrl, Duration timeout) {
+    return builder
+        .clone()
+        .baseUrl(baseUrl)
+        .requestFactory(
+            RestClientConfig.requestFactory(properties.http().connectTimeout(), timeout))
+        .build();
   }
 
   @Bean

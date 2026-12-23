@@ -22,7 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -179,7 +179,8 @@ class CheckoutRunner {
     // 있으므로, 실패는 결과를 모르는 실패로 적어 되돌리기에서 같은 멱등키로 다시 확인하게 한다.
     boolean resumed = step.getAttempts() > 0;
     store.attempted(held, step.getId(), clock.instant(), clock.instant().plus(lease));
-    Outcome<StepResult> outcome = callWithRetry(held, () -> forwardCall(snapshot, step));
+    Outcome<StepResult> outcome =
+        callWithRetry(held, again -> forwardCall(snapshot, step, again || resumed));
     if (outcome.failure() != null) {
       boolean unknown = outcome.unknown() || resumed;
       store.failed(held, step.getId(), outcome.failure(), unknown, clock.instant());
@@ -201,7 +202,11 @@ class CheckoutRunner {
           held, step.getId(), result.externalId(), failure, clock.instant());
       return failure;
     }
-    store.succeeded(held, step.getId(), result.externalId(), clock.instant());
+    if (step.getType() == CheckoutStepType.CONFIRM) {
+      store.confirmed(held, step.getId(), result.externalId(), result.reference(), clock.instant());
+    } else {
+      store.succeeded(held, step.getId(), result.externalId(), clock.instant());
+    }
     return null;
   }
 
@@ -216,11 +221,33 @@ class CheckoutRunner {
    *
    * @param externalId 상대가 준 번호(hold id · 결제 키 · 예약 번호).
    * @param heldAmount HOLD일 때 판매자가 잡은 금액. 다른 단계는 {@code null}.
+   * @param reference CONFIRM일 때 여행자가 쓰는 예약번호. 따로 없으면 {@code null}.
    */
-  private record StepResult(String externalId, Money heldAmount) {}
+  private record StepResult(
+      String externalId, @Nullable Money heldAmount, @Nullable String reference) {}
 
-  /** 단계에 맞는 판매자 · PG 호출. */
-  private StepResult forwardCall(CheckoutStore.Snapshot snapshot, CheckoutStep step) {
+  /** 예약에 적을 여행자. 여권번호가 풀린 채로 들어 있어, 판매자를 부르기 직전에만 읽고 어디에도 남기지 않는다. */
+  private List<MerchantClientReqDTO.Traveler> travelers(Checkout checkout) {
+    return store.travelers(checkout.getId()).stream()
+        .map(t ->
+            new MerchantClientReqDTO.Traveler(
+                t.getFamilyName(),
+                t.getGivenName(),
+                t.getBirthDate(),
+                t.getGender(),
+                t.getPassportNumber(),
+                t.getPassportExpiresOn(),
+                t.getPassportIssuingCountry()))
+        .toList();
+  }
+
+  /**
+   * 단계에 맞는 판매자 · PG 호출.
+   *
+   * @param again 이 단계를 앞서 불렀을 수 있다(결과를 모른다)
+   */
+  private StepResult forwardCall(
+      CheckoutStore.Snapshot snapshot, CheckoutStep step, boolean again) {
     Checkout checkout = snapshot.checkout();
     IdempotencyKey key = new IdempotencyKey(step.getIdempotencyKey());
     return switch (step.getType()) {
@@ -229,8 +256,13 @@ class CheckoutRunner {
         MerchantClientResDTO.Hold hold =
             merchantClient.hold(
                 new MerchantClientReqDTO.Hold(
-                    item.getMerchantId(), item.getOfferId(), item.getQuantity(), key));
-        yield new StepResult(hold.holdId(), hold.amount());
+                    item.getMerchantId(),
+                    item.getOfferId(),
+                    item.getQuantity(),
+                    travelers(checkout),
+                    key,
+                    again));
+        yield new StepResult(hold.holdId(), hold.amount(), null);
       }
       case COLLECT ->
           new StepResult(
@@ -243,6 +275,7 @@ class CheckoutRunner {
                       new Money(checkout.getTotalAmount(), checkout.getCurrency()),
                       key)
                   .paymentId(),
+              null,
               null);
       case PAY -> {
         String holdId = holdIdOf(snapshot, step.getItemId());
@@ -251,15 +284,16 @@ class CheckoutRunner {
                 step.getMerchantId(),
                 holdId,
                 new Money(step.getAmount(), checkout.getCurrency()),
-                key));
-        yield new StepResult(holdId, null);
+                travelers(checkout),
+                key,
+                again));
+        yield new StepResult(holdId, null, null);
       }
-      case CONFIRM ->
-          new StepResult(
-              merchantClient
-                  .confirm(step.getMerchantId(), holdIdOf(snapshot, step.getItemId()), key)
-                  .bookingId(),
-              null);
+      case CONFIRM -> {
+        MerchantClientResDTO.Booking booking =
+            merchantClient.confirm(step.getMerchantId(), holdIdOf(snapshot, step.getItemId()), key);
+        yield new StepResult(booking.bookingId(), null, booking.reference());
+      }
     };
   }
 
@@ -320,13 +354,15 @@ class CheckoutRunner {
           : MerchantRefund.NOTHING_PAID;
     }
     String holdId = holdIdOf(snapshot, item.getId());
-    CheckoutStep target = confirm.getStatus() == CheckoutStepStatus.SUCCEEDED ? confirm : pay;
+    boolean confirmed = confirm.getStatus() == CheckoutStepStatus.SUCCEEDED;
+    CheckoutStep target = confirmed ? confirm : pay;
+    // 한 번 얻은 예약 번호는 다시 묻지 않는다. 취소 응답을 잃은 뒤에 확정을 다시 부르면 이미 취소된 예약이라 거절될 수 있다.
+    String bookingId = confirmed ? confirm.getExternalId() : null;
     for (int attempt = 0; attempt < COMPENSATION_ATTEMPTS; attempt++) {
       store.compensationAttempted(
           held, target.getId(), clock.instant(), clock.instant().plus(lease));
       try {
-        String bookingId = confirm.getExternalId();
-        if (confirm.getStatus() != CheckoutStepStatus.SUCCEEDED) {
+        if (bookingId == null) {
           // 대금을 보냈는지 모르거나 보냈지만 확정하지 못했다. 같은 멱등키로 확정을 다시 불러 예약 번호를 얻는다.
           try {
             bookingId =
@@ -473,7 +509,9 @@ class CheckoutRunner {
                           item.getMerchantId(),
                           item.getOfferId(),
                           item.getQuantity(),
-                          new IdempotencyKey(hold.getIdempotencyKey())))
+                          travelers(snapshot.checkout()),
+                          new IdempotencyKey(hold.getIdempotencyKey()),
+                          true))
                   .holdId();
           store.succeeded(held, hold.getId(), holdId, clock.instant());
         }
@@ -530,7 +568,7 @@ class CheckoutRunner {
       Outcome<MerchantClientResDTO.Cancellation> outcome =
           callWithRetry(
               held,
-              () ->
+              again ->
                   merchantClient.cancel(
                       item.getMerchantId(),
                       bookingId,
@@ -592,7 +630,7 @@ class CheckoutRunner {
     Outcome<Long> outcome =
         callWithRetry(
             held,
-            () ->
+            again ->
                 paymentChargeService
                     .cancel(
                         paymentId,
@@ -621,6 +659,12 @@ class CheckoutRunner {
   /** 성공 값 또는 실패 코드. {@code unknown}이면 상대가 처리했는지 모른다. */
   private record Outcome<T>(T value, String failure, boolean unknown) {}
 
+  /** 상대 호출. {@code again}은 같은 호출을 앞서 보냈는데 결과를 모르는지다. */
+  @FunctionalInterface
+  private interface Call<T> {
+    T run(boolean again);
+  }
+
   /**
    * 부른다. 결과를 모르는 실패면 같은 멱등키로 한 번 더 부른다. 다시 부르기 전에 아직 이 실행자가 맡고 있는지 본다(그사이 넘겨받혔으면 {@link
    * LeaseLostException}으로 멈춘다).
@@ -628,14 +672,14 @@ class CheckoutRunner {
    * <p>앞선 호출의 결과를 모르면, 다시 부른 호출이 우리 쪽 사전 검사(예: 그사이 지운 카드)에서 막혀도 실패는 결과를 모르는 실패로 남긴다. 앞선 호출이 처리됐을 수
    * 있기 때문이다.
    */
-  private <T> Outcome<T> callWithRetry(CheckoutStore.Lease held, Supplier<T> call) {
+  private <T> Outcome<T> callWithRetry(CheckoutStore.Lease held, Call<T> call) {
     boolean earlierUnknown = false;
     for (int attempt = 0; ; attempt++) {
       if (attempt > 0) {
         store.requireOwner(held);
       }
       try {
-        return new Outcome<>(call.get(), null, false);
+        return new Outcome<>(call.run(earlierUnknown), null, false);
       } catch (GeneralException e) {
         boolean retryable = RETRYABLE.contains(e.getErrorCode());
         if (retryable && attempt == 0) {

@@ -37,7 +37,7 @@ class MockMerchantClientTest {
 
   private final RestClient.Builder builder = RestClient.builder().baseUrl(BASE);
   private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-  private final MockMerchantClient client = new MockMerchantClient(builder.build());
+  private final MockMerchantClient client = new MockMerchantClient(builder.build(), "A", "B");
 
   @Test
   void 요청한_카테고리의_판매자_상품만_모은다() {
@@ -95,7 +95,13 @@ class MockMerchantClientTest {
                 MediaType.APPLICATION_JSON));
 
     MerchantClientResDTO.Quote quote =
-        client.quote(new MerchantClientReqDTO.Quote("B", "도쿄 호텔 2박", Money.krw(280_000), key));
+        client.quote(
+            new MerchantClientReqDTO.Quote(
+                "B",
+                new MerchantClientReqDTO.SearchedOffer("LITEAPI_SANDBOX", "x"),
+                "도쿄 호텔 2박",
+                Money.krw(280_000),
+                key));
 
     assertThat(quote.offerId()).isEqualTo("Q-B-1");
     assertThat(quote.category()).isEqualTo(OfferCategory.STAY);
@@ -119,7 +125,8 @@ class MockMerchantClientTest {
                 """,
                 MediaType.APPLICATION_JSON));
 
-    MerchantClientResDTO.Hold hold = client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 2, KEY));
+    MerchantClientResDTO.Hold hold =
+        client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 2, List.of(), KEY, false));
 
     assertThat(hold.holdId()).isEqualTo("h1");
     assertThat(hold.amount()).isEqualTo(Money.krw(300_000));
@@ -148,7 +155,11 @@ class MockMerchantClientTest {
         .andRespond(withSuccess(hold("RELEASED"), MediaType.APPLICATION_JSON));
 
     assertThat(
-            client.pay(new MerchantClientReqDTO.Pay("A", "h1", Money.krw(300_000), KEY)).amount())
+            client
+                .pay(
+                    new MerchantClientReqDTO.Pay(
+                        "A", "h1", Money.krw(300_000), List.of(), KEY, false))
+                .amount())
         .isEqualTo(Money.krw(300_000));
     assertThat(client.confirm("A", "h1", KEY).bookingId()).isEqualTo("b1");
     assertThat(client.cancel("A", "b1", KEY).refundedAmount())
@@ -191,7 +202,8 @@ class MockMerchantClientTest {
     server
         .expect(requestTo(BASE + "/merchants/A/holds"))
         .andRespond(withException(new SocketTimeoutException("read timed out")));
-    assertThatThrownBy(() -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, KEY)))
+    assertThatThrownBy(
+            () -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, List.of(), KEY, false)))
         .extracting(e -> ((GeneralException) e).getErrorCode())
         .isEqualTo(MerchantErrorCode.TIMEOUT);
 
@@ -199,7 +211,8 @@ class MockMerchantClientTest {
     server
         .expect(requestTo(BASE + "/merchants/A/holds"))
         .andRespond(withException(new ConnectException("refused")));
-    assertThatThrownBy(() -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, KEY)))
+    assertThatThrownBy(
+            () -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, List.of(), KEY, false)))
         .extracting(e -> ((GeneralException) e).getErrorCode())
         .isEqualTo(MerchantErrorCode.UNAVAILABLE);
   }
@@ -213,7 +226,8 @@ class MockMerchantClientTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("{\"code\":\"" + code + "\",\"message\":\"x\"}"));
 
-    assertThatThrownBy(() -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, KEY)))
+    assertThatThrownBy(
+            () -> client.hold(new MerchantClientReqDTO.Hold("A", "A-1", 1, List.of(), KEY, false)))
         .as("%s %s", status, code)
         .isInstanceOf(GeneralException.class)
         .extracting(e -> ((GeneralException) e).getErrorCode())
