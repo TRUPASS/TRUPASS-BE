@@ -76,6 +76,10 @@ public class AutoPayment {
   @Column(name = "notice_deadline_at")
   private @Nullable Instant noticeDeadlineAt;
 
+  /** 메일 링크 토큰의 SHA-256(hex). 원문은 저장하지 않는다. */
+  @Column(name = "cancel_token_hash", length = 64)
+  private @Nullable String cancelTokenHash;
+
   /** 결제할 주문. 승인하지 않은 초안은 하루 뒤 지워지고 그러면 비게 된다. */
   @Column(name = "checkout_id")
   private @Nullable Long checkoutId;
@@ -151,6 +155,22 @@ public class AutoPayment {
     this.cardLast4 = quote.cardLast4();
     this.quoteExpiresAt = quote.expiresAt();
     this.updatedAt = now;
+  }
+
+  /** 안내 메일에 넣을 멈추기 링크를 만들었다. */
+  public void cancelTokenIssued(String hash, Instant now) {
+    requireStatus(AutoPaymentStatus.PREPARING);
+    this.cancelTokenHash = hash;
+    this.updatedAt = now;
+  }
+
+  /** 안내 메일을 보냈다. 이때부터 결제 예정 시각까지 센다. */
+  public void noticeSent(Instant sentAt, Instant scheduledAt) {
+    requireStatus(AutoPaymentStatus.PREPARING);
+    this.status = AutoPaymentStatus.SCHEDULED;
+    this.noticeSentAt = sentAt;
+    this.scheduledAt = scheduledAt;
+    this.updatedAt = sentAt;
   }
 
   /** 조건이 맞지 않아 결제하지 않는다. */

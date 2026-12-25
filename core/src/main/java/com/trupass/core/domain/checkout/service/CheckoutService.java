@@ -4,6 +4,7 @@ import com.trupass.core.domain.checkout.dto.CheckoutResDTO;
 import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.CheckoutStep;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.event.DirectCheckoutEvent;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
@@ -23,6 +24,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -81,6 +83,7 @@ public class CheckoutService {
   private final PaymentChargeService paymentChargeService;
   private final MandateAuthorizationService mandateAuthorizationService;
   private final StepUpService stepUpService;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
   public CheckoutService(
@@ -90,6 +93,7 @@ public class CheckoutService {
       PaymentChargeService paymentChargeService,
       MandateAuthorizationService mandateAuthorizationService,
       StepUpService stepUpService,
+      ApplicationEventPublisher events,
       Clock clock) {
     this.store = store;
     this.checkoutDraftService = checkoutDraftService;
@@ -97,6 +101,7 @@ public class CheckoutService {
     this.paymentChargeService = paymentChargeService;
     this.mandateAuthorizationService = mandateAuthorizationService;
     this.stepUpService = stepUpService;
+    this.events = events;
     this.clock = clock;
   }
 
@@ -154,6 +159,8 @@ public class CheckoutService {
     if (checkout.getStatus() != CheckoutStatus.DRAFT) {
       throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
     }
+    // 직접 결제하려는 것이다. 기다리던 자동 결제가 함께 결제하지 않게 먼저 멈춘다.
+    events.publishEvent(new DirectCheckoutEvent(userId));
     if (checkout.isExpired(now)) {
       throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
     }

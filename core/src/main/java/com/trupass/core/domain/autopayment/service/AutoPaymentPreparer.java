@@ -16,7 +16,6 @@ import com.trupass.core.domain.traveler.exception.TravelerErrorCode;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -29,9 +28,9 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * 검색이 끝나면 1순위 조합으로 주문 초안(판매자 견적)을 만들고 결제해도 되는지 확인한다. 하나라도 맞지 않으면 까닭을 남기고 결제하지 않는다.
+ * 검색이 끝나면 1순위 조합으로 주문 초안(판매자 견적)을 만들고 결제해도 되는지 확인한 뒤 조합 안내 메일을 보낸다. 하나라도 맞지 않으면 까닭을 남기고 결제하지 않는다.
  *
- * <p>견적은 외부 호출이라 검색 결과가 커밋된 뒤 가상 스레드에서 한다. 하던 중에 서버가 꺼지면 이어서 하지 않는다. 안내 메일 기한이 지나면 {@link
+ * <p>견적과 메일은 외부 호출이라 검색 결과가 커밋된 뒤 가상 스레드에서 한다. 하던 중에 서버가 꺼지면 이어서 하지 않는다. 안내 메일 기한이 지나면 {@link
  * AutoPaymentWatcher}가 끝낸다.
  */
 @Component
@@ -65,6 +64,7 @@ class AutoPaymentPreparer implements DisposableBean {
   private final SearchQueryService searchQueryService;
   private final CheckoutTripService checkoutTripService;
   private final CheckoutDraftService checkoutDraftService;
+  private final AutoPaymentNoticeSender noticeSender;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
 
@@ -75,6 +75,7 @@ class AutoPaymentPreparer implements DisposableBean {
       SearchQueryService searchQueryService,
       CheckoutTripService checkoutTripService,
       CheckoutDraftService checkoutDraftService,
+      AutoPaymentNoticeSender noticeSender,
       Clock clock) {
     this.store = store;
     this.policy = policy;
@@ -82,6 +83,7 @@ class AutoPaymentPreparer implements DisposableBean {
     this.searchQueryService = searchQueryService;
     this.checkoutTripService = checkoutTripService;
     this.checkoutDraftService = checkoutDraftService;
+    this.noticeSender = noticeSender;
     this.clock = clock;
     this.executor = new SimpleAsyncTaskExecutor("auto-payment-");
     this.executor.setVirtualThreads(true);
@@ -116,7 +118,7 @@ class AutoPaymentPreparer implements DisposableBean {
     problem.ifPresent(reason -> store.skip(autoPaymentId, reason));
   }
 
-  /** 견적을 받아 적는다. 결제하면 안 되는 까닭이 있으면 돌려준다. */
+  /** 견적을 받아 적고 안내 메일을 보낸다. 결제하면 안 되는 까닭이 있으면 돌려준다. */
   private Optional<AutoPaymentReason> quote(AutoPayment payment) {
     Long userId = payment.getUserId();
     Long searchId = payment.getSearchId();
@@ -149,16 +151,12 @@ class AutoPaymentPreparer implements DisposableBean {
         .isPresent()) {
       return Optional.of(AutoPaymentReason.OVER_BUDGET);
     }
-    if (quoteTooShort(draft.expiresAt(), clock.instant())) {
-      return Optional.of(AutoPaymentReason.QUOTE_TOO_SHORT);
-    }
-    return Optional.empty();
+    // 견적을 적을 때까지 조합을 바꾸지 않았으므로(바꾸면 멈춘다) 앞에서 읽은 여행이 견적을 받은 여행이다.
+    return noticeSender.send(payment, trip, draft);
   }
 
-  /** 지금 메일을 보내면 3분을 다 세기 전에 견적이 만료되는가. */
-  static boolean quoteTooShort(Instant expiresAt, Instant now) {
-    return expiresAt.isBefore(
-        now.plus(AutoPaymentPolicy.WAIT).plus(AutoPaymentPolicy.QUOTE_MARGIN));
+  static long searchedAmount(CheckoutResDTO.CheckoutDraft draft) {
+    return draft.items().stream().mapToLong(CheckoutResDTO.CheckoutDraftItem::searchedAmount).sum();
   }
 
   private static AutoPayment.Quote quote(CheckoutResDTO.CheckoutDraft draft) {
@@ -166,7 +164,7 @@ class AutoPaymentPreparer implements DisposableBean {
         draft.checkoutId(),
         draft.orderName(),
         draft.totalAmount(),
-        draft.items().stream().mapToLong(CheckoutResDTO.CheckoutDraftItem::searchedAmount).sum(),
+        searchedAmount(draft),
         draft.currency(),
         draft.card().cardCompany(),
         draft.card().cardLast4(),

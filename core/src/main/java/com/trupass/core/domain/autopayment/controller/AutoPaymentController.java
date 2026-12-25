@@ -1,22 +1,31 @@
 package com.trupass.core.domain.autopayment.controller;
 
+import com.trupass.core.domain.autopayment.dto.AutoPaymentReqDTO;
 import com.trupass.core.domain.autopayment.dto.AutoPaymentResDTO;
+import com.trupass.core.domain.autopayment.service.AutoPaymentCancelService;
 import com.trupass.core.domain.autopayment.service.AutoPaymentQueryService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Tag(name = "auto-payments")
 public class AutoPaymentController {
   private final AutoPaymentQueryService queryService;
+  private final AutoPaymentCancelService cancelService;
 
-  public AutoPaymentController(AutoPaymentQueryService queryService) {
+  public AutoPaymentController(
+      AutoPaymentQueryService queryService, AutoPaymentCancelService cancelService) {
     this.queryService = queryService;
+    this.cancelService = cancelService;
   }
 
   @GetMapping("/auto-payments/me")
@@ -41,5 +50,30 @@ public class AutoPaymentController {
   public ApiResponse<AutoPaymentResDTO.AutoPaymentState> state(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.state(userId, searchId, versionNo));
+  }
+
+  @PostMapping("/auto-payments/{autoPaymentId}/cancel")
+  @Operation(
+      summary = "자동 결제 멈추기",
+      description =
+          "본문은 없다. 응답은 상태 조회와 같은 모양이다. PREPARING · SCHEDULED 면 CANCELLED 로 바꾼다. 검색하는 중에 멈춰도 검색은 계속된다. 이미 "
+              + "CANCELLED · SKIPPED 면 바꾸지 않고 그대로 준다. 없거나 내 것이 아니면 AUTOPAY404_1, 결제를 시작했으면(PAYING · COMPLETED "
+              + "· FAILED) AUTOPAY409_2.")
+  public ApiResponse<AutoPaymentResDTO.AutoPaymentState> cancel(
+      @LoginUserId Long userId, @PathVariable Long autoPaymentId) {
+    return ApiResponse.onSuccess(cancelService.cancel(userId, autoPaymentId));
+  }
+
+  @PostMapping("/auto-payments/cancel-by-token")
+  @SecurityRequirements
+  @Operation(
+      summary = "메일 링크로 자동 결제 멈추기(로그인 없이)",
+      description =
+          "Authorization 헤더 없이 부른다. 조합 안내 메일의 링크({프론트 주소}/auto-payment/stop#token=…)를 연 화면에서, 사용자가 버튼을 눌렀을 때만 "
+              + "보낸다. 여는 것만으로는 멈추지 않는다. 이미 멈췄거나 결제하지 않고 끝났으면 그 상태를 준다. 토큰이 비었거나 너무 길면 COMMON400_1, "
+              + "쓸 수 없는 링크면 AUTOPAY404_2, 결제를 시작했으면 AUTOPAY409_2.")
+  public ApiResponse<AutoPaymentResDTO.CancelledByToken> cancelByToken(
+      @Valid @RequestBody AutoPaymentReqDTO.CancelByToken request) {
+    return ApiResponse.onSuccess(cancelService.cancelByToken(request.token()));
   }
 }

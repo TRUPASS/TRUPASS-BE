@@ -215,6 +215,8 @@ trupass:
     mail-required: true
     # 기한이 지난 자동 결제를 찾는 주기
     check-interval: 5s
+    # 조합 안내 메일을 보내지 못했을 때 다시 보내는 간격. 검색이 끝나고 2분이 지나면 그만둔다.
+    mail-retry-interval: 10s
   # 운영 알림(domain/ops). 확인이 필요한 주문 · 결제 차이 · 보내지 못한 메일을 팀 메신저로 알린다.
   ops:
     # Slack 수신 웹훅 주소. Discord면 끝에 /slack을 붙인다. 비어 있으면 알리지 않는다.

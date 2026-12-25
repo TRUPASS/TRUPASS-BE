@@ -7,45 +7,24 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.jayway.jsonpath.JsonPath;
-import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.checkout.service.FakeMerchant;
-import com.trupass.core.domain.merchant.client.MerchantClient;
 import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
-import com.trupass.core.domain.search.service.SearchQueryService;
-import com.trupass.core.domain.search.service.SearchRunner;
-import com.trupass.core.support.AutoPaymentFixtures;
-import com.trupass.core.support.BookedTripTestSupport;
 import com.trupass.core.support.ClockOverride;
-import com.trupass.core.support.MutableClock;
-import com.trupass.core.support.StepUpTestSupport;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.IntStream;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
-import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -66,14 +45,7 @@ import org.testcontainers.utility.DockerImageName;
     })
 @AutoConfigureMockMvc
 @Testcontainers
-@Import({
-  StepUpTestSupport.class,
-  ClockOverride.class,
-  BookedTripTestSupport.class,
-  AutoPaymentFixtures.class,
-  AutoPaymentPrepareFlowTest.FakeMerchantConfig.class
-})
-class AutoPaymentPrepareFlowTest {
+class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
 
   @Container @ServiceConnection
   static final PostgreSQLContainer postgres =
@@ -85,46 +57,6 @@ class AutoPaymentPrepareFlowTest {
   @ServiceConnection(name = "redis")
   static final GenericContainer<?> redis =
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
-
-  @TestConfiguration(proxyBeanMethods = false)
-  static class FakeMerchantConfig {
-    @Bean
-    @Primary
-    MerchantClient fakeMerchant() {
-      return new FakeMerchant();
-    }
-  }
-
-  private static final LocalDate VALID_PASSPORT = LocalDate.of(2032, 5, 31);
-
-  @Autowired MockMvc mockMvc;
-  @Autowired JdbcTemplate jdbc;
-  @Autowired StepUpTestSupport stepUp;
-  @Autowired MutableClock clock;
-  @Autowired MerchantClient merchantClient;
-  @Autowired AutoPaymentFixtures fixtures;
-  @Autowired BookedTripTestSupport bookedTrips;
-  @Autowired AutoPaymentWatcher watcher;
-
-  @MockitoBean GoogleAuthClient googleAuthClient;
-  @MockitoBean SearchQueryService searchQueryService;
-  @MockitoBean SearchRunner searchRunner;
-
-  private FakeMerchant merchant;
-  private StepUpTestSupport.Session session;
-  private long userId;
-  private long cardId;
-
-  @BeforeEach
-  void setUp() throws Exception {
-    clock.set(ClockOverride.T0);
-    merchant = (FakeMerchant) merchantClient;
-    merchant.reset();
-    session = stepUp.verifiedLogin("auto-payment-" + UUID.randomUUID());
-    userId = session.userId();
-    cardId = fixtures.card(userId);
-    passengers(2);
-  }
 
   // ---------------------------------------------------------------- 켜기
 
@@ -161,16 +93,17 @@ class AutoPaymentPrepareFlowTest {
     clock.advance(Duration.ofSeconds(40));
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
 
-    awaitQuoted(searchId);
+    awaitStatus(searchId, "SCHEDULED");
     state(searchId)
-        .andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"))
         .andExpect(jsonPath("$.result.autoPayment.reason").value(nullValue()))
         .andExpect(jsonPath("$.result.autoPayment.amount").value(512_000))
         .andExpect(jsonPath("$.result.autoPayment.searchedAmount").value(500_000))
         .andExpect(jsonPath("$.result.autoPayment.currency").value("KRW"))
         .andExpect(jsonPath("$.result.autoPayment.orderName").value("대한항공 항공권 · 신주쿠 호텔 2박"))
         .andExpect(jsonPath("$.result.autoPayment.card.cardLast4").value("1234"))
-        .andExpect(jsonPath("$.result.autoPayment.scheduledAt").value(nullValue()));
+        .andExpect(jsonPath("$.result.autoPayment.noticeSentAt").value("2026-12-01T00:00:40Z"))
+        .andExpect(jsonPath("$.result.autoPayment.scheduledAt").value("2026-12-01T00:03:40Z"))
+        .andExpect(jsonPath("$.result.autoPayment.cancellable").value(true));
     assertThat(merchant.calls()).as("견적만 받고 예약 · 결제는 하지 않는다").containsExactly("QUOTE A", "QUOTE B");
     Map<String, Object> checkout =
         jdbc.queryForMap(
@@ -223,7 +156,7 @@ class AutoPaymentPrepareFlowTest {
     List<Long> travelers = travelers(2);
     long searchId = searchId(start(travelers));
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
-    awaitQuoted(searchId);
+    awaitStatus(searchId, "SCHEDULED");
 
     start(travelers)
         .andExpect(status().isConflict())
@@ -234,7 +167,7 @@ class AutoPaymentPrepareFlowTest {
         .andExpect(jsonPath("$.result.pending.searchId").value((int) searchId));
 
     start(null).andExpect(status().isOk());
-    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
+    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("SCHEDULED"));
   }
 
   @Test
@@ -287,8 +220,7 @@ class AutoPaymentPrepareFlowTest {
     given(searchQueryService.budget(eq(userId), anyLong(), anyInt()))
         .willReturn(Optional.of(500_000L));
     long searchId = startAndFinish(2);
-    awaitQuoted(searchId);
-    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
+    awaitStatus(searchId, "SCHEDULED");
   }
 
   @Test
@@ -332,8 +264,7 @@ class AutoPaymentPrepareFlowTest {
     jdbc.update("UPDATE checkouts SET status = 'CANCELLED' WHERE id = ?", booked);
     bookedTrips.trip(userId, "COMPLETED", null, "2026-12-21", 3);
     long searchId = startAndFinish(2);
-    awaitQuoted(searchId);
-    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
+    awaitStatus(searchId, "SCHEDULED");
   }
 
   @Test
@@ -352,8 +283,7 @@ class AutoPaymentPrepareFlowTest {
 
     merchant.quoteExpiresAt(ClockOverride.T0.plusSeconds(210));
     long searchId = startAndFinish(2);
-    awaitQuoted(searchId);
-    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
+    awaitStatus(searchId, "SCHEDULED");
   }
 
   // ---------------------------------------------------------------- 검색과 기한
@@ -380,122 +310,33 @@ class AutoPaymentPrepareFlowTest {
   }
 
   @Test
-  void 검색이_끝나고_2분_안에_메일을_보내지_못하면_결제하지_않는다() throws Exception {
+  void 검색하는_시간은_메일_기한에_세지_않는다() throws Exception {
     autoMandate();
     long searchId = searchId(start(travelers(2)));
     clock.advance(Duration.ofMinutes(5));
     watcher.watch();
-    state(searchId)
-        .andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING")); // 검색하는 시간은 세지 않는다.
+    state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
 
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
-    awaitQuoted(searchId);
+    awaitStatus(searchId, "SCHEDULED");
+  }
+
+  @Test
+  void 메일을_준비하던_서버가_꺼졌으면_2분이_지난_뒤_결제하지_않고_끝낸다() throws Exception {
+    autoMandate();
+    long searchId = searchId(start(travelers(2)));
+    // 견적을 받던 스레드 없이 기한만 남은 상태
+    jdbc.update(
+        "UPDATE auto_payments SET notice_deadline_at = TIMESTAMPTZ '2026-12-01T00:02:00Z'"
+            + " WHERE search_id = ?",
+        searchId);
+
     clock.advance(Duration.ofSeconds(119));
     watcher.watch();
     state(searchId).andExpect(jsonPath("$.result.autoPayment.status").value("PREPARING"));
     clock.advance(Duration.ofSeconds(1));
     watcher.watch();
     assertSkipped(searchId, "NOTICE_NOT_SENT");
-  }
-
-  // ---------------------------------------------------------------- 도우미
-
-  private void passengers(int count) {
-    given(searchQueryService.selectedTrip(eq(userId), anyLong(), anyInt()))
-        .willAnswer(call -> AutoPaymentFixtures.tokyo(call.getArgument(1), count));
-  }
-
-  private long autoMandate() {
-    return fixtures.mandate(userId, cardId, 1_000_000, 2_000_000, "AUTO_AFTER_NOTICE");
-  }
-
-  private void revoke(long mandateId) {
-    jdbc.update(
-        "UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE id = ?", mandateId);
-  }
-
-  private List<Long> travelers(int count) {
-    return IntStream.range(0, count)
-        .mapToObj(i -> fixtures.traveler(userId, VALID_PASSPORT))
-        .toList();
-  }
-
-  private ResultActions start(List<Long> travelerIds) throws Exception {
-    return startRaw(
-        travelerIds == null
-            ? "null"
-            : "{\"travelerIds\":" + travelerIds + ",\"personalInfoAgreed\":true}");
-  }
-
-  private ResultActions startRaw(String autoPayment) throws Exception {
-    return mockMvc.perform(
-        post("/searches")
-            .header("Authorization", session.bearer())
-            .contentType(MediaType.APPLICATION_JSON)
-            .content(
-                "{\"flightSentence\":\"도쿄 2박\",\"staySentence\":\"\",\"experienceSentence\":\"\","
-                    + "\"autoPayment\":"
-                    + autoPayment
-                    + "}"));
-  }
-
-  private void refuse(List<Long> travelerIds, int status, String code) throws Exception {
-    start(travelerIds).andExpect(status().is(status)).andExpect(jsonPath("$.code").value(code));
-    assertThat(searches()).as("검색도 저장하지 않는다").isZero();
-  }
-
-  private int searches() {
-    return jdbc.queryForObject(
-        "SELECT count(*) FROM searches WHERE user_id = ?", Integer.class, userId);
-  }
-
-  private long startAndFinish(int travelers) throws Exception {
-    long searchId = searchId(start(travelers(travelers)).andExpect(status().isOk()));
-    fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
-    return searchId;
-  }
-
-  private static long searchId(ResultActions started) throws Exception {
-    Number id =
-        JsonPath.read(started.andReturn().getResponse().getContentAsString(), "$.result.searchId");
-    return id.longValue();
-  }
-
-  private ResultActions state(long searchId) throws Exception {
-    return mockMvc.perform(
-        get("/searches/" + searchId + "/versions/1/auto-payment")
-            .header("Authorization", session.bearer()));
-  }
-
-  private ResultActions mine() throws Exception {
-    return mockMvc.perform(get("/auto-payments/me").header("Authorization", session.bearer()));
-  }
-
-  private void assertSkipped(long searchId, String reason) throws Exception {
-    await(
-        "SELECT count(*) FROM auto_payments WHERE search_id = ? AND status = 'SKIPPED'", searchId);
-    state(searchId)
-        .andExpect(jsonPath("$.result.autoPayment.reason").value(reason))
-        .andExpect(jsonPath("$.result.autoPayment.charge").value("NONE"))
-        .andExpect(jsonPath("$.result.autoPayment.cancellable").value(false));
-  }
-
-  /** 견적과 조건 확인이 끝날 때까지 기다린다. 확인이 견적을 적은 바로 뒤라, 조금 더 기다려 그 결과까지 본다. */
-  private void awaitQuoted(long searchId) throws Exception {
-    await(
-        "SELECT count(*) FROM auto_payments WHERE search_id = ? AND amount IS NOT NULL", searchId);
-    Thread.sleep(100);
-  }
-
-  private void await(String sql, long searchId) throws Exception {
-    for (int i = 0; i < 100; i++) {
-      if (jdbc.queryForObject(sql, Integer.class, searchId) == 1) {
-        return;
-      }
-      Thread.sleep(50);
-    }
-    throw new AssertionError(
-        "not reached: "
-            + jdbc.queryForList("SELECT * FROM auto_payments WHERE search_id = ?", searchId));
+    assertThat(mails).isEmpty();
   }
 }
