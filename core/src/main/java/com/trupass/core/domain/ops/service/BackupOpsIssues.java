@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,7 +37,7 @@ class BackupOpsIssues implements OpsIssueSource {
 
   @Override
   @Transactional(readOnly = true)
-  public List<OpsIssue> open() {
+  public Stream<OpsIssue> open() {
     Instant now = clock.instant();
     List<OpsIssue> issues = new ArrayList<>();
     for (BackupStatus status : repository.findAll()) {
@@ -58,7 +59,7 @@ class BackupOpsIssues implements OpsIssueSource {
                 "DB 백업 컨테이너가 멈춤: 마지막 확인 " + AT.format(status.getCheckedAt())));
       }
     }
-    return issues;
+    return issues.stream();
   }
 
   /** 다시 성공하거나 다시 떴다가 멈추면 {@code since}가 달라져 다시 알린다. */

@@ -45,9 +45,9 @@ public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long
           + " and m.nextAttemptAt <= :now order by m.nextAttemptAt, m.id")
   List<Long> findDue(@Param("now") Instant now, Limit limit);
 
-  /** 그 상태의 메일 중 그 오류가 아닌 것을 최근 것부터(운영 알림). */
-  List<DocumentMail> findByStatusAndErrorCodeNotInOrderByIdDesc(
-      MailStatus status, Collection<String> errorCodes, Limit limit);
+  /** 그 상태의 메일 중 그 오류가 아닌 것을 {@code after} 다음 번호부터(운영 알림). */
+  List<DocumentMail> findByStatusAndErrorCodeNotInAndIdGreaterThanOrderById(
+      MailStatus status, Collection<String> errorCodes, Long after, Limit limit);
 
   /** 행을 읽지 않고 다음 차례만 미룬다. 읽지 못하는 행에도 쓴다. */
   @Modifying

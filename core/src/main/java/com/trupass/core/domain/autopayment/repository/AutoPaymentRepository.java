@@ -66,8 +66,9 @@ public interface AutoPaymentRepository extends JpaRepository<AutoPayment, Long> 
           + " and a.resultMailNextAt <= :now order by a.resultMailNextAt")
   List<Long> findResultMailsDue(@Param("now") Instant now, Limit limit);
 
-  List<AutoPayment> findByResultMailStatusAndResultMailErrorNotOrderByIdDesc(
-      ResultMailStatus status, String errorCode, Limit limit);
+  /** 결과 메일이 그 상태이고 그 오류가 아닌 것을 {@code after} 다음 번호부터(운영 알림). */
+  List<AutoPayment> findByResultMailStatusAndResultMailErrorNotAndIdGreaterThanOrderById(
+      ResultMailStatus status, String errorCode, Long after, Limit limit);
 
   /** 탈퇴한 회원의 여행자 번호와 메일 링크를 지운다. */
   @Modifying(flushAutomatically = true)
