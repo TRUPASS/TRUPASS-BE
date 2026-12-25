@@ -80,7 +80,9 @@ import org.testcontainers.utility.DockerImageName;
       "trupass.search.ignav.enabled=false",
       "trupass.search.serpapi.enabled=false",
       "trupass.search.fx.enabled=false",
-      "trupass.search.mofa.service-key="
+      "trupass.search.mofa.service-key=",
+      // 검색이 끝나기 전에 주기 작업이 자동 결제를 끝내지 않게 한다.
+      "trupass.auto-payment.check-interval=1h"
     })
 @AutoConfigureMockMvc
 @Testcontainers

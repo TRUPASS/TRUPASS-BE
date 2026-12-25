@@ -19,8 +19,6 @@ public interface AutoPaymentRepository extends JpaRepository<AutoPayment, Long> 
   Optional<AutoPayment> findByUserIdAndStatusIn(
       Long userId, Collection<AutoPaymentStatus> statuses);
 
-  boolean existsByUserIdAndStatusIn(Long userId, Collection<AutoPaymentStatus> statuses);
-
   List<AutoPayment> findByStatusInOrderById(Collection<AutoPaymentStatus> statuses);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
