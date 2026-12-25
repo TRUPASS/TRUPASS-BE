@@ -3,6 +3,7 @@ package com.trupass.core.domain.autopayment.service;
 import com.trupass.core.domain.document.service.AccountMailService;
 import com.trupass.core.global.config.TrupassProperties;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +35,11 @@ class AutoPaymentPolicy {
     if (settings.enabled() && !open) {
       log.warn("자동 결제를 켰지만 열지 않는다: app-url 있음={}, 메일 발송 가능={}", linkable, mailable);
     }
+  }
+
+  /** 지금 메일을 보내면 3분을 다 세기 전에 견적이 만료되는가. */
+  static boolean quoteTooShort(Instant expiresAt, Instant now) {
+    return expiresAt.isBefore(now.plus(WAIT).plus(QUOTE_MARGIN));
   }
 
   /** 이 회원에게 자동 결제를 열었는가. 닫혀 있으면 켤 수 없고, 기다리던 것도 결제하지 않는다. */

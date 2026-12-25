@@ -79,6 +79,10 @@ public final class AutoPaymentResDTO {
       @Schema(description = "자동 결제를 켜지 않은 검색이면 null", nullable = true)
           @Nullable AutoPaymentInfo autoPayment) {}
 
+  @Schema(description = "메일 링크로 멈춘 결과")
+  public record CancelledByToken(
+      @Schema(description = "CANCELLED(멈췄다) | SKIPPED(이미 결제하지 않고 끝났다)") AutoPaymentStatus status) {}
+
   @Schema(description = "지금 켤 수 없는 까닭. 켜면 POST /searches 가 돌려줄 오류와 같다")
   public record AutoPaymentBlock(
       @Schema(example = "MANDATE404_2") String code,

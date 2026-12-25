@@ -139,7 +139,7 @@ payment/
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
-| `autopayment` | `AutoPaymentController`(`GET /auto-payments/me`, `GET /searches/{id}/versions/{no}/auto-payment`), `AutoPaymentReservationService`(검색을 시작하며 켜기), `AutoPaymentPreparer`(검색 완료 → 견적과 조건 확인), `AutoPaymentWatcher`(기한이 지났거나 기능을 끈 것 끝내기), `AutoPaymentStore`, `AutoPayment`(V39), `AutoPaymentPolicy`(여는 설정과 시간 규칙) | 조합 안내 메일과 멈추기, 3분 뒤 결제와 결과 메일 |
+| `autopayment` | `AutoPaymentController`(`GET /auto-payments/me`, `GET /searches/{id}/versions/{no}/auto-payment`, `POST /auto-payments/{id}/cancel`, `POST /auto-payments/cancel-by-token`), `AutoPaymentReservationService`(검색을 시작하며 켜기), `AutoPaymentPreparer`(검색 완료 → 견적과 조건 확인), `AutoPaymentNoticeSender`(조합 안내 메일), `AutoPaymentCancelService`(멈추기), `AutoPaymentWatcher`(기한이 지났거나 기능을 끈 것 끝내기), `AutoPaymentStore`, `AutoPayment`(V39 · V40), `AutoPaymentPolicy`(여는 설정과 시간 규칙) | 3분 뒤 결제와 결과 메일 |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateController`(`/mandates`), `MandateSigningService` · `MandateRegisterService`(패스키 서명 요청 · 검증 · 등록. [ADR-0003](adr/0003-webauthn-library-candidates.md)), `MandateRevokeService`, `MandateQueryService`, `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
@@ -592,14 +592,18 @@ ORDER BY d.found_at;
 
 검색을 시작할 때 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
 
-지금은 견적과 조건 확인까지 있다. 안내 메일이 아직 없어, 켜더라도 검색이 끝나고 2분이 지나면 결제하지 않고 끝난다(`NOTICE_NOT_SENT`).
+지금은 조합 안내 메일과 멈추기까지 있다. 3분이 지나도 아직 결제하지 않으므로, `SCHEDULED`는 사용자가 멈추거나 기능을 끌 때까지 남는다.
 
 - **기본은 꺼짐이다.** `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
 - **동의는 결제 권한의 승인 방식 `AUTO_AFTER_NOTICE`로 받는다.** `AUTO_WITHIN_LIMIT`는 자동 결제에 동의한 것으로 보지 않는다. 승인 방식은 서명한 내용이라 바꿀 수 없고, 폐기한 뒤 새로 등록한다.
 - **켤 때**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
 - **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 적은 예산 → 견적 만료까지 남은 시간(3분 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.
+- **조합 안내 메일**: `AutoPaymentNoticeSender`가 멈추기 링크의 해시를 먼저 적고(`cancel_token_hash`) `AutoPaymentMailService`로 보낸다. 확정된 예약이 없을 때 보내므로 여행 메일 대기열(`DocumentMailSender`)을 쓰지 않는다. 발송 서비스가 받은 시각부터 3분을 세고 `SCHEDULED`로 바꾼다. 한때의 오류면 10초마다 다시 보내고, 거절당했거나 2분이 지나면 `NOTICE_NOT_SENT`로 끝낸다. 보낸 뒤 적기 전에 서버가 꺼지면 3분을 세지 않으므로 결제하지 않는다.
+- **멈추기**: 줄을 잠그고 `PREPARING` · `SCHEDULED`일 때만 `CANCELLED`로 바꾼다. 결제를 시작했으면 `AUTOPAY409_2`다. 기능을 꺼도 멈출 수 있다.
+  - 메일 링크는 `{화면 주소}/auto-payment/stop#token=…`이다. 토큰은 난수 32바이트이고 메일에만 적는다. DB에는 SHA-256만 두고 로그에 남기지 않는다. `POST`로만 멈추고 상태만 돌려준다.
+  - 조합을 다른 것으로 바꾸거나 수정 요청을 보내면 같은 트랜잭션에서 멈춘다(`SearchChangedEvent`). 직접 주문을 만들거나 승인하려 하면 그 전에 멈춘다(`DirectCheckoutEvent`). 탈퇴하면 멈추고 여행자 번호와 링크를 지운다.
 - **끝난 까닭은 `reason`에 남긴다.** 실패해도 자동으로 다시 하지 않는다.
-- **서버가 다시 떠도** 저장된 기한만 본다. 견적을 받던 중에 꺼졌으면 이어서 하지 않고, `AutoPaymentWatcher`(5초마다)가 기한이 지난 것을 끝낸다. 검색하던 중에 꺼졌으면 `StaleSearchCleaner`가 검색을 실패로 바꾸며 함께 끝낸다.
+- **서버가 다시 떠도** 저장된 기한만 본다. 견적을 받거나 메일을 보내던 중에 꺼졌으면 이어서 하지 않고, `AutoPaymentWatcher`(5초마다)가 기한이 지난 것을 끝낸다. 검색하던 중에 꺼졌으면 `StaleSearchCleaner`가 검색을 실패로 바꾸며 함께 끝낸다.
 
 ### 예약 취소와 환불 (`checkout`)
 

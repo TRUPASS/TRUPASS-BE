@@ -7,6 +7,7 @@ import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchChangedEvent;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
@@ -14,6 +15,7 @@ import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.time.Clock;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,6 +35,7 @@ public class SearchCombinationService {
   private final SearchStayOfferRepository stayOfferRepository;
   private final StayGeocoder stayGeocoder;
   private final TransactionTemplate transaction;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
   public SearchCombinationService(
@@ -42,6 +45,7 @@ public class SearchCombinationService {
       SearchStayOfferRepository stayOfferRepository,
       StayGeocoder stayGeocoder,
       PlatformTransactionManager transactionManager,
+      ApplicationEventPublisher events,
       Clock clock) {
     this.finder = finder;
     this.combinationRepository = combinationRepository;
@@ -49,6 +53,7 @@ public class SearchCombinationService {
     this.stayOfferRepository = stayOfferRepository;
     this.stayGeocoder = stayGeocoder;
     this.transaction = new TransactionTemplate(transactionManager);
+    this.events = events;
     this.clock = clock;
   }
 
@@ -61,6 +66,8 @@ public class SearchCombinationService {
    *   <li>이 버전의 후보가 아니면 {@code COMBINATION400_1}(항공)·{@code COMBINATION400_2}(숙소).
    *   <li>숙소 날짜가 항공 일정(가는 편 도착일 ~ 오는 편 출발일)과 다르면 {@code COMBINATION400_4}. 날짜가 없는 예전 후보는 보지 않는다.
    * </ul>
+   *
+   * <p>다른 조합으로 바꾸면 이 검색의 자동 결제가 멈춘다({@link SearchChangedEvent}).
    *
    * <p>고른 숙소에 좌표가 없으면 바꾼 뒤 이름으로 찾아 채운다. 못 찾아도 실패하지 않는다.
    */
@@ -100,8 +107,14 @@ public class SearchCombinationService {
             .findBySearchVersionId(version.getId())
             .orElseThrow(() -> new GeneralException(CombinationErrorCode.COMBINATION_NOT_FOUND));
 
+    boolean changed =
+        !combination.getFlightOfferId().equals(flight.getId())
+            || !combination.getStayOfferId().equals(stay.getId());
     combination.change(flight, stay, Money.krw(0), clock.instant());
     combinationRepository.flush();
+    if (changed) {
+      events.publishEvent(new SearchChangedEvent(searchId, SearchChangedEvent.Change.COMBINATION));
+    }
     return new Changed(
         SearchResponseMapper.combination(version, combination, flight, stay),
         version.getDestinationCityCode());

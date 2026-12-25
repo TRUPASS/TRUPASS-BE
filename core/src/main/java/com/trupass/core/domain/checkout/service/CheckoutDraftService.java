@@ -6,6 +6,7 @@ import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.CheckoutTrip;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.event.DirectCheckoutEvent;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.client.MerchantClient;
@@ -34,6 +35,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /**
@@ -61,6 +63,7 @@ public class CheckoutDraftService {
   private final MandateAuthorizationService mandateAuthorizationService;
   private final PaymentChargeService paymentChargeService;
   private final CheckoutStore store;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
   private final Duration draftTtl;
 
@@ -71,6 +74,7 @@ public class CheckoutDraftService {
       MandateAuthorizationService mandateAuthorizationService,
       PaymentChargeService paymentChargeService,
       CheckoutStore store,
+      ApplicationEventPublisher events,
       Clock clock,
       @Value("${trupass.checkout.draft-ttl:10m}") Duration draftTtl) {
     this.searchQueryService = searchQueryService;
@@ -79,6 +83,7 @@ public class CheckoutDraftService {
     this.mandateAuthorizationService = mandateAuthorizationService;
     this.paymentChargeService = paymentChargeService;
     this.store = store;
+    this.events = events;
     this.clock = clock;
     this.draftTtl = draftTtl;
   }
@@ -101,6 +106,8 @@ public class CheckoutDraftService {
    *     {@code CHECKOUT409_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
   public CheckoutResDTO.CheckoutDraft create(Long userId, CheckoutReqDTO.CreateCheckout request) {
+    // 직접 결제하려는 것이다. 자동 결제가 그사이 결제하지 않게 먼저 멈춘다. 초안을 만들지 못해도 멈춘 채로 둔다.
+    events.publishEvent(new DirectCheckoutEvent(userId));
     return create(
         userId, request.searchId(), request.versionNo(), request.travelerIds(), clock.instant());
   }

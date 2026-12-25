@@ -263,6 +263,15 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.addons").value(empty()))
         .andExpect(jsonPath("$.result.currency").value("KRW"));
 
+    // 자동 결제가 기다리는 중이면, 같은 조합을 다시 보낸 것으로는 멈추지 않고 다른 조합으로 바꾸면 멈춘다
+    long autoPayment = autoPayment(searchId);
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":" + firstFlightId + ",\"stayOfferId\":" + firstStayId + "}")
+        .andExpect(status().isOk());
+    assertThat(autoPaymentStatus(autoPayment)).isEqualTo("PREPARING");
+
     // 비싼 항공 · 그 항공의 조식 숙소로 바꾸면 서버가 후보 금액으로 다시 계산한다
     long nhId = id(offers, "$.result.flights[1].flightOfferId");
     long breakfastStayId = id(offers, "$.result.flights[1].stays[1].stayOfferId");
@@ -280,6 +289,7 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.totalAmount").value(720_000))
         .andExpect(jsonPath("$.result.budgetGap").value(BUDGET - 720_000));
     combination(token, searchId).andExpect(jsonPath("$.result.totalAmount").value(720_000));
+    assertThat(autoPaymentStatus(autoPayment)).isEqualTo("CANCELLED COMBINATION_CHANGED");
 
     // 이 검색의 후보가 아니면 거절한다
     changeCombination(
@@ -846,6 +856,11 @@ class SearchFlowTest {
         """,
         Long.class,
         searchId);
+  }
+
+  private String autoPaymentStatus(long id) {
+    return jdbc.queryForObject(
+        "SELECT concat_ws(' ', status, reason) FROM auto_payments WHERE id = ?", String.class, id);
   }
 
   private String awaitAutoPayment(long id) throws Exception {

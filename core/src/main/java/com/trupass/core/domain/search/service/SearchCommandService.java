@@ -5,6 +5,7 @@ import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.Search;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchChangedEvent;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchRepository;
@@ -98,6 +99,8 @@ public class SearchCommandService {
   /**
    * 수정 요청으로 새 버전을 만들고 바로 돌려준다. 최신 버전의 문장 3개를 그대로 옮기고 수정 요청만 붙인다. 최신 버전이 실패·취소였어도 받는다(결과 비교는 앞의 끝난
    * 버전과 한다). 진행 중인 검색이 있으면 {@code SEARCH409_1}, 하루 횟수를 넘으면 {@code SEARCH429_1}.
+   *
+   * <p>이 검색의 자동 결제가 기다리고 있었으면 멈춘다({@link SearchChangedEvent}).
    */
   @Transactional
   public SearchResDTO.Started revise(Long userId, Long searchId, SearchReqDTO.Revise request) {
@@ -121,6 +124,7 @@ public class SearchCommandService {
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
+    events.publishEvent(new SearchChangedEvent(searchId, SearchChangedEvent.Change.REVISION));
     events.publishEvent(new SearchStartedEvent(version.getId()));
     return new SearchResDTO.Started(
         searchId,

@@ -35,6 +35,18 @@ public enum AutoPaymentReason {
 
   // ---- 사용자가 한 일로 멈췄다(CANCELLED)
 
+  /** 화면에서 멈췄다. */
+  USER,
+  /** 메일 링크로 멈췄다. */
+  MAIL_LINK,
   /** 검색을 취소했다. */
-  SEARCH_CANCELED;
+  SEARCH_CANCELED,
+  /** 조합을 바꿨다. */
+  COMBINATION_CHANGED,
+  /** 수정 요청을 보냈다. */
+  REVISION_REQUESTED,
+  /** 직접 결제를 시작했다. */
+  DIRECT_PAYMENT,
+  /** 탈퇴했다. */
+  WITHDRAWN;
 }
