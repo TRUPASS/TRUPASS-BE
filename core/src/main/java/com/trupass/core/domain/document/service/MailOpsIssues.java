@@ -1,9 +1,8 @@
 package com.trupass.core.domain.document.service;
 
-import com.trupass.core.domain.document.entity.DocumentMail;
-import com.trupass.core.domain.document.entity.enums.MailStatus;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.repository.DocumentMailRepository;
+import com.trupass.core.domain.document.repository.DocumentMailRepository.Failed;
 import com.trupass.core.domain.ops.service.OpsIssue;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.user.exception.UserErrorCode;
@@ -31,21 +30,18 @@ class MailOpsIssues implements OpsIssueSource {
   @Override
   public Stream<OpsIssue> open() {
     return OpsIssueSource.readAll(
-            after ->
-                repository.findByStatusAndErrorCodeNotInAndIdGreaterThanOrderById(
-                    MailStatus.FAILED, NOT_NEEDED, after, Limit.of(PAGE_SIZE)),
-            DocumentMail::getId)
+            after -> repository.findFailed(NOT_NEEDED, after, Limit.of(PAGE_SIZE)), Failed::id)
         .map(m ->
             OpsIssue.of(
                 "mail-failed",
-                m.getId(),
-                m.getCreatedAt(),
+                m.id(),
+                m.createdAt(),
                 "메일을 보내지 못함: 주문 "
-                    + m.getCheckoutId()
+                    + m.checkoutId()
                     + ", "
-                    + m.getReason()
+                    + m.reason()
                     + " ("
-                    + m.getErrorCode()
+                    + m.errorCode()
                     + ")"));
   }
 }
