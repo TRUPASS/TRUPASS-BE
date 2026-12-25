@@ -356,6 +356,10 @@ class UserProfileFlowTest {
     Map<String, Object> withdrawOp = doc.read("$.paths['/users/me'].delete");
     assertThat(withdrawOp).isNotNull();
 
+    // 전역 bearerAuth 요구를 빈 목록으로 덮어야 스펙에 로그인 없이 부르는 API로 나온다.
+    List<Object> termsSecurity = doc.read("$.paths['/terms'].get.security");
+    assertThat(termsSecurity).isNotNull().isEmpty();
+
     List<String> profileRequired = doc.read("$.components.schemas.Profile.required");
     assertThat(profileRequired).containsExactlyInAnyOrder("nickname", "birthYear", "agreements");
     List<String> agreementsRequired = doc.read("$.components.schemas.Agreements.required");

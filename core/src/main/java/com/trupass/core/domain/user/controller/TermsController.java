@@ -4,6 +4,7 @@ import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +22,7 @@ public class TermsController {
   }
 
   @GetMapping
+  @SecurityRequirements
   @Operation(
       summary = "약관 판",
       description =
