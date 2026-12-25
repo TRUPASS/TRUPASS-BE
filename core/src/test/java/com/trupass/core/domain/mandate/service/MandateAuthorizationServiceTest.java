@@ -74,6 +74,41 @@ class MandateAuthorizationServiceTest {
   }
 
   @Test
+  void 메일로_알린_뒤_자동_결제하는_권한도_직접_결제할_때는_재확인이_필요하다() {
+    given(mandate.getApprovalMode()).willReturn(ApprovalMode.AUTO_AFTER_NOTICE);
+    given(repository.findByIdAndUserId(11L, USER)).willReturn(Optional.of(mandate));
+
+    assertThat(service.authorize(USER, Money.krw(1), FLIGHT_STAY, 0, NOW).passkeyRequired())
+        .isTrue();
+    assertThat(service.passkeyRequired(USER, 11L)).isTrue();
+  }
+
+  @Test
+  void 자동_결제에_동의한_권한만_자동_결제를_허락한다() {
+    assertError(
+        () -> service.requireAutoAfterNotice(USER, FLIGHT_STAY, NOW),
+        MandateErrorCode.AUTO_PAYMENT_NOT_ALLOWED);
+    given(mandate.getApprovalMode()).willReturn(ApprovalMode.PASSKEY_EVERY_PAYMENT);
+    assertError(
+        () -> service.requireAutoAfterNotice(USER, FLIGHT_STAY, NOW),
+        MandateErrorCode.AUTO_PAYMENT_NOT_ALLOWED);
+
+    given(mandate.getApprovalMode()).willReturn(ApprovalMode.AUTO_AFTER_NOTICE);
+    assertThat(service.requireAutoAfterNotice(USER, FLIGHT_STAY, NOW).paymentMethodId())
+        .isEqualTo(22L);
+
+    given(mandate.isAllowStay()).willReturn(false);
+    assertError(
+        () -> service.requireAutoAfterNotice(USER, FLIGHT_STAY, NOW),
+        MandateErrorCode.CATEGORY_NOT_ALLOWED);
+    given(repository.findByUserIdAndStatus(USER, MandateStatus.ACTIVE))
+        .willReturn(Optional.empty());
+    assertError(
+        () -> service.requireAutoAfterNotice(USER, FLIGHT_STAY, NOW),
+        MandateErrorCode.NO_USABLE_MANDATE);
+  }
+
+  @Test
   void 권한이_없거나_유효기간이_지났으면_MANDATE404_2() {
     given(mandate.statusOn(LocalDate.of(2026, 12, 1))).willReturn(MandateStatus.EXPIRED);
     assertError(
