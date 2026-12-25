@@ -70,9 +70,20 @@ public final class UserResDTO {
   /**
    * 약관 하나의 지금 판. {@code GET /terms}.
    *
+   * @param title 화면에 보여 줄 약관 이름
    * @param version 지금 약관의 판(예: v1). 바뀌면 이전 판에 동의한 회원은 다시 동의해야 한다.
    */
-  public record TermsInfo(TermsType type, boolean required, String version) {}
+  public record TermsInfo(
+      TermsType type,
+      @Schema(description = "화면에 보여 줄 약관 이름", example = "Trupass 이용약관") String title,
+      @Schema(description = "필수 동의 여부") boolean required,
+      @Schema(description = "지금 약관의 판. 바뀌면 이전 판에 동의한 회원은 다시 동의해야 한다", example = "v1")
+          String version) {
+
+    public static TermsInfo from(TermsType type) {
+      return new TermsInfo(type, type.title(), type.isRequired(), type.currentVersion());
+    }
+  }
 
   /**
    * 추천에 쓰는 회원 성향(서비스 내부용, API 응답 아님). 출생 연도 대신 연령대만 담는다.
