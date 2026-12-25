@@ -2,7 +2,6 @@ package com.trupass.core.domain.autopayment.repository;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
-import com.trupass.core.domain.autopayment.entity.enums.ResultMailStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -66,9 +65,17 @@ public interface AutoPaymentRepository extends JpaRepository<AutoPayment, Long> 
           + " and a.resultMailNextAt <= :now order by a.resultMailNextAt")
   List<Long> findResultMailsDue(@Param("now") Instant now, Limit limit);
 
-  /** 결과 메일이 그 상태이고 그 오류가 아닌 것을 {@code after} 다음 번호부터(운영 알림). */
-  List<AutoPayment> findByResultMailStatusAndResultMailErrorNotAndIdGreaterThanOrderById(
-      ResultMailStatus status, String errorCode, Long after, Limit limit);
+  /** 끝내 보내지 못한 결과 메일. {@code reason}은 이 버전이 모르는 값이어도 읽도록 글자 그대로 둔다. */
+  record FailedResultMail(Long id, String reason, String errorCode, Instant createdAt) {}
+
+  /** 결과 메일을 보내지 못한 것 중 그 오류가 아닌 것을 {@code after} 다음 번호부터(운영 알림). */
+  @Query(
+      "select new com.trupass.core.domain.autopayment.repository.AutoPaymentRepository$FailedResultMail("
+          + "a.id, cast(a.reason as String), a.resultMailError, a.createdAt)"
+          + " from AutoPayment a where a.resultMailStatus = ResultMailStatus.FAILED"
+          + " and a.resultMailError <> :errorCode and a.id > :after order by a.id")
+  List<FailedResultMail> findFailedResultMails(
+      @Param("errorCode") String errorCode, @Param("after") Long after, Limit limit);
 
   /** 탈퇴한 회원의 여행자 번호와 메일 링크를 지운다. */
   @Modifying(flushAutomatically = true)

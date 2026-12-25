@@ -1,8 +1,7 @@
 package com.trupass.core.domain.autopayment.service;
 
-import com.trupass.core.domain.autopayment.entity.AutoPayment;
-import com.trupass.core.domain.autopayment.entity.enums.ResultMailStatus;
 import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository;
+import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository.FailedResultMail;
 import com.trupass.core.domain.ops.service.OpsIssue;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.user.exception.UserErrorCode;
@@ -23,23 +22,20 @@ class AutoPaymentOpsIssues implements OpsIssueSource {
   public Stream<OpsIssue> open() {
     return OpsIssueSource.readAll(
             after ->
-                repository.findByResultMailStatusAndResultMailErrorNotAndIdGreaterThanOrderById(
-                    ResultMailStatus.FAILED,
-                    UserErrorCode.WITHDRAWN_USER.getCode(),
-                    after,
-                    Limit.of(PAGE_SIZE)),
-            AutoPayment::getId)
+                repository.findFailedResultMails(
+                    UserErrorCode.WITHDRAWN_USER.getCode(), after, Limit.of(PAGE_SIZE)),
+            FailedResultMail::id)
         .map(a ->
             OpsIssue.of(
                 "auto-payment-mail-failed",
-                a.getId(),
-                a.getCreatedAt(),
+                a.id(),
+                a.createdAt(),
                 "자동 결제 결과 메일을 보내지 못함: 자동 결제 "
-                    + a.getId()
+                    + a.id()
                     + " ("
-                    + a.getReason()
+                    + a.reason()
                     + ", "
-                    + a.getResultMailError()
+                    + a.errorCode()
                     + ")"));
   }
 }

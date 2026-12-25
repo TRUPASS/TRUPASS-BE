@@ -63,14 +63,12 @@ class OpsAlerter {
     List<OpsIssue> issues = new ArrayList<>();
     for (OpsIssueSource source : sources) {
       try {
-        issues.addAll(
-            source
-                .open()
-                .gather(Gatherers.windowFixed(OpsIssueSource.PAGE_SIZE))
-                .flatMap(page -> store.unsent(page).stream())
-                .toList());
+        source
+            .open()
+            .gather(Gatherers.windowFixed(OpsIssueSource.PAGE_SIZE))
+            .forEach(page -> issues.addAll(store.unsent(page)));
       } catch (RuntimeException e) {
-        // 한 도메인을 읽지 못해도 나머지는 알린다.
+        // 한 도메인을 끝까지 읽지 못해도 앞에서 찾은 일과 나머지 도메인은 알린다.
         log.error("ops issues not read: source={}", source.getClass().getSimpleName(), e);
       }
     }

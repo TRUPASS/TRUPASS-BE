@@ -197,7 +197,7 @@ class OpsAlerterFlowTest {
     copies(different);
     differences(different);
     mails(different);
-    autoPaymentMails();
+    autoPaymentMails(MANY);
 
     alerter.alertNew();
     alerter.alertNew();
@@ -228,6 +228,29 @@ class OpsAlerterFlowTest {
     assertThat(sent(2))
         .isEqualTo(
             "[Trupass] 확인이 필요한 일 1건\n• 메일을 보내지 못함: 주문 " + tripId + ", CONFIRMED (DOCUMENT503_1)");
+  }
+
+  @Test
+  void 이_버전이_모르는_값이_적힌_메일이_있어도_함께_알린다() {
+    long tripId = trip("COMPLETED", null, "2026-11-30T20:00:00Z");
+    mail(tripId, "FROM_NEWER_CORE", "DOCUMENT503_1");
+    mail(tripId, "RESEND", "DOCUMENT503_1");
+    autoPaymentMails(2);
+    jdbc.update(
+        """
+        UPDATE auto_payments SET status = 'NEWER_STATUS', reason = 'NEWER_REASON',
+            charge = 'NEWER_CHARGE' WHERE id = (SELECT min(id) FROM auto_payments)
+        """);
+
+    alerter.alertNew();
+
+    assertThat(sent(1))
+        .startsWith("[Trupass] 확인이 필요한 일 4건\n")
+        .contains(
+            "메일을 보내지 못함: 주문 %d, FROM_NEWER_CORE (DOCUMENT503_1)".formatted(tripId),
+            "메일을 보내지 못함: 주문 %d, RESEND (DOCUMENT503_1)".formatted(tripId),
+            "(NEWER_REASON, DOCUMENT503_1)",
+            "(QUOTE_FAILED, DOCUMENT503_1)");
   }
 
   @Test
@@ -292,7 +315,7 @@ class OpsAlerterFlowTest {
     }
   }
 
-  private void autoPaymentMails() {
+  private void autoPaymentMails(int count) {
     jdbc.update(
         """
         WITH search AS (
@@ -306,7 +329,7 @@ class OpsAlerterFlowTest {
         FROM search, generate_series(1, ?) n
         """,
         userId,
-        MANY);
+        count);
   }
 
   /** 알렸다고 적은 일의 종류별 수. */
