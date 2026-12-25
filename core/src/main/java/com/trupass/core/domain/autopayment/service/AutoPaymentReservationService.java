@@ -1,5 +1,6 @@
 package com.trupass.core.domain.autopayment.service;
 
+import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.autopayment.exception.AutoPaymentErrorCode;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
@@ -12,6 +13,7 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
@@ -58,7 +60,7 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
   @Override
   public void requireAvailable(Long userId, SearchReqDTO.AutoPayment request) {
     userService.lockActiveUser(userId);
-    requireReady(userId);
+    requireReady(userId, store.active(userId));
     if (travelerService.snapshots(userId, request.travelerIds()).stream()
         .anyMatch(traveler -> !traveler.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
@@ -73,15 +75,16 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
   /**
    * 여행자를 고르기 전에 알 수 있는 조건을 본다.
    *
+   * @param pending 그 회원이 기다리는 자동 결제
    * @throws GeneralException 열지 않았으면 {@code AUTOPAY503_1}, 이미 기다리는 것이 있으면 {@code AUTOPAY409_1}, 결제
    *     권한 문제는 {@code MANDATE404_2} · {@code MANDATE409_2} · {@code MANDATE422_1}, 카드를 쓸 수 없으면
    *     {@code PAYMENT404_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
-  void requireReady(Long userId) {
+  void requireReady(Long userId, Optional<AutoPayment> pending) {
     if (!policy.openFor(userId)) {
       throw new GeneralException(AutoPaymentErrorCode.UNAVAILABLE);
     }
-    if (store.active(userId).isPresent()) {
+    if (pending.isPresent()) {
       throw new GeneralException(AutoPaymentErrorCode.ALREADY_WAITING);
     }
     MandateAuthorizationService.Grant grant =

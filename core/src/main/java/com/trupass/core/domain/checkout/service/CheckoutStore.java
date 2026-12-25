@@ -196,9 +196,14 @@ class CheckoutStore {
   /**
    * 초안과 항목, 모든 단계(PENDING), 여행자, 여행(내 여행에 보일 복사본)을 한 트랜잭션으로 만든다. 단계와 멱등키는 승인 전에 정해 두고 바꾸지 않는다. 초안은
    * 진행 중 유일 인덱스에 걸리지 않는다.
+   *
+   * <p>여행자의 여권 정보를 복사하므로 회원 행을 먼저 잠근다. 탈퇴와 겹치면 초안이 먼저일 때 탈퇴가 그 사본까지 지우고, 탈퇴가 먼저일 때 초안을 만들지 않는다.
+   *
+   * @throws GeneralException 그사이 탈퇴했으면 {@code USER401_1}
    */
   @Transactional
   Snapshot createDraft(NewDraft draft, String publicId, Instant now) {
+    userService.lockActiveUser(draft.userId());
     long total = draft.items().stream().mapToLong(DraftItem::amount).sum();
     Checkout checkout =
         checkoutRepository.saveAndFlush(

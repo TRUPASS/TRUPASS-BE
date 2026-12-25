@@ -1,9 +1,11 @@
 package com.trupass.core.domain.autopayment.service;
 
 import com.trupass.core.domain.autopayment.dto.AutoPaymentResDTO;
+import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.search.service.SearchQueryService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
@@ -47,16 +49,19 @@ public class AutoPaymentQueryService {
 
   /** 지금 켤 수 있는지와 기다리는 자동 결제. */
   public AutoPaymentResDTO.MyAutoPayment mine(Long userId) {
+    // 한 번만 읽는다. 따로 읽으면 그사이 끝난 것 때문에 "기다리는 것이 있다"면서 pending이 비어 있을 수 있다.
+    Optional<AutoPayment> pending = store.active(userId);
     return new AutoPaymentResDTO.MyAutoPayment(
         clock.instant(),
         policy.openFor(userId),
-        blocked(userId),
-        store.active(userId).map(AutoPaymentResDTO.AutoPaymentInfo::of).orElse(null));
+        blocked(userId, pending),
+        pending.map(AutoPaymentResDTO.AutoPaymentInfo::of).orElse(null));
   }
 
-  private AutoPaymentResDTO.@Nullable AutoPaymentBlock blocked(Long userId) {
+  private AutoPaymentResDTO.@Nullable AutoPaymentBlock blocked(
+      Long userId, Optional<AutoPayment> pending) {
     try {
-      reservationService.requireReady(userId);
+      reservationService.requireReady(userId, pending);
       return null;
     } catch (GeneralException e) {
       return AutoPaymentResDTO.AutoPaymentBlock.of(e.getErrorCode());
