@@ -1,9 +1,15 @@
 package com.trupass.core.domain.search.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.util.HashSet;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 public final class SearchReqDTO {
   private SearchReqDTO() {}
@@ -28,11 +34,31 @@ public final class SearchReqDTO {
    * @param flightSentence 항공 문장(어디로, 언제, 몇 명, 예산). 비울 수 없다.
    * @param staySentence 숙소 문장. 빈 문자열은 되지만 null은 안 된다.
    * @param experienceSentence 체험 문장. 빈 문자열은 되지만 null은 안 된다. 체험 검색은 아직 하지 않고 추천 이유에만 쓴다.
+   * @param autoPayment 자동 결제. 켜지 않으면 보내지 않는다.
    */
   public record Start(
       @NotBlank @Size(max = 500) String flightSentence,
       @NotNull @Size(max = 500) String staySentence,
-      @NotNull @Size(max = 500) String experienceSentence) {}
+      @NotNull @Size(max = 500) String experienceSentence,
+      @Valid @Nullable AutoPayment autoPayment) {}
+
+  /**
+   * 검색이 끝나면 1순위 조합을 메일로 알리고 3분 뒤 자동으로 결제한다.
+   *
+   * @param travelerIds 탑승객 · 투숙객으로 넣을 여행자. 중복 없이 10명까지.
+   * @param personalInfoAgreed 판매자(항공사 · 숙소)에게 여행자 개인정보를 제공하는 데 동의. true여야 한다.
+   */
+  public record AutoPayment(
+      @NotEmpty @Size(max = 10) List<@NotNull Long> travelerIds,
+      @NotNull @AssertTrue(message = "판매자에게 개인정보를 제공하는 데 동의해야 자동 결제를 켤 수 있습니다.")
+          Boolean personalInfoAgreed) {
+
+    @AssertTrue(message = "같은 여행자를 두 번 넣을 수 없습니다.")
+    @JsonIgnore
+    public boolean isTravelersDistinct() {
+      return travelerIds == null || new HashSet<>(travelerIds).size() == travelerIds.size();
+    }
+  }
 
   /**
    * {@code PUT …/combination}. 검색 결과 후보 중 다른 항공·숙소로 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다).

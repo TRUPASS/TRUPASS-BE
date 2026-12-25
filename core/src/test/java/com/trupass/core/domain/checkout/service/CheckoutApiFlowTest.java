@@ -3,8 +3,10 @@ package com.trupass.core.domain.checkout.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,6 +20,7 @@ import com.trupass.core.domain.merchant.client.dto.MerchantClientReqDTO;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
+import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.service.SearchQueryService;
@@ -25,6 +28,7 @@ import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.traveler.dto.TravelerReqDTO;
 import com.trupass.core.domain.traveler.entity.enums.TravelerGender;
 import com.trupass.core.domain.traveler.service.TravelerService;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
 import com.trupass.core.support.StepUpTestSupport;
@@ -49,6 +53,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -106,9 +111,11 @@ class CheckoutApiFlowTest {
   @Autowired CheckoutStore store;
   @Autowired CheckoutDraftCleaner draftCleaner;
   @Autowired TransactionTemplate transaction;
+  @Autowired UserService userService;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean SearchQueryService searchQueryService;
+  @MockitoSpyBean PaymentChargeService paymentChargeService;
 
   private FakeMerchant merchant;
   private StepUpTestSupport.Session session;
@@ -771,6 +778,31 @@ class CheckoutApiFlowTest {
             post("/checkouts/" + checkoutId + "/approve").header("Authorization", other.bearer()))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("CHECKOUT404_1"));
+  }
+
+  @Test
+  void 초안을_저장하기_직전에_탈퇴하면_여권_사본을_남기지_않는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    // 결제 권한 · 카드 확인을 모두 통과한 바로 뒤에 탈퇴가 커밋된다.
+    willAnswer(
+            call -> {
+              call.callRealMethod();
+              userService.withdraw(session.userId());
+              return null;
+            })
+        .given(paymentChargeService)
+        .requireUsable(eq(session.userId()), anyLong());
+
+    createDraft(travelers, true)
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("USER401_1"));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM checkouts WHERE user_id = ?",
+                Integer.class,
+                session.userId()))
+        .isZero();
   }
 
   @Test

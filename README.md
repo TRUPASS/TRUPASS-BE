@@ -455,6 +455,14 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
     ```
 
   - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
+  - AI 자동 결제(V39) 이전 이미지로 되돌릴 때: 이전 이미지는 새 승인 방식 `AUTO_AFTER_NOTICE`를 읽지 못해, 그 방식으로 등록한 회원의 결제 권한 화면과 결제가 500이 된다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`. 떠 있으면 그사이 다시 등록될 수 있다) 아래를 실행한 뒤 이전 이미지를 띄운다. 권한은 결제마다 패스키를 받는 더 엄격한 방식으로 바뀌고(서명한 원본은 `signed_payload`에 그대로 있다), 기다리던 자동 결제는 결제하지 않고 끝난다(이전 이미지는 끝내지 못해, 남겨 두면 다시 올린 뒤 그 회원이 새로 켤 수 없다). 다시 올린 뒤 자동 결제를 켜려면 그 회원이 결제 권한을 폐기하고 새로 등록해야 한다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    UPDATE mandates SET approval_mode = 'PASSKEY_EVERY_PAYMENT' WHERE approval_mode = 'AUTO_AFTER_NOTICE';
+    UPDATE auto_payments SET status = 'SKIPPED', reason = 'FEATURE_OFF', updated_at = now(), finished_at = now() WHERE status IN ('PREPARING', 'SCHEDULED');
+    SQL
+    ```
 
 ## DB 백업과 복구
 

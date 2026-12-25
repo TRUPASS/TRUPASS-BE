@@ -122,6 +122,7 @@ class JwtTokenProviderTest {
             null,
             null,
             null,
+            null,
             null),
         clock,
         mock(AccessTokenRevocationStore.class));

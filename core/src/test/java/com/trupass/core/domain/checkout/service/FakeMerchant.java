@@ -23,9 +23,9 @@ import java.util.function.Supplier;
  *
  * <p>{@link #fail}로 다음 호출의 실패를 심는다. {@link Fault#AFTER}는 판매자가 처리한 뒤 응답만 잃은 시간 초과(결과를 모르는 실패)다.
  */
-final class FakeMerchant implements MerchantClient {
+public final class FakeMerchant implements MerchantClient {
 
-  enum Op {
+  public enum Op {
     QUOTE,
     HOLD,
     PAY,
@@ -35,7 +35,7 @@ final class FakeMerchant implements MerchantClient {
     RELEASE
   }
 
-  enum Fault {
+  public enum Fault {
     /** 처리하지 않고 이 코드로 실패한다. 4xx 코드면 멱등키에 저장한다. */
     BEFORE,
     /** 처리한 뒤 응답을 잃는다(TIMEOUT). 같은 키로 다시 부르면 처리한 결과를 돌려준다. */
@@ -51,6 +51,8 @@ final class FakeMerchant implements MerchantClient {
     }
   }
 
+  private static final Instant QUOTE_EXPIRES_AT = Instant.parse("2026-12-01T00:15:00Z");
+
   private final Map<String, Long> prices = new ConcurrentHashMap<>();
   private final Map<String, Deque<Planned>> plans = new ConcurrentHashMap<>();
   private final Map<String, Object> replies = new ConcurrentHashMap<>();
@@ -59,6 +61,7 @@ final class FakeMerchant implements MerchantClient {
   private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
   private final Map<String, Runnable> hooks = new ConcurrentHashMap<>();
   private final Map<String, Long> quotePrices = new ConcurrentHashMap<>();
+  private volatile Instant quoteExpiresAt = QUOTE_EXPIRES_AT;
   private final Map<String, Long> refundFees = new ConcurrentHashMap<>();
   private final Map<String, String> references = new ConcurrentHashMap<>();
   private final Map<String, MerchantClientReqDTO.SearchedOffer> searchedOffers =
@@ -68,7 +71,7 @@ final class FakeMerchant implements MerchantClient {
   private final Map<String, OfferCategory> categories =
       new ConcurrentHashMap<>(Map.of("A", OfferCategory.FLIGHT, "B", OfferCategory.STAY));
 
-  void reset() {
+  public void reset() {
     prices.clear();
     plans.clear();
     replies.clear();
@@ -77,6 +80,7 @@ final class FakeMerchant implements MerchantClient {
     calls.clear();
     hooks.clear();
     quotePrices.clear();
+    quoteExpiresAt = QUOTE_EXPIRES_AT;
     refundFees.clear();
     references.clear();
     searchedOffers.clear();
@@ -84,23 +88,28 @@ final class FakeMerchant implements MerchantClient {
     travelers = List.of();
   }
 
+  /** 다음 견적부터 이 시각에 만료되게 한다. */
+  public void quoteExpiresAt(Instant expiresAt) {
+    quoteExpiresAt = expiresAt;
+  }
+
   /** 판매자 {@code merchantId}가 확정할 때 여행자가 쓰는 예약번호를 따로 주게 한다. */
-  void reference(String merchantId, String reference) {
+  public void reference(String merchantId, String reference) {
     references.put(merchantId, reference);
   }
 
   /** 견적 때 받은, 검색에서 고른 상품. */
-  MerchantClientReqDTO.SearchedOffer searchedOffer(String merchantId) {
+  public MerchantClientReqDTO.SearchedOffer searchedOffer(String merchantId) {
     return searchedOffers.get(merchantId);
   }
 
   /** HOLD · PAY에서 마지막으로 받은 여행자. */
-  List<MerchantClientReqDTO.Traveler> travelers() {
+  public List<MerchantClientReqDTO.Traveler> travelers() {
     return travelers;
   }
 
   /** "앞서 불렀을 수 있다"고 알려 온 HOLD · PAY 호출("PAY A"처럼). */
-  List<String> repeats() {
+  public List<String> repeats() {
     synchronized (repeats) {
       return List.copyOf(repeats);
     }
@@ -120,21 +129,21 @@ final class FakeMerchant implements MerchantClient {
   }
 
   /** 판매자가 예약을 취소할 때 {@code fee}를 떼고 돌려주게 한다. */
-  void refundFee(String merchantId, long fee) {
+  public void refundFee(String merchantId, long fee) {
     refundFees.put(merchantId, fee);
   }
 
   /** 판매자 {@code merchantId}가 견적에서 요청 금액 대신 {@code amount}를 부르게 한다(그사이 값이 바뀌었다). */
-  void quotePrice(String merchantId, long amount) {
+  public void quotePrice(String merchantId, long amount) {
     quotePrices.put(merchantId, amount);
   }
 
-  void offer(String offerId, long amount) {
+  public void offer(String offerId, long amount) {
     prices.put(offerId, amount);
   }
 
   /** 판매자 {@code merchantId}의 다음 {@code op} 호출을 {@code times}번 실패시킨다. */
-  void fail(Op op, String merchantId, Fault fault, MerchantErrorCode code, int times) {
+  public void fail(Op op, String merchantId, Fault fault, MerchantErrorCode code, int times) {
     Deque<Planned> queue =
         plans.computeIfAbsent(op + " " + merchantId, ignored -> new ArrayDeque<>());
     for (int i = 0; i < times; i++) {
@@ -146,23 +155,23 @@ final class FakeMerchant implements MerchantClient {
    * 판매자 {@code merchantId}의 다음 {@code op} 호출 한 번에서, 처리하기 전에 {@code hook}을 부른다. hook이 던지면 그 호출이 그
    * 예외로 실패한다. 호출이 오래 걸리는 사이 다른 일이 벌어지는 상황(예: lease가 끝나 다른 실행자가 넘겨받는다)을 만든다.
    */
-  void beforeNext(Op op, String merchantId, Runnable hook) {
+  public void beforeNext(Op op, String merchantId, Runnable hook) {
     hooks.put(op + " " + merchantId, hook);
   }
 
   /** 호출 기록("HOLD A"처럼). 같은 키로 다시 부른 호출도 남는다. */
-  List<String> calls() {
+  public List<String> calls() {
     synchronized (calls) {
       return List.copyOf(calls);
     }
   }
 
   /** 판매자 쪽에 실제로 만들어진 hold 수. */
-  long holdCount(String merchantId) {
+  public long holdCount(String merchantId) {
     return holds.values().stream().filter(h -> h.merchantId().equals(merchantId)).count();
   }
 
-  String holdStatus(String merchantId) {
+  public String holdStatus(String merchantId) {
     return holds.values().stream()
         .filter(h -> h.merchantId().equals(merchantId))
         .map(HoldState::status)
@@ -196,7 +205,7 @@ final class FakeMerchant implements MerchantClient {
               categories.getOrDefault(request.merchantId(), OfferCategory.FLIGHT),
               request.title(),
               new Money(amount, request.amount().currency()),
-              Instant.parse("2026-12-01T00:15:00Z"));
+              quoteExpiresAt);
         });
   }
 
