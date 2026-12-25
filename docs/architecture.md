@@ -583,7 +583,7 @@ ORDER BY d.found_at;
 2. `POST /checkouts/{id}/approve` → `CheckoutService.approve`: 초안을 승인하고(DRAFT → IN_PROGRESS) 엔진을 뒤에서 시작한다.
    - 결제 권한을 다시 본다(그사이 폐기 · 한도 사용). 초안을 만든 권한 · 카드가 아니면 `CHECKOUT409_5`.
    - 승인 방식이 결제마다 패스키(`PASSKEY_EVERY_PAYMENT`)면 재확인 토큰(`CHECKOUT_APPROVE`, 대상 = 주문 ID)을 확인한다. 메일로 알린 뒤 자동(`AUTO_AFTER_NOTICE`)인 권한도 직접 결제할 때는 확인한다. 한도 안 자동(`AUTO_WITHIN_LIMIT`)이면 받지 않는다. 토큰은 Redis라 트랜잭션 밖에서 먼저 확인한다.
-   - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`.
+   - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`. 만료는 잠금을 얻은 뒤의 시각으로 보고, 진행 중 주문은 다른 확인보다 먼저 본다(자동 결제가 같은 날짜의 확정된 여행을 볼 때, 방금까지 진행하던 주문이 빠지지 않는다).
 3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태와 항목 이름 · 금액 `items`).
    - 승인 전(`DRAFT`)이면 `draft`에 `POST /checkouts` 응답과 같은 초안을 준다(`CheckoutDraftService.restore`). 승인 화면을 새로고침해도 이어진다. 저장한 값(`checkouts` · `checkout_items` · `checkout_travelers` · `checkout_trips`)으로만 만들고 판매자 견적 · 검색 · 한도를 다시 보지 않는다. 만료됐거나 결제 권한이 바뀐 초안도 조회되고, 승인할 때 거절한다.
    - 여권 만료 알림을 처음과 같게 계산하려고 국내 여행인지(`checkout_trips.domestic`, V36)를 초안을 만들 때 적어 둔다.

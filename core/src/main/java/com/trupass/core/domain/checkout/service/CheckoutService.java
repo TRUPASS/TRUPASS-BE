@@ -226,7 +226,7 @@ public class CheckoutService {
     Long checkoutId = checkout.getId();
     CheckoutStore.Snapshot approved;
     try {
-      approved = store.approve(checkout.getUserId(), checkoutId, auto, clock.instant(), check);
+      approved = store.approve(checkout.getUserId(), checkoutId, auto, clock, check);
     } catch (DataIntegrityViolationException e) {
       if (String.valueOf(e.getMostSpecificCause().getMessage()).contains(RUNNING_CONSTRAINT)) {
         throw new GeneralException(CheckoutErrorCode.ALREADY_RUNNING, e);

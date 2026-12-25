@@ -98,6 +98,9 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
 
   List<Checkout> findByIdInAndPaymentProvider(Collection<Long> ids, String paymentProvider);
 
+  /** 그 회원의 주문 중 그 상태인 것이 있는가. */
+  boolean existsByUserIdAndStatusIn(Long userId, Collection<CheckoutStatus> statuses);
+
   /** 그 카드로 결제하는 주문 중 그 상태인 것이 있는가. */
   boolean existsByPaymentMethodIdAndStatusIn(
       Long paymentMethodId, Collection<CheckoutStatus> statuses);

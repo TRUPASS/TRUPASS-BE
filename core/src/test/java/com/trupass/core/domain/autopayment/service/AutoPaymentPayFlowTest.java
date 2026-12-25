@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.service.CheckoutTripService;
 import com.trupass.core.domain.checkout.service.FakeMerchant.Fault;
 import com.trupass.core.domain.checkout.service.FakeMerchant.Op;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
@@ -26,10 +27,12 @@ import com.trupass.core.support.ClockOverride;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +41,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -75,9 +80,11 @@ class AutoPaymentPayFlowTest extends AutoPaymentFlowSupport {
   @Autowired AutoPaymentStore store;
   @Autowired AutoPaymentResultMailer resultMailer;
   @Autowired AutoPaymentOpsIssues opsIssues;
+  @Autowired PlatformTransactionManager transactionManager;
 
   @MockitoSpyBean PaymentClient paymentClient;
   @MockitoSpyBean AutoPaymentPolicy policy;
+  @MockitoSpyBean CheckoutTripService checkoutTripService;
 
   /** 앞 테스트가 남긴 메일을 이 테스트가 보내지 않게 한다. */
   @BeforeEach
@@ -308,15 +315,56 @@ class AutoPaymentPayFlowTest extends AutoPaymentFlowSupport {
     setUp();
     autoMandate();
     long running = scheduled();
-    long other = bookedTrips.trip(userId, "COMPLETED", null, "2027-03-01", 2);
-    // 진행을 다른 실행자가 맡고 있는 주문
-    jdbc.update(
-        "UPDATE checkouts SET status = 'IN_PROGRESS', lease_until = TIMESTAMPTZ '2026-12-02T00:00:00Z',"
-            + " lease_owner = 'other' WHERE id = ?",
-        other);
+    runningTrip("2027-03-01");
     clock.advance(Duration.ofMinutes(3));
     payer.payDue();
     assertNotPaid(running, "OTHER_PAYMENT_RUNNING");
+  }
+
+  @Test
+  void 결제하던_같은_날짜의_주문이_날짜를_확인한_직후_확정돼도_결제하지_않는다() throws Exception {
+    autoMandate();
+    long searchId = scheduled();
+    long other = runningTrip("2026-12-20");
+    willAnswer(
+            call -> {
+              Object overlaps = call.callRealMethod();
+              CompletableFuture.runAsync(() ->
+                      jdbc.update("UPDATE checkouts SET status = 'COMPLETED' WHERE id = ?", other))
+                  .join();
+              return overlaps;
+            })
+        .given(checkoutTripService)
+        .overlapsBooked(anyLong(), anyLong());
+    clock.advance(Duration.ofMinutes(3));
+
+    payer.payDue();
+
+    assertNotPaid(searchId, "OTHER_PAYMENT_RUNNING");
+    verify(paymentClient, never()).approveWithBillingKey(any());
+  }
+
+  @Test
+  void 잠금을_기다리는_사이_견적이_만료되면_결제하지_않는다() throws Exception {
+    autoMandate();
+    long searchId = scheduled();
+    clock.advance(Duration.ofMinutes(10).minusSeconds(1));
+    var payment = store.due().getFirst();
+
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      Future<?> paying =
+          new TransactionTemplate(transactionManager)
+              .execute(tx -> {
+                jdbc.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
+                Future<?> started = pool.submit(() -> payer.pay(payment));
+                awaitLockWaiter();
+                clock.advance(Duration.ofSeconds(2));
+                return started;
+              });
+      paying.get();
+    }
+
+    assertNotPaid(searchId, "QUOTE_EXPIRED");
   }
 
   @Test
@@ -449,6 +497,20 @@ class AutoPaymentPayFlowTest extends AutoPaymentFlowSupport {
   }
 
   @Test
+  void 실제로_보내지_않는_메일_설정이면_결과_메일을_보낸_것으로_치지_않고_남겨_둔다() throws Exception {
+    autoMandate();
+    merchant.fail(Op.QUOTE, "A", Fault.BEFORE, MerchantErrorCode.OFFER_NOT_FOUND, 1);
+    assertSkipped(startAndFinish(2), "QUOTE_FAILED");
+    willReturn(false).given(policy).mailReady();
+    resultMailer.sendDue();
+    assertThat(mails).isEmpty();
+
+    willReturn(true).given(policy).mailReady();
+    resultMailer.sendDue();
+    assertThat(mails).hasSize(1);
+  }
+
+  @Test
   void 거절된_결과_메일은_다시_보내지_않는다() throws Exception {
     autoMandate();
     merchant.fail(Op.QUOTE, "A", Fault.BEFORE, MerchantErrorCode.OFFER_NOT_FOUND, 1);
@@ -486,6 +548,31 @@ class AutoPaymentPayFlowTest extends AutoPaymentFlowSupport {
         one.get();
       }
     }
+  }
+
+  /** 다른 실행자가 진행을 맡고 있는 주문. */
+  private long runningTrip(String startDate) {
+    long checkoutId = bookedTrips.trip(userId, "COMPLETED", null, startDate, 2);
+    jdbc.update(
+        "UPDATE checkouts SET status = 'IN_PROGRESS', lease_until = TIMESTAMPTZ '2026-12-02T00:00:00Z',"
+            + " lease_owner = 'other' WHERE id = ?",
+        checkoutId);
+    return checkoutId;
+  }
+
+  /** 이 DB에서 잠금을 기다리는 연결이 생길 때까지 기다린다. */
+  private void awaitLockWaiter() {
+    for (int i = 0; i < 100; i++) {
+      if (jdbc.queryForObject(
+              "SELECT count(*) FROM pg_stat_activity"
+                  + " WHERE datname = current_database() AND wait_event_type = 'Lock'",
+              Integer.class)
+          > 0) {
+        return;
+      }
+      LockSupport.parkNanos(Duration.ofMillis(50).toNanos());
+    }
+    throw new AssertionError("nobody waits for the lock");
   }
 
   private void awaitCall(String call) throws InterruptedException {

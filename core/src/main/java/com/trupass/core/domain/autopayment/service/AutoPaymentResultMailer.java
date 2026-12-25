@@ -26,11 +26,14 @@ class AutoPaymentResultMailer {
 
   private final AutoPaymentMailStore store;
   private final AutoPaymentMailService mailService;
+  private final AutoPaymentPolicy policy;
   private final AtomicBoolean sending = new AtomicBoolean();
 
-  AutoPaymentResultMailer(AutoPaymentMailStore store, AutoPaymentMailService mailService) {
+  AutoPaymentResultMailer(
+      AutoPaymentMailStore store, AutoPaymentMailService mailService, AutoPaymentPolicy policy) {
     this.store = store;
     this.mailService = mailService;
+    this.policy = policy;
   }
 
   @Scheduled(
@@ -38,7 +41,7 @@ class AutoPaymentResultMailer {
       fixedRateString = "${trupass.auto-payment.result-mail-interval:10s}")
   void sendDue() {
     // 가상 스레드 스케줄러는 앞 실행이 끝나지 않아도 다음을 시작한다.
-    if (!sending.compareAndSet(false, true)) {
+    if (!policy.mailReady() || !sending.compareAndSet(false, true)) {
       return;
     }
     try {
