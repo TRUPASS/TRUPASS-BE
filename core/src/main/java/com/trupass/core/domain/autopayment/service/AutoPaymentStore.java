@@ -1,12 +1,17 @@
 package com.trupass.core.domain.autopayment.service;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
+import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentCharge;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
+import com.trupass.core.domain.autopayment.event.AutoPaymentNotPaidEvent;
 import com.trupass.core.domain.autopayment.event.AutoPaymentReadyEvent;
 import com.trupass.core.domain.autopayment.exception.AutoPaymentErrorCode;
 import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository;
+import com.trupass.core.domain.checkout.event.CheckoutNoticeEvent;
 import com.trupass.core.domain.checkout.event.DirectCheckoutEvent;
+import com.trupass.core.domain.checkout.service.CheckoutService;
+import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.search.event.SearchChangedEvent;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
@@ -22,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,13 +45,20 @@ class AutoPaymentStore {
   private static final Set<AutoPaymentStatus> WAITING =
       EnumSet.of(AutoPaymentStatus.PREPARING, AutoPaymentStatus.SCHEDULED);
 
+  private static final int BATCH = 50;
+
   private final AutoPaymentRepository repository;
+  private final CheckoutService checkoutService;
   private final ApplicationEventPublisher events;
   private final Clock clock;
 
   AutoPaymentStore(
-      AutoPaymentRepository repository, ApplicationEventPublisher events, Clock clock) {
+      AutoPaymentRepository repository,
+      CheckoutService checkoutService,
+      ApplicationEventPublisher events,
+      Clock clock) {
     this.repository = repository;
+    this.checkoutService = checkoutService;
     this.events = events;
     this.clock = clock;
   }
@@ -81,6 +94,100 @@ class AutoPaymentStore {
     return repository.findByStatusInOrderById(WAITING);
   }
 
+  /** 결제할 시각이 된 자동 결제를 이른 것부터. */
+  @Transactional(readOnly = true)
+  public List<AutoPayment> due() {
+    return repository.findScheduledBefore(
+        AutoPaymentStatus.SCHEDULED, clock.instant(), Limit.of(BATCH));
+  }
+
+  /**
+   * 주문을 승인하는 트랜잭션에 결제를 시작했다고 함께 적는다. 줄을 잠그므로 멈추기와 겹치면 먼저 잠근 쪽만 통과한다.
+   *
+   * @return 그사이 끝났으면 false. 부르는 쪽이 승인을 되돌린다
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean startPaying(Long autoPaymentId) {
+    AutoPayment payment = repository.findByIdForUpdate(autoPaymentId).orElseThrow();
+    if (payment.getStatus() != AutoPaymentStatus.SCHEDULED) {
+      return false;
+    }
+    payment.paying(clock.instant());
+    return true;
+  }
+
+  /** 결제 직전 확인에서 막혀 끝낸다. 그사이 끝났거나 결제를 시작했으면 아무것도 하지 않는다. */
+  @Transactional
+  public void notPaid(Long autoPaymentId, AutoPaymentReason reason) {
+    AutoPayment payment = repository.findByIdForUpdate(autoPaymentId).orElseThrow();
+    if (payment.getStatus() != AutoPaymentStatus.SCHEDULED) {
+      return;
+    }
+    payment.notPaid(reason, clock.instant());
+    announceNotPaid(payment);
+    log.info("auto payment {} not paid: {}", autoPaymentId, reason);
+  }
+
+  /** 주문 결과를 적는 트랜잭션에 자동 결제의 결과를 함께 적는다. 이미 끝난 뒤의 소식(예약 취소 등)은 적지 않는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onCheckoutNotice(CheckoutNoticeEvent event) {
+    AutoPayment payment =
+        repository
+            .findByCheckoutIdForUpdate(event.checkoutId(), AutoPaymentStatus.PAYING)
+            .orElse(null);
+    if (payment == null) {
+      return;
+    }
+    Instant now = clock.instant();
+    switch (event.notice()) {
+      case CONFIRMED -> payment.completed(now);
+      case FAILED -> {
+        CheckoutService.Failure failure = checkoutService.failure(event.checkoutId());
+        payment.failed(
+            reason(failure),
+            failure.refunded() ? AutoPaymentCharge.REFUNDED : AutoPaymentCharge.NONE,
+            now);
+      }
+      case UNDER_REVIEW ->
+          payment.failed(AutoPaymentReason.UNDER_REVIEW, AutoPaymentCharge.UNDER_REVIEW, now);
+      case CANCELLED, CANCELLATION_REJECTED -> {
+        // 확정된 뒤에만 온다. 그때는 이미 COMPLETED라 여기에 오지 않는다.
+        return;
+      }
+    }
+    log.info(
+        "auto payment {} finished: {} {}",
+        payment.getId(),
+        payment.getStatus(),
+        payment.getReason());
+  }
+
+  private static AutoPaymentReason reason(CheckoutService.Failure failure) {
+    if (failure.paymentError() == null) {
+      return AutoPaymentReason.BOOKING_FAILED;
+    }
+    if (failure.paymentError().equals(PaymentErrorCode.PAYMENT_REJECTED.getCode())) {
+      return AutoPaymentReason.CARD_DECLINED;
+    }
+    return failure.paymentError().equals(PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND.getCode())
+        ? AutoPaymentReason.CARD_UNAVAILABLE
+        : AutoPaymentReason.PAYMENT_FAILED;
+  }
+
+  private void skip(AutoPayment payment, AutoPaymentReason reason, Instant now) {
+    payment.skip(reason, now);
+    announceNotPaid(payment);
+  }
+
+  private void announceNotPaid(AutoPayment payment) {
+    events.publishEvent(
+        new AutoPaymentNotPaidEvent(
+            payment.getUserId(),
+            payment.getSearchId(),
+            payment.getOrderName() == null ? "AI 자동 결제" : payment.getOrderName()));
+  }
+
   /** 검색 결과를 적는 트랜잭션에 함께 적는다. 끝났으면 메일 기한을 정하고, 실패했거나 취소했으면 결제하지 않고 끝낸다. */
   @EventListener
   @Transactional(propagation = Propagation.MANDATORY)
@@ -100,7 +207,7 @@ class AutoPaymentStore {
         events.publishEvent(new AutoPaymentReadyEvent(payment.getId()));
       }
       case CANCELED -> stop(payment, AutoPaymentReason.SEARCH_CANCELED);
-      case FAILED -> payment.skip(AutoPaymentReason.SEARCH_FAILED, now);
+      case FAILED -> skip(payment, AutoPaymentReason.SEARCH_FAILED, now);
       case IN_PROGRESS -> throw new IllegalArgumentException("search is not finished: " + event);
     }
   }
@@ -137,9 +244,9 @@ class AutoPaymentStore {
     Instant now = clock.instant();
     Instant scheduledAt = now.plus(AutoPaymentPolicy.WAIT);
     if (now.isAfter(payment.getNoticeDeadlineAt())) {
-      payment.skip(AutoPaymentReason.NOTICE_NOT_SENT, now);
+      skip(payment, AutoPaymentReason.NOTICE_NOT_SENT, now);
     } else if (!scheduledAt.isBefore(payment.getQuoteExpiresAt())) {
-      payment.skip(AutoPaymentReason.QUOTE_TOO_SHORT, now);
+      skip(payment, AutoPaymentReason.QUOTE_TOO_SHORT, now);
     } else {
       payment.noticeSent(now, scheduledAt);
     }
@@ -224,7 +331,7 @@ class AutoPaymentStore {
     if (!payment.getStatus().waiting()) {
       return false;
     }
-    payment.skip(reason, clock.instant());
+    skip(payment, reason, clock.instant());
     log.info("auto payment {} skipped: {}", autoPaymentId, reason);
     return true;
   }

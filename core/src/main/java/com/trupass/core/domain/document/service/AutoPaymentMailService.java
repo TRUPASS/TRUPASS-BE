@@ -47,6 +47,35 @@ public class AutoPaymentMailService {
     }
   }
 
+  /** 결제하지 못했을 때 돈이 어떻게 됐는지. */
+  public enum Money {
+    /** 빠지지 않았다. */
+    NOT_CHARGED,
+    /** 결제했다가 모두 돌려줬다. */
+    REFUNDED,
+    /** 운영자가 확인한다. */
+    UNDER_REVIEW
+  }
+
+  /**
+   * 결제하지 못함.
+   *
+   * @param checkoutId 주문을 만들기 전에 끝났으면 null
+   * @param orderName 견적을 받기 전에 끝났으면 {@code amount} · {@code currency}와 함께 null
+   * @param reason 까닭(문장)
+   * @param hasCombination 직접 결제할 조합이 있는가. 검색이 실패했으면 false
+   */
+  public record NotPaid(
+      Long searchId,
+      int versionNo,
+      @Nullable Long checkoutId,
+      @Nullable String orderName,
+      @Nullable Long amount,
+      @Nullable String currency,
+      String reason,
+      Money money,
+      boolean hasCombination) {}
+
   private final UserService userService;
   private final MailClient mailClient;
   private final boolean testNotice;
@@ -68,6 +97,15 @@ public class AutoPaymentMailService {
    */
   public void sendNotice(Long userId, Notice notice) {
     send(userId, write(notice));
+  }
+
+  /**
+   * 결제하지 못했다는 메일을 보낸다.
+   *
+   * @throws GeneralException {@link #sendNotice}와 같다
+   */
+  public void sendNotPaid(Long userId, NotPaid notPaid) {
+    send(userId, write(notPaid));
   }
 
   private void send(Long userId, MailText text) {
@@ -119,6 +157,46 @@ public class AutoPaymentMailService {
             new MailText.Link(
                 "자동 결제 멈추기", appUrl + "/auto-payment/stop#token=" + notice.cancelToken()),
             new MailText.Link("조합 보기", results(notice.searchId(), notice.versionNo()))),
+        testNotice);
+  }
+
+  MailText write(NotPaid notPaid) {
+    boolean underReview = notPaid.money() == Money.UNDER_REVIEW;
+    List<String> lines = new ArrayList<>();
+    if (notPaid.orderName() != null) {
+      lines.add("주문: " + notPaid.orderName());
+      lines.add("확정 금액: " + TripDocumentWriter.money(notPaid.amount(), notPaid.currency()));
+    }
+    lines.add("이유: " + notPaid.reason());
+    lines.add(
+        switch (notPaid.money()) {
+          case NOT_CHARGED -> "카드에서 돈이 빠지지 않았습니다.";
+          case REFUNDED -> "결제한 금액은 모두 환불했습니다. 카드사에 따라 며칠 걸릴 수 있습니다.";
+          case UNDER_REVIEW -> "결제와 예약, 환불을 운영자가 확인하고 있습니다.";
+        });
+
+    if (underReview) {
+      return MailText.of(
+          "AI 자동 결제를 확인하고 있습니다",
+          lines,
+          List.of("확인이 끝날 때까지 같은 여행을 다시 결제하지 마세요."),
+          List.of(
+              new MailText.Link(
+                  "진행 상태 보기", appUrl + "/pay/processing?checkoutId=" + notPaid.checkoutId())),
+          testNotice);
+    }
+    return MailText.of(
+        "AI 자동 결제를 하지 못했습니다",
+        lines,
+        List.of(
+            notPaid.hasCombination()
+                ? "자동으로 다시 결제하지 않습니다. 원하면 조합을 확인하고 직접 결제해 주세요."
+                : "자동으로 다시 결제하지 않습니다. 원하면 다시 검색해 주세요."),
+        List.of(
+            notPaid.hasCombination()
+                ? new MailText.Link(
+                    "조합 보고 직접 결제하기", results(notPaid.searchId(), notPaid.versionNo()))
+                : new MailText.Link("다시 검색하기", appUrl + "/search")),
         testNotice);
   }
 

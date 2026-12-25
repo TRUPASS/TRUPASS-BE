@@ -123,6 +123,12 @@ public class CheckoutTripService {
         .anyMatch(trip -> !trip.getStartDate().isAfter(last) && !trip.getEndDate().isBefore(first));
   }
 
+  /** 아직 승인하지 않은 이 주문의 여행이 이미 확정된 내 여행과 하루라도 겹치는가. */
+  public boolean overlapsBooked(Long userId, Long checkoutId) {
+    CheckoutTrip trip = tripRepository.findById(checkoutId).orElseThrow();
+    return hasBookedBetween(userId, trip.getStartDate(), trip.getEndDate());
+  }
+
   /** 내 여행 하나. 없거나 남의 것이거나 예약이 끝나지 않았으면 비어 있다. */
   public Optional<BookedDetail> booked(Long userId, Long checkoutId) {
     return tripRepository

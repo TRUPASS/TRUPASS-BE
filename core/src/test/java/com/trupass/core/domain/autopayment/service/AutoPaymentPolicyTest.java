@@ -42,6 +42,15 @@ class AutoPaymentPolicyTest {
   }
 
   @Test
+  void 기능을_꺼도_메일이_실제로_나가면_끝난_결과를_알릴_수_있다() {
+    TrupassProperties.AutoPayment off = new TrupassProperties.AutoPayment(false, Set.of(), true);
+    assertThat(policy(off, "").mailReady()).as("mock 메일").isFalse();
+
+    given(mail.deliversForReal()).willReturn(true);
+    assertThat(policy(off, "").mailReady()).isTrue();
+  }
+
+  @Test
   void 회원을_정하면_그_회원에게만_연다() {
     given(mail.deliversForReal()).willReturn(true);
     AutoPaymentPolicy policy =

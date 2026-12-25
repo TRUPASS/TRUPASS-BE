@@ -2,10 +2,13 @@ package com.trupass.core.domain.autopayment.repository;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
+import com.trupass.core.domain.autopayment.entity.enums.ResultMailStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -46,6 +49,25 @@ public interface AutoPaymentRepository extends JpaRepository<AutoPayment, Long> 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select a from AutoPayment a where a.cancelTokenHash = :hash")
   Optional<AutoPayment> findByCancelTokenHashForUpdate(@Param("hash") String hash);
+
+  @Query(
+      "select a from AutoPayment a where a.status = :status and a.scheduledAt <= :now"
+          + " order by a.scheduledAt")
+  List<AutoPayment> findScheduledBefore(
+      @Param("status") AutoPaymentStatus status, @Param("now") Instant now, Limit limit);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select a from AutoPayment a where a.checkoutId = :checkoutId and a.status = :status")
+  Optional<AutoPayment> findByCheckoutIdForUpdate(
+      @Param("checkoutId") Long checkoutId, @Param("status") AutoPaymentStatus status);
+
+  @Query(
+      "select a.id from AutoPayment a where a.resultMailStatus = ResultMailStatus.PENDING"
+          + " and a.resultMailNextAt <= :now order by a.resultMailNextAt")
+  List<Long> findResultMailsDue(@Param("now") Instant now, Limit limit);
+
+  List<AutoPayment> findByResultMailStatusAndResultMailErrorNotOrderByIdDesc(
+      ResultMailStatus status, String errorCode, Limit limit);
 
   /** 탈퇴한 회원의 여행자 번호와 메일 링크를 지운다. */
   @Modifying(flushAutomatically = true)

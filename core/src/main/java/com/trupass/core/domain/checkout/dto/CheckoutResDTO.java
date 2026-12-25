@@ -64,6 +64,7 @@ public final class CheckoutResDTO {
       List<CheckoutProgressStep> steps,
       Instant createdAt,
       @Schema(nullable = true) @Nullable Instant approvedAt,
+      @Schema(description = "AI 자동 결제로 승인된 주문이면 true. 직접 승인했거나 승인 전이면 false") boolean autoPaid,
       @Schema(nullable = true) @Nullable Instant finishedAt,
       @Schema(description = "마지막 예약 취소 요청. 취소를 요청한 적이 없으면 null", nullable = true)
           @Nullable CheckoutCancellation cancellation,

@@ -3,6 +3,7 @@ package com.trupass.core.domain.autopayment.entity;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentCharge;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
+import com.trupass.core.domain.autopayment.entity.enums.ResultMailStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -111,6 +112,21 @@ public class AutoPayment {
   @Column(name = "scheduled_at")
   private @Nullable Instant scheduledAt;
 
+  /** 결제하지 못했다고 알리는 메일. 보낼 것이 없으면 비어 있다. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "result_mail_status", length = 16)
+  private @Nullable ResultMailStatus resultMailStatus;
+
+  @Column(name = "result_mail_attempts", nullable = false)
+  private int resultMailAttempts;
+
+  /** 이때부터 보낼 수 있다. 보내는 중이면 다른 실행자가 넘겨받을 수 있는 시각이다. */
+  @Column(name = "result_mail_next_at")
+  private @Nullable Instant resultMailNextAt;
+
+  @Column(name = "result_mail_error", length = 32)
+  private @Nullable String resultMailError;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -173,9 +189,83 @@ public class AutoPayment {
     this.updatedAt = sentAt;
   }
 
+  /** 결제를 시작한다. 주문을 승인하는 트랜잭션에 함께 적는다. */
+  public void paying(Instant now) {
+    requireStatus(AutoPaymentStatus.SCHEDULED);
+    this.status = AutoPaymentStatus.PAYING;
+    this.charge = AutoPaymentCharge.PENDING;
+    this.updatedAt = now;
+  }
+
+  /** 예약이 확정됐다. */
+  public void completed(Instant now) {
+    requireStatus(AutoPaymentStatus.PAYING);
+    this.status = AutoPaymentStatus.COMPLETED;
+    this.charge = AutoPaymentCharge.PAID;
+    this.updatedAt = now;
+    this.finishedAt = now;
+  }
+
+  /** 결제 직전 확인에서 막혔다. 돈은 움직이지 않았다. */
+  public void notPaid(AutoPaymentReason reason, Instant now) {
+    requireStatus(AutoPaymentStatus.SCHEDULED);
+    close(AutoPaymentStatus.FAILED, reason, now);
+    queueResultMail(now);
+  }
+
+  /** 결제를 시작했지만 예약하지 못했다. */
+  public void failed(AutoPaymentReason reason, AutoPaymentCharge charge, Instant now) {
+    requireStatus(AutoPaymentStatus.PAYING);
+    this.status = AutoPaymentStatus.FAILED;
+    this.reason = reason;
+    this.charge = charge;
+    this.updatedAt = now;
+    this.finishedAt = now;
+    queueResultMail(now);
+  }
+
   /** 조건이 맞지 않아 결제하지 않는다. */
   public void skip(AutoPaymentReason reason, Instant now) {
     close(AutoPaymentStatus.SKIPPED, reason, now);
+    queueResultMail(now);
+  }
+
+  private void queueResultMail(Instant now) {
+    this.resultMailStatus = ResultMailStatus.PENDING;
+    this.resultMailNextAt = now;
+  }
+
+  public boolean resultMailDue(Instant now) {
+    return resultMailStatus == ResultMailStatus.PENDING
+        && resultMailNextAt != null
+        && !now.isBefore(resultMailNextAt);
+  }
+
+  /** 보내기 시작한다. {@code leaseUntil}까지 결과를 적지 못하면 다른 실행자가 다시 보낸다. */
+  public void resultMailAttempted(Instant leaseUntil) {
+    this.resultMailAttempts++;
+    this.resultMailNextAt = leaseUntil;
+  }
+
+  public boolean resultMailOwnedBy(int attempt) {
+    return resultMailStatus == ResultMailStatus.PENDING && resultMailAttempts == attempt;
+  }
+
+  public void resultMailSent() {
+    this.resultMailStatus = ResultMailStatus.SENT;
+    this.resultMailNextAt = null;
+    this.resultMailError = null;
+  }
+
+  public void resultMailRetryAt(Instant nextAt, String errorCode) {
+    this.resultMailNextAt = nextAt;
+    this.resultMailError = errorCode;
+  }
+
+  public void resultMailFailed(String errorCode) {
+    this.resultMailStatus = ResultMailStatus.FAILED;
+    this.resultMailNextAt = null;
+    this.resultMailError = errorCode;
   }
 
   /** 사용자가 한 일로 멈춘다. */
@@ -277,6 +367,14 @@ public class AutoPayment {
 
   public @Nullable Instant getScheduledAt() {
     return scheduledAt;
+  }
+
+  public int getResultMailAttempts() {
+    return resultMailAttempts;
+  }
+
+  public @Nullable String getResultMailError() {
+    return resultMailError;
   }
 
   public Instant getCreatedAt() {

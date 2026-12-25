@@ -63,7 +63,7 @@
 | `COMPLETED` | 예약 확정 | 결제 완료 화면으로 간다 |
 | `SKIPPED` | 조건이 맞지 않아 결제하지 않음 | 까닭과 직접 결제 버튼 |
 | `CANCELLED` | 사용자가 멈춤 | 멈췄다는 안내와 직접 결제 버튼 |
-| `FAILED` | 결제 직전 확인, 결제, 예약 가운데 하나가 실패 | 까닭, `charge`에 따른 돈 안내, 직접 결제 버튼 |
+| `FAILED` | 결제 직전 확인, 결제, 예약 가운데 하나가 실패 | 까닭, `charge`에 따른 돈 안내, 직접 결제 버튼. `charge`가 `UNDER_REVIEW`면 결제가 끝났는지 아직 모르므로 직접 결제 버튼을 두지 않고, 같은 여행을 다시 결제하지 말라고 적고 결제 진행 화면으로 보낸다 |
 
 0초가 되면 화면이 결제를 요청하지 않는다. 상태만 다시 읽는다. 서버가 5초마다 확인하므로 `PAYING`으로 바뀌기까지 몇 초 걸린다.
 
@@ -259,4 +259,4 @@
 
 사용자가 멈춘 경우(`CANCELLED`)에는 메일을 보내지 않는다. 메일에 여권 정보와 여행자 이름은 넣지 않는다.
 
-`SKIPPED`이거나 결제를 시작하지 못한 `FAILED`면 화면 알림(`GET /notifications`)에 새 종류 `AUTO_PAYMENT_NOT_PAID`가 온다. 결제를 시작한 뒤의 결과는 지금 있는 `BOOKING_CONFIRMED` · `BOOKING_FAILED` · `BOOKING_UNDER_REVIEW`로 온다.
+`SKIPPED`이거나 결제를 시작하지 못한 `FAILED`면 화면 알림(`GET /notifications`)에 새 종류 `AUTO_PAYMENT_NOT_PAID`가 온다. 이 알림은 `checkoutId`가 null이고 새 칸 `searchId`가 있다(다른 알림은 `searchId`가 null). 누르면 그 검색의 결과 화면으로 보낸다. `subject`는 주문 이름이고, 견적을 받기 전에 끝났으면 "AI 자동 결제"다. 결제를 시작한 뒤의 결과는 지금 있는 `BOOKING_CONFIRMED` · `BOOKING_FAILED` · `BOOKING_UNDER_REVIEW`로 온다.

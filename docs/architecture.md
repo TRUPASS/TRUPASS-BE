@@ -139,7 +139,7 @@ payment/
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
-| `autopayment` | `AutoPaymentController`(`GET /auto-payments/me`, `GET /searches/{id}/versions/{no}/auto-payment`, `POST /auto-payments/{id}/cancel`, `POST /auto-payments/cancel-by-token`), `AutoPaymentReservationService`(검색을 시작하며 켜기), `AutoPaymentPreparer`(검색 완료 → 견적과 조건 확인), `AutoPaymentNoticeSender`(조합 안내 메일), `AutoPaymentCancelService`(멈추기), `AutoPaymentWatcher`(기한이 지났거나 기능을 끈 것 끝내기), `AutoPaymentStore`, `AutoPayment`(V39 · V40), `AutoPaymentPolicy`(여는 설정과 시간 규칙) | 3분 뒤 결제와 결과 메일 |
+| `autopayment` | `AutoPaymentController`(`GET /auto-payments/me`, `GET /searches/{id}/versions/{no}/auto-payment`, `POST /auto-payments/{id}/cancel`, `POST /auto-payments/cancel-by-token`), `AutoPaymentReservationService`(검색을 시작하며 켜기), `AutoPaymentPreparer`(검색 완료 → 견적과 조건 확인), `AutoPaymentNoticeSender`(조합 안내 메일), `AutoPaymentCancelService`(멈추기), `AutoPaymentWatcher`(기한이 지났거나 기능을 끈 것 끝내기), `AutoPaymentPayer`(예정 시각이 된 것 결제), `AutoPaymentResultMailer`(결제하지 못했다는 메일), `AutoPaymentOpsIssues`, `AutoPaymentStore`, `AutoPayment`(V39 ~ V41), `AutoPaymentPolicy`(여는 설정과 시간 규칙) | - |
 | `payment` | `PaymentWebhookController`(`/webhooks/payments`), `PaymentService`(웹훅 → `PaymentStatusChangedEvent`), `PaymentMethodService`(카드 등록 · 삭제), `WithdrawnCardEraser`(탈퇴한 회원의 카드 지우기), `PaymentChargeService`(자동결제 · 취소), `PaymentClient` → `MockPgClient` / `TossPaymentClient`, `PaymentErrorCode` | Mock PG 웹훅 |
 | `mandate` | `MandateController`(`/mandates`), `MandateSigningService` · `MandateRegisterService`(패스키 서명 요청 · 검증 · 등록. [ADR-0003](adr/0003-webauthn-library-candidates.md)), `MandateRevokeService`, `MandateQueryService`, `MandateService`, `MandateAuthorizationService`(주문 허락: 유효기간 · 허용 항목 · 1회 · 월 한도), `AuditClient` → `LocalFileAuditClient`(로컬 개발) / `S3AuditClient`(운영, S3 Object Lock), `MandateErrorCode` | |
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
@@ -583,7 +583,7 @@ ORDER BY d.found_at;
 2. `POST /checkouts/{id}/approve` → `CheckoutService.approve`: 초안을 승인하고(DRAFT → IN_PROGRESS) 엔진을 뒤에서 시작한다.
    - 결제 권한을 다시 본다(그사이 폐기 · 한도 사용). 초안을 만든 권한 · 카드가 아니면 `CHECKOUT409_5`.
    - 승인 방식이 결제마다 패스키(`PASSKEY_EVERY_PAYMENT`)면 재확인 토큰(`CHECKOUT_APPROVE`, 대상 = 주문 ID)을 확인한다. 메일로 알린 뒤 자동(`AUTO_AFTER_NOTICE`)인 권한도 직접 결제할 때는 확인한다. 한도 안 자동(`AUTO_WITHIN_LIMIT`)이면 받지 않는다. 토큰은 Redis라 트랜잭션 밖에서 먼저 확인한다.
-   - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`.
+   - 전환 트랜잭션은 회원 행과 주문 행을 잠그고 월 한도를 다시 센다. 같은 회원의 승인이 한 줄로 서서 함께 한도를 넘지 못한다. 견적 만료 `CHECKOUT409_4`, 이미 승인 `CHECKOUT409_1`, 진행 중 주문 `CHECKOUT409_3`. 만료는 잠금을 얻은 뒤의 시각으로 보고, 진행 중 주문은 다른 확인보다 먼저 본다(자동 결제가 같은 날짜의 확정된 여행을 볼 때, 방금까지 진행하던 주문이 빠지지 않는다).
 3. `GET /checkouts/{id}` → `CheckoutService.progress`: 결제 진행 화면이 끝날 때까지 다시 읽는다(판매자별 단계 상태와 항목 이름 · 금액 `items`).
    - 승인 전(`DRAFT`)이면 `draft`에 `POST /checkouts` 응답과 같은 초안을 준다(`CheckoutDraftService.restore`). 승인 화면을 새로고침해도 이어진다. 저장한 값(`checkouts` · `checkout_items` · `checkout_travelers` · `checkout_trips`)으로만 만들고 판매자 견적 · 검색 · 한도를 다시 보지 않는다. 만료됐거나 결제 권한이 바뀐 초안도 조회되고, 승인할 때 거절한다.
    - 여권 만료 알림을 처음과 같게 계산하려고 국내 여행인지(`checkout_trips.domestic`, V36)를 초안을 만들 때 적어 둔다.
@@ -591,8 +591,6 @@ ORDER BY d.found_at;
 ### AI 자동 결제 (`autopayment`)
 
 검색을 시작할 때 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
-
-지금은 조합 안내 메일과 멈추기까지 있다. 3분이 지나도 아직 결제하지 않으므로, `SCHEDULED`는 사용자가 멈추거나 기능을 끌 때까지 남는다.
 
 - **기본은 꺼짐이다.** `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
 - **동의는 결제 권한의 승인 방식 `AUTO_AFTER_NOTICE`로 받는다.** `AUTO_WITHIN_LIMIT`는 자동 결제에 동의한 것으로 보지 않는다. 승인 방식은 서명한 내용이라 바꿀 수 없고, 폐기한 뒤 새로 등록한다.
@@ -602,8 +600,13 @@ ORDER BY d.found_at;
 - **멈추기**: 줄을 잠그고 `PREPARING` · `SCHEDULED`일 때만 `CANCELLED`로 바꾼다. 결제를 시작했으면 `AUTOPAY409_2`다. 기능을 꺼도 멈출 수 있다.
   - 메일 링크는 `{화면 주소}/auto-payment/stop#token=…`이다. 토큰은 난수 32바이트이고 메일에만 적는다. DB에는 SHA-256만 두고 로그에 남기지 않는다. `POST`로만 멈추고 상태만 돌려준다.
   - 조합을 다른 것으로 바꾸거나 수정 요청을 보내면 같은 트랜잭션에서 멈춘다(`SearchChangedEvent`). 직접 주문을 만들거나 승인하려 하면 그 전에 멈춘다(`DirectCheckoutEvent`). 탈퇴하면 멈추고 여행자 번호와 링크를 지운다.
-- **끝난 까닭은 `reason`에 남긴다.** 실패해도 자동으로 다시 하지 않는다.
-- **서버가 다시 떠도** 저장된 기한만 본다. 견적을 받거나 메일을 보내던 중에 꺼졌으면 이어서 하지 않고, `AutoPaymentWatcher`(5초마다)가 기한이 지난 것을 끝낸다. 검색하던 중에 꺼졌으면 `StaleSearchCleaner`가 검색을 실패로 바꾸며 함께 끝낸다.
+- **3분 뒤 결제**: `AutoPaymentPayer`가 5초마다 예정 시각이 된 것을 `CheckoutService.approveAuto`로 승인한다. 패스키 대신 승인 방식이 `AUTO_AFTER_NOTICE`인지 보고, 견적 기한 · 한도 · 카드는 직접 승인할 때와 똑같이 다시 본다. 그사이 같은 날짜의 여행이 확정됐는지도 본다.
+  - **한 번만 결제한다.** 주문의 `DRAFT → IN_PROGRESS`와 자동 결제의 `SCHEDULED → PAYING`을 한 트랜잭션에 적는다. 둘 다 남거나 둘 다 남지 않는다. 승인한 뒤에 꺼지면 `CheckoutResumer`가 같은 멱등키로 이어 간다. 멈추기와 겹치면 줄을 먼저 잠근 쪽만 통과한다.
+  - 막히면 `FAILED`와 까닭을 남기고 끝낸다. 주문은 초안으로 남고 돈은 움직이지 않는다.
+  - 결제를 시작한 뒤의 결과는 주문이 정해지는 트랜잭션에서 `CheckoutNoticeEvent`를 받아 적는다. 확정이면 `COMPLETED`, 카드 거절 · 예약 실패면 `FAILED`와 돈이 어떻게 됐는지(`charge`), 자동으로 끝내지 못했으면 `UNDER_REVIEW`다. 확정한 뒤 사용자가 예약을 취소해도 `COMPLETED`로 둔다.
+- **결과를 알린다.** 확정은 지금 있는 확정 메일이 알린다. `SKIPPED` · `FAILED`는 `auto_payments`의 메일 칸(V41)에 보낼 차례를 적고 `AutoPaymentResultMailer`가 10초마다 보낸다. 실패하면 1분 · 5분 · 30분 · 2시간 뒤 다시 보내고, 끝내 보내지 못하면 운영 알림에 뜬다. 사용자가 멈춘 것은 알리지 않는다. 결제를 시작하기 전에 끝났으면 화면 알림(`AUTO_PAYMENT_NOT_PAID`)도 남긴다.
+- **끝난 까닭은 `reason`에 남긴다.** 실패해도 자동으로 다시 결제하지 않는다.
+- **서버가 다시 떠도** 저장된 기한만 본다. 견적을 받거나 메일을 보내던 중에 꺼졌으면 이어서 하지 않고, `AutoPaymentWatcher`(5초마다)가 기한이 지난 것을 끝낸다. 3분을 세던 중에 꺼졌으면 저장된 예정 시각을 보고 이어 가고, 그사이 견적이 만료됐으면 결제하지 않는다(`QUOTE_EXPIRED`). 검색하던 중에 꺼졌으면 `StaleSearchCleaner`가 검색을 실패로 바꾸며 함께 끝낸다.
 
 ### 예약 취소와 환불 (`checkout`)
 

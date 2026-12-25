@@ -12,6 +12,8 @@ public enum NotificationType {
   BOOKING_CANCELLED,
   /** 판매자가 취소를 거절해 예약이 그대로다. */
   CANCELLATION_REJECTED,
+  /** AI 자동 결제를 하지 않았다(결제를 시작하기 전에 끝났다). */
+  AUTO_PAYMENT_NOT_PAID,
   /** 여행이 일주일 안으로 다가왔다. */
   DEPARTURE_SOON,
   /** 내일 떠난다. */
