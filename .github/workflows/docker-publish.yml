@@ -121,6 +121,10 @@ jobs:
             docker compose -f docker-compose.prod.yml restart db-backup
             docker compose -f docker-compose.prod.yml ps
             # 자동 결제를 켰는데 메일이나 화면 주소가 없어 열리지 않았으면 그 까닭을 배포 기록에 남긴다. 배포는 그대로 둔다.
-            CLOSED=$(docker compose -f docker-compose.prod.yml logs --no-log-prefix core 2>/dev/null | grep -o '자동 결제를 켰지만 열지 않는다[^"]*' | tail -n 1 || true)
-            echo "자동 결제: ${CLOSED:-열리지 않는다는 경고 없음}"
+            if LOGS=$(docker compose -f docker-compose.prod.yml logs --no-log-prefix core 2>&1); then
+              CLOSED=$(printf '%s\n' "$LOGS" | grep -o '자동 결제를 켰지만 열지 않는다[^"]*' | tail -n 1 || true)
+              echo "자동 결제: ${CLOSED:-열리지 않는다는 경고 없음}"
+            else
+              echo "자동 결제: core 로그를 읽지 못해 확인하지 못함"
+            fi
             docker image prune -f

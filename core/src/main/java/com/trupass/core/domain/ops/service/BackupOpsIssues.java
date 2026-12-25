@@ -66,6 +66,7 @@ class BackupOpsIssues implements OpsIssueSource {
   private static OpsIssue issue(
       String kind, BackupStatus status, @Nullable Instant since, String text) {
     return new OpsIssue(
+        OpsIssue.Level.DATA,
         kind + ":" + status.getName() + ":" + (since == null ? "none" : since.toEpochMilli()),
         text);
   }

@@ -436,6 +436,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
   3. 결제 권한을 하나 등록해 보고, DB `mandates.audit_location`이 `s3://`로 시작하는지, 버킷에 객체가 생겼는지 본다. `MANDATE500_1`이면 core 로그의 `감사 기록을 S3에 올리지 못했다`를 본다(자격 증명 오류면 6 · 7단계와 8단계 `core-ok`, AccessDenied면 4단계 정책).
   - 이미 `audit-data` 볼륨에 쌓인 기록은 옮기지 않는다. 그 행의 `audit_location`은 볼륨의 파일을 가리키므로 볼륨을 지우지 않는다.
   - S3 구현 이전 이미지로 되돌릴 때는 먼저 `TRUPASS_CLIENTS_AUDIT=localfile`로 바꾼다. 이전 이미지의 `s3`는 모든 기록을 거절해 결제 권한을 등록할 수 없다.
+- **AI 자동 결제를 끌 때:** `/opt/trupass/.env`에 `TRUPASS_AUTO_PAYMENT_ENABLED=false`를 넣고, 위 "감사 보관소를 S3로 바꿀 때" 2번처럼 **같은 이미지 태그**로 core만 다시 만든다(`up -d --force-recreate --wait core`). `docker compose restart`로는 바뀐 `.env`가 반영되지 않아 계속 켜져 있다. 끄면 새로 켤 수 없고, 기다리던 자동 결제는 결제하지 않고 끝낸다. 이미 시작한 결제는 끝까지 간다.
 - **패스키를 모두 잃은 사용자의 초기화:** 사용자가 화면에서 직접 한다(`/passkeys/reset`). 요청하면 메일과 알림으로 알리고 72시간을 기다린 뒤 초기화한다. 카드와 결제 권한도 함께 없앤다. 자세한 내용은 `docs/architecture.md`의 "패스키 초기화".
   - **메일이 실제로 나가는 서버(`TRUPASS_CLIENTS_MAIL=ses`)에서만 열린다.** `mock`이면 주인이 요청을 알 길이 없어 `PASSKEY503_3`으로 닫혀 있고, 화면에도 버튼이 나오지 않는다.
   - 처리 기록은 `passkey_resets`에 남는다. 누가 언제 요청했고 왜 닫혔는지 볼 수 있다.
@@ -455,7 +456,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
     ```
 
   - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
-  - AI 자동 결제(V39~V41) 이전 이미지로 되돌릴 때: 세 버전은 함께 배포하므로 그 사이의 이미지로는 되돌리지 않는다. **먼저 지금 이미지에서 진행 중인 결제를 끝낸다.** `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 다시 띄우고, 아래 두 수가 모두 0이 될 때까지 기다린다. `paying`은 이미 승인한 결제라 손으로 `SKIPPED`로 바꾸지 않는다. `mails`는 결제하지 못했다고 알리는 메일로, 이전 이미지는 보내지 못한다(다시 올리면 나가므로, 급하면 `paying`만 기다린다).
+  - AI 자동 결제(V39~V41) 이전 이미지로 되돌릴 때: 세 버전은 함께 배포하므로 그 사이의 이미지로는 되돌리지 않는다. **먼저 지금 이미지에서 진행 중인 결제를 끝낸다.** `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만들고(위 "AI 자동 결제를 끌 때"), 아래 두 수가 모두 0이 될 때까지 기다린다. `paying`은 이미 승인한 결제라 손으로 `SKIPPED`로 바꾸지 않는다. `mails`는 결제하지 못했다고 알리는 메일로, 이전 이미지는 보내지 못한다(다시 올리면 나가므로, 급하면 `paying`만 기다린다).
 
     ```bash
     docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'

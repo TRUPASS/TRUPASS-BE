@@ -4,6 +4,7 @@ import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.repository.DocumentMailRepository;
 import com.trupass.core.domain.document.repository.DocumentMailRepository.Failed;
 import com.trupass.core.domain.ops.service.OpsIssue;
+import com.trupass.core.domain.ops.service.OpsIssue.Level;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import java.util.List;
@@ -33,6 +34,7 @@ class MailOpsIssues implements OpsIssueSource {
             after -> repository.findFailed(NOT_NEEDED, after, Limit.of(PAGE_SIZE)), Failed::id)
         .map(m ->
             OpsIssue.of(
+                Level.MINOR,
                 "mail-failed",
                 m.id(),
                 m.createdAt(),

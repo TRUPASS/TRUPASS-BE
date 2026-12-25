@@ -3,6 +3,7 @@ package com.trupass.core.domain.autopayment.service;
 import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository;
 import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository.FailedResultMail;
 import com.trupass.core.domain.ops.service.OpsIssue;
+import com.trupass.core.domain.ops.service.OpsIssue.Level;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import java.util.stream.Stream;
@@ -27,6 +28,7 @@ class AutoPaymentOpsIssues implements OpsIssueSource {
             FailedResultMail::id)
         .map(a ->
             OpsIssue.of(
+                Level.MINOR,
                 "auto-payment-mail-failed",
                 a.id(),
                 a.createdAt(),
