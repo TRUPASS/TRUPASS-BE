@@ -85,10 +85,40 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   /** 진행 중인데 지금 설정한 결제사가 아닌 주문 수. 설정을 되돌려야 이어 갈 수 있다. */
   long countByStatusInAndPaymentProviderNot(Collection<CheckoutStatus> statuses, String provider);
 
+  /** 그 상태의 주문을 최근에 바뀐 것부터(운영 알림). */
+  List<Checkout> findByStatusOrderByUpdatedAtDesc(CheckoutStatus status, Limit limit);
+
+  /** 그 상태로 {@code before} 뒤에 바뀐 적이 없는 주문을 최근에 바뀐 것부터(운영 알림). */
+  List<Checkout> findByStatusInAndUpdatedAtBeforeOrderByUpdatedAtDesc(
+      Collection<CheckoutStatus> statuses, Instant before, Limit limit);
+
+  /** 주문번호로 찾은 그 결제사의 주문(결제 대사). */
+  List<Checkout> findByPublicIdInAndPaymentProvider(
+      Collection<String> publicIds, String paymentProvider);
+
+  List<Checkout> findByIdInAndPaymentProvider(Collection<Long> ids, String paymentProvider);
+
+  /** 그 회원의 주문 중 그 상태인 것이 있는가. */
+  boolean existsByUserIdAndStatusIn(Long userId, Collection<CheckoutStatus> statuses);
+
+  /** 그 카드로 결제하는 주문 중 그 상태인 것이 있는가. */
+  boolean existsByPaymentMethodIdAndStatusIn(
+      Long paymentMethodId, Collection<CheckoutStatus> statuses);
+
   /** 주문번호로 찾아 잠근다(결제사 웹훅). */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select c from Checkout c where c.publicId = :publicId")
   Optional<Checkout> findByPublicIdForUpdate(@Param("publicId") String publicId);
+
+  /** 승인 기한이 {@code before}보다 앞선 초안을 오래된 것부터 지운다. 지금 누가 잠근 초안(승인하는 중)은 건너뛴다. 딸린 행은 DB가 함께 지운다. */
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+      nativeQuery = true,
+      value =
+          "delete from checkouts where id in (select id from checkouts"
+              + " where status = 'DRAFT' and expires_at < :before"
+              + " order by expires_at limit :limit for update skip locked)")
+  int deleteExpiredDrafts(@Param("before") Instant before, @Param("limit") int limit);
 
   /** 결제한 내 주문(결제 키를 받은 주문)과 결제됐는지 확인 중인 주문을 최근 순으로. */
   @Query(

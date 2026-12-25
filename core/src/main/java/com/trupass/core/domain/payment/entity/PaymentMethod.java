@@ -18,6 +18,8 @@ import java.time.LocalDate;
 /**
  * 등록한 카드. 카드 번호 전체는 갖지 않고, PG가 발급한 결제 토큰(billing key)과 화면에 보여 줄 정보만 둔다. billing key는 DB에 암호화해서 넣고
  * 응답에는 넣지 않는다.
+ *
+ * <p>회원이 탈퇴하면 토큰과 카드 정보를 비운다({@link #erase}). 비운 행은 DELETED이고 카드사 · 끝 네 자리 · 유효기간이 null이다.
  */
 @Entity
 @Table(name = "payment_methods")
@@ -31,17 +33,17 @@ public class PaymentMethod {
   private Long userId;
 
   @Convert(converter = EncryptedStringConverter.class)
-  @Column(name = "billing_key", nullable = false, length = 512)
+  @Column(name = "billing_key", length = 512)
   private String billingKey;
 
-  @Column(name = "card_company", nullable = false, length = 64)
+  @Column(name = "card_company", length = 64)
   private String cardCompany;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "card_type", nullable = false, length = 16)
   private CardType cardType;
 
-  @Column(name = "card_last4", nullable = false, length = 4)
+  @Column(name = "card_last4", length = 4)
   private String cardLast4;
 
   @Column(name = "expiry_month")
@@ -70,6 +72,18 @@ public class PaymentMethod {
   /** 묶인 결제 권한의 유효기간 마지막 날(한국 날짜). 이 날이 지나면 연결이 풀린 것으로 본다. */
   @Column(name = "mandate_valid_until")
   private LocalDate mandateValidUntil;
+
+  /** 탈퇴한 회원의 카드를 지우기 시작한 횟수. */
+  @Column(name = "erase_attempts", nullable = false)
+  private int eraseAttempts;
+
+  /** 이 시각이 지나면 (다시) 지운다. null이면 바로 지운다. */
+  @Column(name = "erase_next_at")
+  private Instant eraseNextAt;
+
+  /** 토큰과 카드 정보를 비운 시각. */
+  @Column(name = "erased_at")
+  private Instant erasedAt;
 
   protected PaymentMethod() {}
 
@@ -101,6 +115,38 @@ public class PaymentMethod {
     }
     this.status = PaymentMethodStatus.DELETED;
     this.deletedAt = now;
+    this.updatedAt = now;
+  }
+
+  /** 탈퇴한 회원의 카드를 지금 지울 차례인가. */
+  public boolean isEraseDue(Instant now) {
+    return erasedAt == null && (eraseNextAt == null || !eraseNextAt.isAfter(now));
+  }
+
+  /** 지우기 시작한다. {@code leaseUntil}까지는 다른 실행자가 집지 않는다. */
+  public void startErase(Instant leaseUntil) {
+    this.eraseAttempts++;
+    this.eraseNextAt = leaseUntil;
+  }
+
+  /** 그 시각에 (다시) 지운다. */
+  public void eraseAt(Instant nextAt) {
+    this.eraseNextAt = nextAt;
+  }
+
+  /** 토큰과 카드 정보를 비운다. PG에서 토큰을 폐기한 뒤에만 부른다. 이미 비웠으면 그대로 둔다. */
+  public void erase(Instant now) {
+    if (erasedAt != null) {
+      return;
+    }
+    delete(now);
+    this.billingKey = null;
+    this.cardCompany = null;
+    this.cardLast4 = null;
+    this.expiryMonth = null;
+    this.expiryYear = null;
+    this.eraseNextAt = null;
+    this.erasedAt = now;
     this.updatedAt = now;
   }
 
@@ -185,5 +231,13 @@ public class PaymentMethod {
 
   public LocalDate getMandateValidUntil() {
     return mandateValidUntil;
+  }
+
+  public int getEraseAttempts() {
+    return eraseAttempts;
+  }
+
+  public Instant getErasedAt() {
+    return erasedAt;
   }
 }

@@ -5,6 +5,8 @@ import com.trupass.core.domain.checkout.dto.CheckoutResDTO;
 import com.trupass.core.domain.checkout.entity.CheckoutItem;
 import com.trupass.core.domain.checkout.entity.CheckoutTraveler;
 import com.trupass.core.domain.checkout.entity.CheckoutTrip;
+import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
+import com.trupass.core.domain.checkout.event.DirectCheckoutEvent;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.client.MerchantClient;
@@ -33,6 +35,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /**
@@ -52,7 +55,7 @@ public class CheckoutDraftService {
   private static final int ORDER_NAME_MAX = 100;
 
   /** 입국할 때 남아 있어야 안전한 여권 유효기간(개월). 나라마다 달라서 모자라도 막지 않고 알리기만 한다. */
-  private static final int PASSPORT_SAFE_MONTHS = 6;
+  static final int PASSPORT_SAFE_MONTHS = 6;
 
   private final SearchQueryService searchQueryService;
   private final TravelerService travelerService;
@@ -60,6 +63,7 @@ public class CheckoutDraftService {
   private final MandateAuthorizationService mandateAuthorizationService;
   private final PaymentChargeService paymentChargeService;
   private final CheckoutStore store;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
   private final Duration draftTtl;
 
@@ -70,6 +74,7 @@ public class CheckoutDraftService {
       MandateAuthorizationService mandateAuthorizationService,
       PaymentChargeService paymentChargeService,
       CheckoutStore store,
+      ApplicationEventPublisher events,
       Clock clock,
       @Value("${trupass.checkout.draft-ttl:10m}") Duration draftTtl) {
     this.searchQueryService = searchQueryService;
@@ -78,6 +83,7 @@ public class CheckoutDraftService {
     this.mandateAuthorizationService = mandateAuthorizationService;
     this.paymentChargeService = paymentChargeService;
     this.store = store;
+    this.events = events;
     this.clock = clock;
     this.draftTtl = draftTtl;
   }
@@ -100,13 +106,39 @@ public class CheckoutDraftService {
    *     {@code CHECKOUT409_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
   public CheckoutResDTO.CheckoutDraft create(Long userId, CheckoutReqDTO.CreateCheckout request) {
+    // 직접 결제하려는 것이다. 자동 결제가 그사이 결제하지 않게 먼저 멈춘다. 초안을 만들지 못해도 멈춘 채로 둔다.
+    events.publishEvent(new DirectCheckoutEvent(userId));
+    return create(
+        userId, request.searchId(), request.versionNo(), request.travelerIds(), clock.instant());
+  }
+
+  /**
+   * 자동 결제가 쓸 초안을 만든다. 사용자가 직접 만들 때와 같은 확인을 한다.
+   *
+   * @param personalInfoAgreedAt 여행자 정보 제공에 동의한 시각(검색을 시작한 때)
+   * @throws GeneralException {@link #create(Long, CheckoutReqDTO.CreateCheckout)}와 같다
+   */
+  public CheckoutResDTO.CheckoutDraft createForAutoPayment(
+      Long userId,
+      Long searchId,
+      int versionNo,
+      List<Long> travelerIds,
+      Instant personalInfoAgreedAt) {
+    return create(userId, searchId, versionNo, travelerIds, personalInfoAgreedAt);
+  }
+
+  private CheckoutResDTO.CheckoutDraft create(
+      Long userId,
+      Long searchId,
+      int versionNo,
+      List<Long> travelerIds,
+      Instant personalInfoAgreedAt) {
     if (!paymentChargeService.supportsCancel()) {
       throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
     }
-    SelectedTrip selected =
-        searchQueryService.selectedTrip(userId, request.searchId(), request.versionNo());
+    SelectedTrip selected = searchQueryService.selectedTrip(userId, searchId, versionNo);
     SearchResDTO.Combination combination = selected.combination();
-    List<TravelerSnapshot> travelers = travelerService.snapshots(userId, request.travelerIds());
+    List<TravelerSnapshot> travelers = travelerService.snapshots(userId, travelerIds);
     if (travelers.size() != combination.flight().passengerCount()) {
       throw new GeneralException(CheckoutErrorCode.TRAVELER_COUNT_MISMATCH);
     }
@@ -114,7 +146,8 @@ public class CheckoutDraftService {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
     }
     if (travelers.stream()
-        .anyMatch(t -> passportExpiresBefore(t.passportExpiresOn(), selected.endsOn(), selected))) {
+        .anyMatch(t ->
+            passportExpiresBefore(t.passportExpiresOn(), selected.endsOn(), selected.domestic()))) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_EXPIRES_DURING_TRIP);
     }
 
@@ -183,13 +216,14 @@ public class CheckoutDraftService {
                 userId,
                 grant.paymentMethodId(),
                 grant.mandateId(),
-                request.searchId(),
-                request.versionNo(),
+                searchId,
+                versionNo,
                 orderName(combination),
                 currency,
                 expiresAt,
                 items,
                 travelers,
+                personalInfoAgreedAt,
                 checkoutId -> trip(checkoutId, selected, grant)),
             publicId,
             now);
@@ -198,13 +232,41 @@ public class CheckoutDraftService {
         created.checkout().getId(),
         total,
         total != searched);
-    return draft(created, store.travelers(created.checkout().getId()), selected, grant);
+    Long checkoutId = created.checkout().getId();
+    return draft(
+        created,
+        store.travelers(checkoutId),
+        trip(checkoutId, selected, grant),
+        grant.passkeyRequired());
+  }
+
+  /**
+   * 승인 전 초안을 저장한 값으로 다시 만든다(승인 화면을 새로고침했을 때). 만들 때 돌려준 것과 같다. 판매자 · 검색 · 결제 권한 한도를 다시 보지 않으므로, 견적이
+   * 만료됐거나 결제 권한이 바뀐 초안도 그대로 준다. 승인할 수 있는지는 승인할 때 본다.
+   *
+   * @return 초안이 아니면(이미 승인) null
+   */
+  CheckoutResDTO.@Nullable CheckoutDraft restore(CheckoutStore.Snapshot snapshot) {
+    var checkout = snapshot.checkout();
+    if (checkout.getStatus() != CheckoutStatus.DRAFT) {
+      return null;
+    }
+    return store
+        .trip(checkout.getId())
+        .map(trip ->
+            draft(
+                snapshot,
+                store.travelers(checkout.getId()),
+                trip,
+                mandateAuthorizationService.passkeyRequired(
+                    checkout.getUserId(), checkout.getMandateId())))
+        .orElse(null);
   }
 
   /** 여권이 그날 전에 만료되는지(만료일 당일까지 유효하다). 국내 여행은 여권을 쓰지 않아 보지 않는다. */
   private static boolean passportExpiresBefore(
-      @Nullable LocalDate expiresOn, LocalDate day, SelectedTrip selected) {
-    return !selected.domestic() && expiresOn != null && expiresOn.isBefore(day);
+      @Nullable LocalDate expiresOn, LocalDate day, boolean domestic) {
+    return !domestic && expiresOn != null && expiresOn.isBefore(day);
   }
 
   /** 내 여행에 보일 복사본. 견적을 받은 바로 그 조합이다. */
@@ -218,6 +280,7 @@ public class CheckoutDraftService {
         stay.stayOfferId(),
         selected.destinationCityCode(),
         selected.destinationName(),
+        selected.domestic(),
         stay.nights(),
         flight.passengerCount(),
         flight.airlineName(),
@@ -248,16 +311,15 @@ public class CheckoutDraftService {
         leg.stops());
   }
 
-  static CheckoutResDTO.CheckoutDraft draft(
+  private static CheckoutResDTO.CheckoutDraft draft(
       CheckoutStore.Snapshot snapshot,
       List<CheckoutTraveler> travelers,
-      SelectedTrip selected,
-      MandateAuthorizationService.Grant grant) {
+      CheckoutTrip trip,
+      boolean passkeyRequired) {
     var checkout = snapshot.checkout();
     LocalDate passportSafeUntil =
-        selected.outbound().arrivingAt().toLocalDate().plusMonths(PASSPORT_SAFE_MONTHS);
-    List<CheckoutResDTO.CheckoutDraftItem> items =
-        snapshot.items().stream().map(CheckoutDraftService::draftItem).toList();
+        trip.getOutbound().arrivingAt().toLocalDate().plusMonths(PASSPORT_SAFE_MONTHS);
+    List<CheckoutResDTO.CheckoutDraftItem> items = items(snapshot);
     return new CheckoutResDTO.CheckoutDraft(
         checkout.getId(),
         checkout.getStatus().name(),
@@ -266,9 +328,9 @@ public class CheckoutDraftService {
         checkout.getTotalAmount(),
         checkout.getCurrency(),
         items.stream().anyMatch(i -> i.amount() != i.searchedAmount()),
-        grant.passkeyRequired(),
+        passkeyRequired,
         checkout.getExpiresAt(),
-        new CheckoutResDTO.CheckoutCard(grant.cardCompany(), grant.cardLast4()),
+        new CheckoutResDTO.CheckoutCard(trip.getCardCompany(), trip.getCardLast4()),
         travelers.stream()
             .map(t ->
                 new CheckoutResDTO.CheckoutDraftTraveler(
@@ -277,8 +339,14 @@ public class CheckoutDraftService {
                     t.getFamilyName(),
                     t.getGivenName(),
                     t.getPassportNumber() == null ? null : Traveler.mask(t.getPassportNumber()),
-                    passportExpiresBefore(t.getPassportExpiresOn(), passportSafeUntil, selected)))
+                    passportExpiresBefore(
+                        t.getPassportExpiresOn(), passportSafeUntil, trip.isDomestic())))
             .toList());
+  }
+
+  /** 주문 항목(판매자마다 하나). 초안과 진행 상태가 같이 쓴다. */
+  static List<CheckoutResDTO.CheckoutDraftItem> items(CheckoutStore.Snapshot snapshot) {
+    return snapshot.items().stream().map(CheckoutDraftService::draftItem).toList();
   }
 
   private static CheckoutResDTO.CheckoutDraftItem draftItem(CheckoutItem item) {

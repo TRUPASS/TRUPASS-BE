@@ -5,6 +5,8 @@ import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.Search;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchChangedEvent;
+import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchRepository;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
@@ -25,6 +27,7 @@ public class SearchCommandService {
   private final SearchVersionRepository versionRepository;
   private final SearchVersionFinder finder;
   private final SearchRateLimiter rateLimiter;
+  private final SearchAutoPayment autoPayment;
   private final ApplicationEventPublisher events;
   private final Clock clock;
 
@@ -33,12 +36,14 @@ public class SearchCommandService {
       SearchVersionRepository versionRepository,
       SearchVersionFinder finder,
       SearchRateLimiter rateLimiter,
+      SearchAutoPayment autoPayment,
       ApplicationEventPublisher events,
       Clock clock) {
     this.searchRepository = searchRepository;
     this.versionRepository = versionRepository;
     this.finder = finder;
     this.rateLimiter = rateLimiter;
+    this.autoPayment = autoPayment;
     this.events = events;
     this.clock = clock;
   }
@@ -46,11 +51,16 @@ public class SearchCommandService {
   /**
    * 검색을 저장하고 바로 돌려준다. 한 사람이 동시에 하나만 돌릴 수 있다(먼저 확인하고, 동시에 두 요청이 와도 DB 부분 유니크 인덱스가 막는다). 하루 횟수를 넘으면
    * {@code SEARCH429_1}.
+   *
+   * <p>자동 결제를 켜고 시작하는데 켤 수 없으면 검색도 시작하지 않는다({@link SearchAutoPayment}).
    */
   @Transactional
   public SearchResDTO.Started start(Long userId, SearchReqDTO.Start request) {
     if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
+    }
+    if (request.autoPayment() != null) {
+      autoPayment.requireAvailable(userId, request.autoPayment());
     }
     rateLimiter.acquire(userId);
 
@@ -71,18 +81,26 @@ public class SearchCommandService {
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
+    Long autoPaymentId =
+        request.autoPayment() == null
+            ? null
+            : autoPayment.reserve(
+                userId, search.getId(), version.getVersionNo(), request.autoPayment());
     events.publishEvent(new SearchStartedEvent(version.getId()));
     return new SearchResDTO.Started(
         search.getId(),
         version.getVersionNo(),
         version.getStatus().name(),
         version.getProgressStep().name(),
-        version.getStartedAt());
+        version.getStartedAt(),
+        autoPaymentId);
   }
 
   /**
    * 수정 요청으로 새 버전을 만들고 바로 돌려준다. 최신 버전의 문장 3개를 그대로 옮기고 수정 요청만 붙인다. 최신 버전이 실패·취소였어도 받는다(결과 비교는 앞의 끝난
    * 버전과 한다). 진행 중인 검색이 있으면 {@code SEARCH409_1}, 하루 횟수를 넘으면 {@code SEARCH429_1}.
+   *
+   * <p>이 검색의 자동 결제가 기다리고 있었으면 멈춘다({@link SearchChangedEvent}).
    */
   @Transactional
   public SearchResDTO.Started revise(Long userId, Long searchId, SearchReqDTO.Revise request) {
@@ -106,13 +124,15 @@ public class SearchCommandService {
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
+    events.publishEvent(new SearchChangedEvent(searchId, SearchChangedEvent.Change.REVISION));
     events.publishEvent(new SearchStartedEvent(version.getId()));
     return new SearchResDTO.Started(
         searchId,
         version.getVersionNo(),
         version.getStatus().name(),
         version.getProgressStep().name(),
-        version.getStartedAt());
+        version.getStartedAt(),
+        null);
   }
 
   /** 진행 중인 검색을 멈춘다. 이미 끝났으면 {@code SEARCH409_2}. 뒤에서 돌던 검색은 다음 단계 저장에서 멈춘다. */
@@ -123,6 +143,7 @@ public class SearchCommandService {
       throw new GeneralException(SearchErrorCode.SEARCH_ALREADY_FINISHED);
     }
     version.cancel(clock.instant());
+    events.publishEvent(new SearchFinishedEvent(searchId, versionNo, version.getStatus()));
     return new SearchResDTO.Canceled(searchId, versionNo, version.getStatus().name());
   }
 }

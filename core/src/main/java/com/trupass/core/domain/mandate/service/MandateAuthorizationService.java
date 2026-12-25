@@ -40,9 +40,9 @@ public class MandateAuthorizationService {
       String cardCompany,
       String cardLast4) {
 
-    /** 결제마다 패스키로 본인 확인을 받아야 하는가. */
+    /** 직접 결제할 때 패스키로 본인 확인을 받아야 하는가. */
     public boolean passkeyRequired() {
-      return approvalMode == ApprovalMode.PASSKEY_EVERY_PAYMENT;
+      return approvalMode.passkeyRequired();
     }
   }
 
@@ -63,17 +63,8 @@ public class MandateAuthorizationService {
   @Transactional(readOnly = true)
   public Grant authorize(
       Long userId, Money amount, Set<OfferCategory> categories, long usedThisMonth, Instant now) {
-    LocalDate today = LocalDate.ofInstant(now, SEOUL);
-    Mandate mandate =
-        mandateRepository
-            .findByUserIdAndStatus(userId, MandateStatus.ACTIVE)
-            .filter(m -> m.statusOn(today) == MandateStatus.ACTIVE)
-            .orElseThrow(() -> new GeneralException(MandateErrorCode.NO_USABLE_MANDATE));
-    for (OfferCategory category : categories) {
-      if (!allows(mandate, category)) {
-        throw new GeneralException(MandateErrorCode.CATEGORY_NOT_ALLOWED);
-      }
-    }
+    Mandate mandate = usable(userId, now);
+    requireAllowed(mandate, categories);
     if (!Money.KRW.equals(amount.currency())) {
       throw new GeneralException(MandateErrorCode.CURRENCY_NOT_SUPPORTED);
     }
@@ -83,6 +74,55 @@ public class MandateAuthorizationService {
     if (Math.addExact(usedThisMonth, amount.amount()) > mandate.getMonthlyLimit()) {
       throw new GeneralException(MandateErrorCode.MONTHLY_LIMIT_EXCEEDED);
     }
+    return grant(mandate);
+  }
+
+  /**
+   * 메일로 알린 뒤 자동으로 결제하는 데 동의한 권한인지. 금액은 보지 않는다(결제할 때 {@link #authorize}가 본다).
+   *
+   * @throws GeneralException 유효한 권한이 없으면 {@code MANDATE404_2}, 승인 방식이 {@code AUTO_AFTER_NOTICE}가
+   *     아니면 {@code MANDATE409_2}, 허용하지 않은 항목이 있으면 {@code MANDATE422_1}
+   */
+  @Transactional(readOnly = true)
+  public Grant requireAutoAfterNotice(Long userId, Set<OfferCategory> categories, Instant now) {
+    Mandate mandate = usable(userId, now);
+    if (mandate.getApprovalMode() != ApprovalMode.AUTO_AFTER_NOTICE) {
+      throw new GeneralException(MandateErrorCode.AUTO_PAYMENT_NOT_ALLOWED);
+    }
+    requireAllowed(mandate, categories);
+    return grant(mandate);
+  }
+
+  /**
+   * 그 결제 권한으로 직접 결제할 때 패스키 본인 확인을 받는지. 승인 방식은 서명한 뒤 바뀌지 않으므로, 권한이 폐기 · 만료됐어도 답한다. 결제를 허락하는 것은 아니다.
+   *
+   * @throws GeneralException 내 결제 권한이 아니면 {@code MANDATE404_2}
+   */
+  @Transactional(readOnly = true)
+  public boolean passkeyRequired(Long userId, Long mandateId) {
+    return mandateRepository
+        .findByIdAndUserId(mandateId, userId)
+        .map(m -> m.getApprovalMode().passkeyRequired())
+        .orElseThrow(() -> new GeneralException(MandateErrorCode.NO_USABLE_MANDATE));
+  }
+
+  private Mandate usable(Long userId, Instant now) {
+    LocalDate today = LocalDate.ofInstant(now, SEOUL);
+    return mandateRepository
+        .findByUserIdAndStatus(userId, MandateStatus.ACTIVE)
+        .filter(m -> m.statusOn(today) == MandateStatus.ACTIVE)
+        .orElseThrow(() -> new GeneralException(MandateErrorCode.NO_USABLE_MANDATE));
+  }
+
+  private static void requireAllowed(Mandate mandate, Set<OfferCategory> categories) {
+    for (OfferCategory category : categories) {
+      if (!allows(mandate, category)) {
+        throw new GeneralException(MandateErrorCode.CATEGORY_NOT_ALLOWED);
+      }
+    }
+  }
+
+  private static Grant grant(Mandate mandate) {
     return new Grant(
         mandate.getId(),
         mandate.getPaymentMethodId(),

@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 public final class SearchResDTO {
   private SearchResDTO() {}
@@ -111,9 +112,19 @@ public final class SearchResDTO {
 
   // ---- 공개 검색 API (/searches) ----
 
-  /** {@code POST /searches}. 검색은 서버 뒤에서 돈다. 진행 상태를 폴링한다. */
+  /**
+   * {@code POST /searches}. 검색은 서버 뒤에서 돈다. 진행 상태를 폴링한다.
+   *
+   * @param autoPaymentId 자동 결제를 켰으면 그 번호, 아니면 null.
+   */
   public record Started(
-      Long searchId, int versionNo, String status, String progressStep, Instant startedAt) {}
+      Long searchId,
+      int versionNo,
+      String status,
+      String progressStep,
+      Instant startedAt,
+      @Schema(description = "자동 결제를 켰으면 그 번호, 아니면 null", nullable = true)
+          @Nullable Long autoPaymentId) {}
 
   /**
    * {@code GET …/progress}. 문장 해석(PARSING)이 끝나기 전에는 조건 칸이 모두 null이다.

@@ -160,6 +160,17 @@ public class SearchQueryService {
         destinationInfo.lookup(destinationCode, countryName(destinationCode)));
   }
 
+  /** 내 검색의 버전인지 본다. 아니면 {@code SEARCH404_1} · {@code SEARCH404_2}. */
+  public void requireVersion(Long userId, Long searchId, int versionNo) {
+    finder.version(userId, searchId, versionNo);
+  }
+
+  /** 문장에 적은 예산(항공 + 숙소, 원). 말하지 않았으면 비어 있다. */
+  public Optional<Long> budget(Long userId, Long searchId, int versionNo) {
+    return Optional.ofNullable(
+        finder.version(userId, searchId, versionNo).version().getBudgetAmount());
+  }
+
   /**
    * 지금 선택한 조합. 검색이 끝나면 1순위 추천이 기본으로 들어가 있다. 끝나기 전이나 실패했으면 {@code COMBINATION404_1}.
    *

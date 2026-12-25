@@ -12,6 +12,9 @@ import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.code.GeneralErrorCode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +41,9 @@ class DocumentMailSenderTest {
           users,
           writer,
           new ConfirmationMail(TripDocumentWriterTest.properties(true, "")),
-          mailClient);
+          new ReminderMail(TripDocumentWriterTest.properties(true, "")),
+          mailClient,
+          Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC));
 
   @BeforeEach
   void setUp() {

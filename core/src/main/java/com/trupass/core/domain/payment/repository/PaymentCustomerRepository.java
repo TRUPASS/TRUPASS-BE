@@ -22,4 +22,9 @@ public interface PaymentCustomerRepository extends JpaRepository<PaymentCustomer
           """,
       nativeQuery = true)
   void insertIfAbsent(Long userId, String customerKey, Instant createdAt);
+
+  /** 탈퇴한 고객으로 표시한다. 고객 키가 없으면(카드를 등록하려 한 적이 없으면) 아무것도 하지 않는다. */
+  @Modifying
+  @Query("update PaymentCustomer c set c.withdrawnAt = :now where c.userId = :userId")
+  void markWithdrawn(Long userId, Instant now);
 }

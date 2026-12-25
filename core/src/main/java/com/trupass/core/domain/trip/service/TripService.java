@@ -15,6 +15,7 @@ import com.trupass.core.domain.trip.dto.TripResDTO.TripStatus;
 import com.trupass.core.domain.trip.dto.TripResDTO.TripSummary;
 import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.config.TrupassProperties;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -34,14 +35,19 @@ public class TripService {
 
   private final CheckoutTripService checkoutTripService;
   private final PlaceRecommendationService placeRecommendationService;
+  private final String appUrl;
+  private final boolean testNotice;
   private final Clock clock;
 
   public TripService(
       CheckoutTripService checkoutTripService,
       PlaceRecommendationService placeRecommendationService,
+      TrupassProperties properties,
       Clock clock) {
     this.checkoutTripService = checkoutTripService;
     this.placeRecommendationService = placeRecommendationService;
+    this.appUrl = properties.documents().appUrl().strip();
+    this.testNotice = properties.documents().testNotice();
     this.clock = clock;
   }
 
@@ -127,6 +133,31 @@ public class TripService {
         cancellation(checkout));
   }
 
+  /**
+   * 여행 일정 캘린더 파일.
+   *
+   * @throws GeneralException 내 여행에 없으면 {@code TRIP404_1}, 확정된 여행이 아니면 {@code TRIP409_1}
+   */
+  public CalendarFile calendar(Long userId, Long tripId) {
+    BookedTrip booked =
+        checkoutTripService
+            .booked(userId, tripId)
+            .orElseThrow(() -> new GeneralException(TripErrorCode.TRIP_NOT_FOUND))
+            .booked();
+    if (status(booked) != TripStatus.CONFIRMED) {
+      throw new GeneralException(TripErrorCode.CALENDAR_NOT_CONFIRMED);
+    }
+    return new CalendarFile(
+        "trupass-" + booked.checkout().orderNo() + ".ics",
+        TripCalendar.of(
+            booked.trip(),
+            testNotice,
+            clock.instant(),
+            appUrl.isEmpty() ? null : appUrl + "/trips/" + tripId));
+  }
+
+  public record CalendarFile(String fileName, String content) {}
+
   private static TripResDTO.@Nullable TripCancellation cancellation(Checkout checkout) {
     return checkout.getCancelledAt() == null
         ? null
@@ -181,7 +212,7 @@ public class TripService {
         .orElse(null);
   }
 
-  private static TripResDTO.TripFlightLeg leg(CheckoutTrip.Leg leg) {
+  static TripResDTO.TripFlightLeg leg(CheckoutTrip.Leg leg) {
     return new TripResDTO.TripFlightLeg(
         leg.flightNo(),
         leg.origin(),

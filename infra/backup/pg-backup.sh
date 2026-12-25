@@ -52,6 +52,18 @@ backup() {
   done
 }
 
+# 하루 백업의 상태를 DB에 적는다. core가 읽고, 오래 성공하지 못했거나 이 컨테이너가 멈췄으면 팀 메신저로 알린다.
+# 적지 못해도 백업은 계속한다. 표(V38)는 core가 만들므로, 이 스크립트가 먼저 배포되면 core가 뜰 때까지 잠시 실패한다.
+report() {
+  last=$(ls -1 "$DIR"/daily-*.dump 2>/dev/null | sort | tail -n 1)
+  at=NULL
+  if [ -n "$last" ]; then at="to_timestamp($(stat -c %Y "$last"))"; fi
+  psql -X -q --no-password -v ON_ERROR_STOP=1 -c "INSERT INTO backup_status (name, last_success_at, checked_at)
+    VALUES ('daily', $at, now())
+    ON CONFLICT (name) DO UPDATE SET last_success_at = EXCLUDED.last_success_at, checked_at = EXCLUDED.checked_at" \
+    || log "WARN 백업 상태를 DB에 적지 못했다"
+}
+
 case "${1:-daily}" in
   once)
     name="${2:?백업 이름을 넣는다. 예: once before-deploy}"
@@ -67,6 +79,7 @@ case "${1:-daily}" in
         # 실패해도 죽지 않고 다음 차례(10분 뒤)에 다시 해 본다.
         backup daily || true
       fi
+      report
       sleep 600 &
       wait $!
     done

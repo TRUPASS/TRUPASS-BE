@@ -67,6 +67,7 @@ class MandateRegisterServiceTest {
   private final PaymentMethodService paymentMethodService = mock(PaymentMethodService.class);
   private final MandateService mandateService = mock(MandateService.class);
   private final MandateRepository repository = mock(MandateRepository.class);
+  private final MandateUsage mandateUsage = mock(MandateUsage.class);
   private final MandateRegisterService service =
       new MandateRegisterService(
           store,
@@ -74,6 +75,7 @@ class MandateRegisterServiceTest {
           paymentMethodService,
           mandateService,
           repository,
+          mandateUsage,
           mock(PlatformTransactionManager.class),
           PasskeyRelyingParty.resolve(
               PasskeyTestProperties.passkey(), List.of(PasskeyTestAuthenticator.ORIGIN)),
@@ -103,6 +105,13 @@ class MandateRegisterServiceTest {
   @AfterEach
   void clearSecurityContext() {
     SecurityContextHolder.clearContext();
+  }
+
+  @Test
+  void 이번_달에_이미_결제했으면_새_권한의_사용액도_그_금액부터_시작한다() {
+    given(mandateUsage.usedThisMonth(7L, NOW)).willReturn(500_000L);
+
+    assertThat(service.register(7L, request("msr_1")).monthlyUsedAmount()).isEqualTo(500_000L);
   }
 
   @Test

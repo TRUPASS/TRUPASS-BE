@@ -1,7 +1,11 @@
 package com.trupass.core.domain.trip;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -211,7 +215,47 @@ class TripFlowTest {
     detail(id).andExpect(jsonPath("$.result.places.count").value(0));
   }
 
+  @Test
+  void 확정된_여행의_일정을_캘린더_파일로_받는다() throws Exception {
+    long id = trip("COMPLETED", null, "2026-12-18", 3);
+
+    calendar(id)
+        .andExpect(status().isOk())
+        .andExpect(content().contentType("text/calendar;charset=UTF-8"))
+        .andExpect(
+            header()
+                .string(
+                    "Content-Disposition",
+                    "attachment; filename=\"trupass-TP-20261130-%04d.ics\"".formatted(id)))
+        .andExpect(content().string(startsWith("BEGIN:VCALENDAR\r\n")))
+        .andExpect(content().string(containsString("UID:trip-" + id + "-outbound@trupass")));
+  }
+
+  @Test
+  void 확정되지_않은_여행과_남의_여행은_캘린더에_담을_수_없다() throws Exception {
+    for (long id :
+        new long[] {
+          trip("CANCELLED", null, "2026-12-18", 2),
+          trip("CANCELLING", null, "2026-12-18", 2),
+          trip("NEEDS_MANUAL_REVIEW", "CHECKOUT409_6", "2026-12-18", 2)
+        }) {
+      calendar(id)
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.code").value("TRIP409_1"));
+    }
+    long mine = trip("COMPLETED", null, "2026-12-18", 2);
+    session = stepUp.verifiedLogin("trip-other-" + UUID.randomUUID());
+    calendar(mine)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("TRIP404_1"));
+  }
+
   // ---------------------------------------------------------------- 도우미
+
+  private ResultActions calendar(long id) throws Exception {
+    return mockMvc.perform(
+        get("/trips/" + id + "/calendar").header("Authorization", session.bearer()));
+  }
 
   private ResultActions list() throws Exception {
     return mockMvc.perform(get("/trips").header("Authorization", session.bearer()));

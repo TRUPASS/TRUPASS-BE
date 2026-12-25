@@ -3,8 +3,10 @@ package com.trupass.core.domain.payment.repository;
 import com.trupass.core.domain.payment.entity.PaymentMethod;
 import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -37,4 +39,16 @@ public interface PaymentMethodRepository extends JpaRepository<PaymentMethod, Lo
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select p from PaymentMethod p where p.id = :id and p.userId = :userId")
   Optional<PaymentMethod> findForUpdate(@Param("id") Long id, @Param("userId") Long userId);
+
+  /** 탈퇴한 회원의 카드 중 지금 지울 차례인 것. 이미 삭제한 카드도 정보가 남아 있으면 나온다. */
+  @Query(
+      "select p.id from PaymentMethod p, PaymentCustomer c"
+          + " where c.userId = p.userId and c.withdrawnAt is not null and p.erasedAt is null"
+          + " and (p.eraseNextAt is null or p.eraseNextAt <= :now) order by p.id")
+  List<Long> findEraseDue(@Param("now") Instant now, Limit limit);
+
+  /** 카드 행을 {@code SELECT ... FOR UPDATE}로 잠근다. 탈퇴한 회원의 카드를 지울 때 쓴다. 트랜잭션 안에서만 쓸 수 있다. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select p from PaymentMethod p where p.id = :id")
+  Optional<PaymentMethod> findByIdForUpdate(@Param("id") Long id);
 }

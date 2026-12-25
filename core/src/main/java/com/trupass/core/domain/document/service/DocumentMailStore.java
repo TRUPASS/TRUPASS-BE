@@ -8,13 +8,16 @@ import com.trupass.core.domain.document.entity.enums.MailReason;
 import com.trupass.core.domain.document.entity.enums.MailStatus;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.repository.DocumentMailRepository;
+import com.trupass.core.domain.trip.event.DepartureReminderEvent;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
@@ -37,6 +40,12 @@ class DocumentMailStore {
 
   static final int RESENDS_PER_DAY = 5;
   private static final int BATCH = 20;
+
+  /** 맡지 못한 메일을 미루는 시간. */
+  static final Duration POSTPONE = Duration.ofMinutes(10);
+
+  private static final Set<MailReason> REMINDERS =
+      EnumSet.of(MailReason.REMIND_WEEK, MailReason.REMIND_DAY);
 
   /** 맡은 메일. {@code attempt}가 그대로인 동안만 결과를 적을 수 있다. */
   record Claim(Long mailId, Long checkoutId, Long userId, MailReason reason, int attempt) {}
@@ -67,10 +76,22 @@ class DocumentMailStore {
         event.checkoutId(), event.userId(), MailReason.CANCELLED.name(), clock.instant());
   }
 
-  /** 가장 최근 메일. 이 기능 전에 완료된 주문은 없다. */
+  /** 출발 전 안내를 적는 트랜잭션에 안내 메일을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onDepartureReminder(DepartureReminderEvent event) {
+    MailReason reason =
+        switch (event.timing()) {
+          case WITHIN_WEEK -> MailReason.REMIND_WEEK;
+          case TOMORROW -> MailReason.REMIND_DAY;
+        };
+    repository.enqueue(event.checkoutId(), event.userId(), reason.name(), clock.instant());
+  }
+
+  /** 가장 최근 문서 메일(출발 전 안내는 뺀다). 이 기능 전에 완료된 주문은 없다. */
   @Transactional(readOnly = true)
   public Optional<DocumentMail> latest(Long checkoutId) {
-    return repository.findFirstByCheckoutIdOrderByIdDesc(checkoutId);
+    return repository.findLatestDocumentMail(checkoutId, REMINDERS);
   }
 
   /**
@@ -84,7 +105,7 @@ class DocumentMailStore {
   public DocumentMail requestResend(Long userId, Long checkoutId) {
     userService.lockActiveUser(userId);
     Instant now = clock.instant();
-    Optional<DocumentMail> latest = repository.findFirstByCheckoutIdOrderByIdDesc(checkoutId);
+    Optional<DocumentMail> latest = repository.findLatestDocumentMail(checkoutId, REMINDERS);
     if (latest.isPresent() && latest.get().getStatus() == MailStatus.PENDING) {
       return latest.get();
     }
@@ -93,7 +114,7 @@ class DocumentMailStore {
     }
     // 주문이 막 완료돼 확정 메일이 먼저 들어갔으면 적지 않고 그것을 읽는다.
     repository.enqueue(checkoutId, userId, MailReason.RESEND.name(), now);
-    return repository.findFirstByCheckoutIdOrderByIdDesc(checkoutId).orElseThrow();
+    return repository.findLatestDocumentMail(checkoutId, REMINDERS).orElseThrow();
   }
 
   @Transactional(readOnly = true)
@@ -122,6 +143,12 @@ class DocumentMailStore {
             mail.getUserId(),
             mail.getReason(),
             mail.getAttempts()));
+  }
+
+  /** 맡지 못한 메일을 뒤로 미룬다. 먼저 온 차례에 남아 있으면 뒤의 메일이 묶음에 들지 못한다. */
+  @Transactional
+  public void postpone(Long mailId) {
+    repository.postpone(mailId, clock.instant().plus(POSTPONE));
   }
 
   @Transactional

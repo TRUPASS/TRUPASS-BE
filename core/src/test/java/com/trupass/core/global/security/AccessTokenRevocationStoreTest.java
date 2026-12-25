@@ -50,6 +50,8 @@ class AccessTokenRevocationStoreTest {
             null,
             null,
             null,
+            null,
+            null,
             null);
     store = new AccessTokenRevocationStore(redis, properties);
   }

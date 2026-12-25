@@ -59,12 +59,20 @@ public final class CheckoutResDTO {
       long totalAmount,
       String currency,
       @Schema(description = "실패한 단계의 에러 코드", nullable = true) @Nullable String failureCode,
+      @Schema(description = "주문 항목(판매자마다 하나). steps 와 merchantId 로 맞춘다. 상태와 상관없이 늘 준다")
+          List<CheckoutDraftItem> items,
       List<CheckoutProgressStep> steps,
       Instant createdAt,
       @Schema(nullable = true) @Nullable Instant approvedAt,
+      @Schema(description = "AI 자동 결제로 승인된 주문이면 true. 직접 승인했거나 승인 전이면 false") boolean autoPaid,
       @Schema(nullable = true) @Nullable Instant finishedAt,
       @Schema(description = "마지막 예약 취소 요청. 취소를 요청한 적이 없으면 null", nullable = true)
-          @Nullable CheckoutCancellation cancellation) {}
+          @Nullable CheckoutCancellation cancellation,
+      @Schema(
+              description =
+                  "승인 전 초안. status 가 DRAFT 일 때만 있고 POST /checkouts 의 응답과 같다. 승인한 뒤에는 null",
+              nullable = true)
+          @Nullable CheckoutDraft draft) {}
 
   @Schema(description = "예약 취소 요청의 진행과 결과")
   public record CheckoutCancellation(

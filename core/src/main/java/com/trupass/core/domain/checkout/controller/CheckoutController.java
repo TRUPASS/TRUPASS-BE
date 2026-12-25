@@ -47,7 +47,7 @@ public class CheckoutController {
       description =
           "검색 버전에서 지금 고른 조합(GET /searches/{searchId}/versions/{versionNo}/combination)을 판매자별 항목(항공 · 숙소)으로 "
               + "바꾸고, 판매자 견적으로 금액을 확정하고, 결제 권한으로 허락받은 초안(DRAFT)을 201 COMMON201 로 돌려준다. 돈은 아직 "
-              + "움직이지 않는다. 견적이 검색 금액과 다르면 priceChanged = true 이고 항목마다 amount(견적)와 searchedAmount(검색)를 "
+              + "움직이지 않는다. 기다리던 자동 결제가 있으면(다른 검색이어도) 먼저 멈춘다. 견적이 검색 금액과 다르면 priceChanged = true 이고 항목마다 amount(견적)와 searchedAmount(검색)를 "
               + "함께 보여 준다. expiresAt 까지 POST /checkouts/{checkoutId}/approve 로 승인해야 한다. passkeyRequired 가 true 면 "
               + "승인 전에 패스키 재확인(action = CHECKOUT_APPROVE, targetId = checkoutId)을 받는다. 여행자는 검색 인원과 같은 수를 "
               + "중복 없이 보내고, 모두 여권 정보가 있어야 한다. 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 여행자 수가 다르면 "
@@ -67,7 +67,7 @@ public class CheckoutController {
       summary = "주문 승인",
       description =
           "초안을 승인하고 예약 · 결제를 뒤에서 시작한다. 바로 IN_PROGRESS 로 돌아오고, 결제 진행 화면은 GET /checkouts/{checkoutId} 를 "
-              + "끝날 때까지(COMPLETED · COMPENSATED · NEEDS_MANUAL_REVIEW) 다시 읽는다. 승인 직전에 결제 권한을 다시 본다. 결제 "
+              + "끝날 때까지(COMPLETED · COMPENSATED · NEEDS_MANUAL_REVIEW) 다시 읽는다. 기다리던 자동 결제가 있으면 먼저 멈춘다. 승인 직전에 결제 권한을 다시 본다. 결제 "
               + "권한의 승인 방식이 결제마다 패스키면 POST /step-up/options · /step-up/verify(action = CHECKOUT_APPROVE, "
               + "targetId = checkoutId)로 받은 토큰을 X-Step-Up-Token 헤더에 싣는다(토큰은 확인하면서 쓰므로 승인이 실패해도 다시 "
               + "받아야 한다). 내 주문이 아니면 CHECKOUT404_1, 이미 승인했으면 CHECKOUT409_1, 견적이 만료됐으면 CHECKOUT409_4(주문을 "
@@ -116,7 +116,7 @@ public class CheckoutController {
 
   @GetMapping("/{checkoutId}")
   @Operation(
-      summary = "주문 진행 상태",
+      summary = "주문 조회(승인 전 초안 · 진행 상태)",
       description =
           "결제 진행 화면이 승인 뒤 다시 읽는다(1~2초 간격 권장). status 가 IN_PROGRESS · COMPENSATING 이면 진행 중, COMPLETED 면 "
               + "예약 완료, COMPENSATED 면 실패해 모두 되돌렸고(failureCode 에 원인), NEEDS_MANUAL_REVIEW 면 자동으로 되돌리지 못해 "
@@ -124,7 +124,9 @@ public class CheckoutController {
               + "취소되면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT409_6)로 바뀔 수 있으니, 예약 화면을 열 때 다시 읽는다. 예약을 취소하면 "
               + "CANCELLING 을 거쳐 CANCELLED 가 된다(cancellation 에 환불 금액). 판매자가 취소를 거절하면 COMPLETED 로 돌아오고 "
               + "cancellation.errorCode 가 남는다. 취소를 끝내지 못하면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT500_3)다. "
-              + "내 주문이 아니면 CHECKOUT404_1.")
+              + "items 는 판매자별 항목(이름 · 금액)이고 steps 와 merchantId 로 맞춘다. 아직 승인 전(DRAFT)이면 draft 에 POST "
+              + "/checkouts 의 응답과 같은 초안을 준다. 승인 화면을 새로고침하면 이것으로 다시 그린다. 견적이 만료됐거나(draft.expiresAt) 결제 "
+              + "권한이 바뀐 초안도 주며, 그때는 승인이 거절된다. 승인한 뒤에는 draft 가 null 이다. AI 자동 결제로 승인된 주문이면 autoPaid 가 true 다. 내 주문이 아니면 CHECKOUT404_1.")
   public ApiResponse<CheckoutResDTO.CheckoutProgress> progress(
       @LoginUserId Long userId, @PathVariable Long checkoutId) {
     return ApiResponse.onSuccess(checkoutService.progress(userId, checkoutId));

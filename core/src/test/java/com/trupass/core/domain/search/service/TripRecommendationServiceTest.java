@@ -146,7 +146,7 @@ class TripRecommendationServiceTest {
     assertThat(first.rank()).isEqualTo(1);
     assertThat(first.title()).isEqualTo("F1+S2");
     assertThat(first.flight().key()).isEqualTo("F1");
-    assertThat(first.flight().carrier()).isEqualTo("NH Airways");
+    assertThat(first.flight().carrier()).isEqualTo("전일본공수");
     assertThat(first.flight().price()).isEqualTo("401.40");
     assertThat(first.flight().currency()).isEqualTo("USD");
     assertThat(first.flight().priceKrw()).isEqualTo(561_960);

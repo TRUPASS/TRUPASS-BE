@@ -15,6 +15,7 @@ import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
@@ -37,6 +38,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +63,7 @@ public class SearchStepWriter {
   private final SearchFlightStayRepository flightStayRepository;
   private final SearchOptionRepository optionRepository;
   private final SearchCombinationRepository combinationRepository;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
   public SearchStepWriter(
@@ -71,6 +74,7 @@ public class SearchStepWriter {
       SearchFlightStayRepository flightStayRepository,
       SearchOptionRepository optionRepository,
       SearchCombinationRepository combinationRepository,
+      ApplicationEventPublisher events,
       Clock clock) {
     this.versionRepository = versionRepository;
     this.conditionRepository = conditionRepository;
@@ -79,6 +83,7 @@ public class SearchStepWriter {
     this.flightStayRepository = flightStayRepository;
     this.optionRepository = optionRepository;
     this.combinationRepository = combinationRepository;
+    this.events = events;
     this.clock = clock;
   }
 
@@ -218,6 +223,7 @@ public class SearchStepWriter {
                     conditions)));
     version.addNotices(ranked.notes());
     version.complete(summary, oldestFetch(ranked, priceCheckedAt), now);
+    publishFinished(version);
     return true;
   }
 
@@ -229,7 +235,14 @@ public class SearchStepWriter {
       return false;
     }
     version.fail(truncate(failureCode, 32), truncate(failureReason, 500), clock.instant());
+    publishFinished(version);
     return true;
+  }
+
+  private void publishFinished(SearchVersion version) {
+    events.publishEvent(
+        new SearchFinishedEvent(
+            version.getSearchId(), version.getVersionNo(), version.getStatus()));
   }
 
   /** 수정 요청으로 만든 버전이면 그 앞의 가장 가까운 끝난 버전. 첫 검색이면 없다. */
@@ -281,8 +294,9 @@ public class SearchStepWriter {
     List<FlightSlice> slices = offer.slices();
     Carrier carrier = offer.displayCarrier();
     String airlineCode = hasText(carrier.code()) ? carrier.code() : null;
+    String knownName = AirlineNames.of(carrier);
     String airlineName =
-        hasText(carrier.name()) ? carrier.name() : (airlineCode == null ? "알 수 없음" : airlineCode);
+        hasText(knownName) ? knownName : (airlineCode == null ? "알 수 없음" : airlineCode);
     SearchFlightOffer entity =
         new SearchFlightOffer(
             versionId,

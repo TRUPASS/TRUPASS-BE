@@ -20,6 +20,7 @@ import com.trupass.core.domain.payment.entity.enums.PaymentMethodStatus;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.payment.repository.PaymentCustomerRepository;
 import com.trupass.core.domain.payment.repository.PaymentMethodRepository;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
@@ -28,6 +29,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
 
 class PaymentMethodServiceTest {
   private static final Instant NOW = Instant.parse("2026-11-29T00:00:00Z");
@@ -42,6 +44,8 @@ class PaymentMethodServiceTest {
           paymentClient,
           customerRepository,
           paymentMethodRepository,
+          mock(UserService.class),
+          mock(PlatformTransactionManager.class),
           Clock.fixed(NOW, ZoneOffset.UTC));
 
   @Test

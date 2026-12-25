@@ -12,6 +12,7 @@ import com.trupass.core.domain.checkout.repository.CheckoutStepRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutTravelerRepository;
 import com.trupass.core.domain.checkout.repository.CheckoutTripRepository;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.search.service.CityCatalog;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.EnumSet;
@@ -82,16 +83,19 @@ public class CheckoutTripService {
   private final CheckoutItemRepository itemRepository;
   private final CheckoutStepRepository stepRepository;
   private final CheckoutTravelerRepository travelerRepository;
+  private final CityCatalog cities;
 
   public CheckoutTripService(
       CheckoutTripRepository tripRepository,
       CheckoutItemRepository itemRepository,
       CheckoutStepRepository stepRepository,
-      CheckoutTravelerRepository travelerRepository) {
+      CheckoutTravelerRepository travelerRepository,
+      CityCatalog cities) {
     this.tripRepository = tripRepository;
     this.itemRepository = itemRepository;
     this.stepRepository = stepRepository;
     this.travelerRepository = travelerRepository;
+    this.cities = cities;
   }
 
   /** 내 여행에 나오는 주문인가(예약이 끝난 적이 있는가). */
@@ -111,11 +115,52 @@ public class CheckoutTripService {
         .toList();
   }
 
+  /** {@code first}부터 {@code last}까지와 하루라도 겹치는 내 여행이 있는가. 취소가 끝난 여행은 빼고, 취소하거나 확인하는 중인 여행은 넣는다. */
+  public boolean hasBookedBetween(Long userId, LocalDate first, LocalDate last) {
+    return booked(userId).stream()
+        .filter(booked -> !booked.cancelled())
+        .map(BookedTrip::trip)
+        .anyMatch(trip -> !trip.getStartDate().isAfter(last) && !trip.getEndDate().isBefore(first));
+  }
+
+  /** 아직 승인하지 않은 이 주문의 여행이 이미 확정된 내 여행과 하루라도 겹치는가. */
+  public boolean overlapsBooked(Long userId, Long checkoutId) {
+    CheckoutTrip trip = tripRepository.findById(checkoutId).orElseThrow();
+    return hasBookedBetween(userId, trip.getStartDate(), trip.getEndDate());
+  }
+
   /** 내 여행 하나. 없거나 남의 것이거나 예약이 끝나지 않았으면 비어 있다. */
   public Optional<BookedDetail> booked(Long userId, Long checkoutId) {
     return tripRepository
         .findBooked(userId, checkoutId, BOOKED, CheckoutStatus.NEEDS_MANUAL_REVIEW, AFTER_BOOKED)
         .map(b -> detail(new BookedTrip(b.checkout(), b.trip())));
+  }
+
+  /** {@code first}부터 {@code last}까지 떠나는 확정된 여행. 취소했거나 확인 중인 여행은 빠진다. */
+  public List<BookedTrip> departing(LocalDate first, LocalDate last) {
+    return tripRepository.findDeparting(CheckoutStatus.COMPLETED, first, last).stream()
+        .map(b -> new BookedTrip(b.checkout(), b.trip()))
+        .toList();
+  }
+
+  /**
+   * 입국일부터 {@value CheckoutDraftService#PASSPORT_SAFE_MONTHS}개월 안에 만료되는 여권을 쓰는 여행자가 있는가. 한국으로 오는 여행은
+   * 보지 않는다. 주문할 때의 여권을 본다.
+   */
+  public boolean passportExpiring(CheckoutTrip trip) {
+    boolean toKorea =
+        cities
+            .byCode(trip.getDestinationCityCode())
+            .filter(city -> city.countryCode().equals("KR"))
+            .isPresent();
+    LocalDate safeUntil =
+        trip.getOutbound()
+            .arrivingAt()
+            .toLocalDate()
+            .plusMonths(CheckoutDraftService.PASSPORT_SAFE_MONTHS);
+    return !toKorea
+        && travelerRepository.existsByCheckoutIdAndPassportExpiresOnBefore(
+            trip.getCheckoutId(), safeUntil);
   }
 
   /** 그 주문의 여행자 이름. 고른 순서다. 내 주문인지는 {@link #booked(Long, Long)}로 먼저 확인한다. */

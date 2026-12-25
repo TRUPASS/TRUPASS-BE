@@ -18,6 +18,9 @@ public enum MandateErrorCode implements BaseErrorCode {
       HttpStatus.NOT_FOUND, "MANDATE404_2", "사용할 수 있는 결제 권한이 없습니다. 결제 권한을 먼저 등록해 주세요."),
   /** 이미 폐기됐거나 유효기간이 지난 권한이라 폐기할 것이 없다. */
   MANDATE_ALREADY_CLOSED(HttpStatus.CONFLICT, "MANDATE409_1", "이미 폐기되거나 만료된 결제 권한입니다."),
+  /** 유효한 결제 권한은 있지만 승인 방식이 자동 결제가 아니다. 승인 방식은 서명한 뒤 바꿀 수 없다. */
+  AUTO_PAYMENT_NOT_ALLOWED(
+      HttpStatus.CONFLICT, "MANDATE409_2", "지금 결제 권한은 자동 결제를 허락하지 않습니다. 폐기하고 자동 결제로 다시 등록해 주세요."),
   /** 결제 권한이 허락하지 않은 항목(항공 · 숙소 · 체험)이 주문에 있다. */
   CATEGORY_NOT_ALLOWED(
       HttpStatus.UNPROCESSABLE_CONTENT, "MANDATE422_1", "결제 권한에서 허용하지 않은 항목이 있습니다."),

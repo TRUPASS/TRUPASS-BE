@@ -1,11 +1,13 @@
 package com.trupass.core.domain.notification.service;
 
+import com.trupass.core.domain.autopayment.event.AutoPaymentNotPaidEvent;
 import com.trupass.core.domain.checkout.event.CheckoutNoticeEvent;
 import com.trupass.core.domain.notification.dto.NotificationResDTO;
 import com.trupass.core.domain.notification.entity.Notification;
 import com.trupass.core.domain.notification.entity.enums.NotificationType;
 import com.trupass.core.domain.notification.repository.NotificationRepository;
 import com.trupass.core.domain.passkey.event.PasskeyResetNoticeEvent;
+import com.trupass.core.domain.trip.event.DepartureReminderEvent;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import java.time.Clock;
 import java.util.List;
@@ -40,6 +42,19 @@ public class NotificationService {
             clock.instant()));
   }
 
+  /** 자동 결제를 끝내는 트랜잭션에 알림을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onAutoPaymentNotPaid(AutoPaymentNotPaidEvent event) {
+    repository.save(
+        Notification.ofSearch(
+            event.userId(),
+            NotificationType.AUTO_PAYMENT_NOT_PAID,
+            event.searchId(),
+            event.subject(),
+            clock.instant()));
+  }
+
   /** 패스키 초기화 요청 · 완료를 적는 트랜잭션에 알림을 함께 적는다. */
   @EventListener
   @Transactional(propagation = Propagation.MANDATORY)
@@ -53,6 +68,22 @@ public class NotificationService {
             },
             null,
             "패스키 초기화",
+            clock.instant()));
+  }
+
+  /** 출발 전 안내를 적는 트랜잭션에 알림을 함께 적는다. */
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onDepartureReminder(DepartureReminderEvent event) {
+    repository.save(
+        new Notification(
+            event.userId(),
+            switch (event.timing()) {
+              case WITHIN_WEEK -> NotificationType.DEPARTURE_SOON;
+              case TOMORROW -> NotificationType.DEPARTURE_TOMORROW;
+            },
+            event.checkoutId(),
+            event.title(),
             clock.instant()));
   }
 
@@ -83,6 +114,7 @@ public class NotificationService {
                     n.getType(),
                     n.getSubject(),
                     n.getCheckoutId(),
+                    n.getSearchId(),
                     n.getCreatedAt(),
                     n.isRead()))
             .toList(),

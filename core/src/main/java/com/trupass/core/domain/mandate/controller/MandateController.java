@@ -63,8 +63,8 @@ public class MandateController {
           "지금 유효한 결제 권한을 조회한다. 새 검색 화면의 [결제 권한] 상태(미등록 · 등록됨)와, [이 조합으로 결제] 뒤 권한 등록 "
               + "화면으로 보낼지 정할 때 쓴다. 유효한 권한이 있으면 registered 가 true 이고 mandate 는 결제 권한 등록 응답과 같은 "
               + "모양이다. 없으면(미등록 · 유효기간 지남 · 폐기) registered 가 false 이고 mandate 는 null 이다. 유효기간 "
-              + "마지막 날(KST)까지 유효하다. monthlyUsedAmount 는 이번 달(KST) 이 권한으로 결제한 누적 금액인데, 주문 · 결제 "
-              + "기능 전까지는 0 이다. 로그인하지 않았으면 401.")
+              + "마지막 날(KST)까지 유효하다. monthlyUsedAmount 는 이번 달(KST)에 승인한 결제 금액의 합으로, 월 한도를 검사하는 "
+              + "값과 같다(권한을 새로 등록해도 이어서 세고, 취소해 돌려준 돈은 뺀다). 로그인하지 않았으면 401.")
   public ApiResponse<MandateResDTO.Me> me(@LoginUserId Long userId) {
     return ApiResponse.onSuccess(mandateQueryService.me(userId));
   }

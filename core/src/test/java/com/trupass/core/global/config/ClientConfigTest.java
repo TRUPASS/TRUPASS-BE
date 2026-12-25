@@ -17,6 +17,8 @@ import com.trupass.core.domain.merchant.client.MerchantClient;
 import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.merchant.client.supplier.SupplierMerchantClient;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
+import com.trupass.core.domain.ops.client.OpsAlertClient;
+import com.trupass.core.domain.ops.client.webhook.WebhookOpsAlertClient;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.client.mock.MockPgClient;
 import com.trupass.core.domain.payment.client.toss.TossPaymentClient;
@@ -111,6 +113,23 @@ class ClientConfigTest {
           .isInstanceOf(AgentPlaceSelectionClient.class);
       assertThat(context).doesNotHaveBean(MyRealTripMcp.class);
     });
+  }
+
+  @Test
+  void 운영_알림은_웹훅_주소를_넣어야_켜지고_https가_아니면_뜨지_않는다() {
+    runner.run(context -> assertThat(context.getBean(OpsAlertClient.class).enabled()).isFalse());
+    runner
+        .withPropertyValues("trupass.ops.webhook-url=https://hooks.example.com/secret")
+        .run(context ->
+            assertThat(context.getBean(OpsAlertClient.class))
+                .isInstanceOf(WebhookOpsAlertClient.class));
+    runner
+        .withPropertyValues("trupass.ops.webhook-url=http://hooks.example.com/secret")
+        .run(context ->
+            assertThat(context.getStartupFailure())
+                .rootCause()
+                .hasMessageContaining("TRUPASS_OPS_WEBHOOK_URL")
+                .hasMessageNotContaining("secret"));
   }
 
   @Test

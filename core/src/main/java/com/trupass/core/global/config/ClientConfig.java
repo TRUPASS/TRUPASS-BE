@@ -14,6 +14,9 @@ import com.trupass.core.domain.merchant.client.liteapi.LiteApiMerchantClient;
 import com.trupass.core.domain.merchant.client.mock.MockMerchantClient;
 import com.trupass.core.domain.merchant.client.supplier.SupplierContact;
 import com.trupass.core.domain.merchant.client.supplier.SupplierMerchantClient;
+import com.trupass.core.domain.ops.client.DisabledOpsAlertClient;
+import com.trupass.core.domain.ops.client.OpsAlertClient;
+import com.trupass.core.domain.ops.client.webhook.WebhookOpsAlertClient;
 import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.client.webauthn4j.Webauthn4jVerifier;
 import com.trupass.core.domain.payment.client.PaymentClient;
@@ -243,6 +246,27 @@ public class ClientConfig {
       case MOCK -> new MockMailClient();
       case SES -> sesMailClient(properties.documents().mail());
     };
+  }
+
+  /** 주소가 비어 있으면 알리지 않는다. https가 아니면 기동을 멈춘다. 주소는 비밀이라 메시지에 적지 않는다. */
+  @Bean
+  OpsAlertClient opsAlertClient(TrupassProperties properties) {
+    String url = properties.ops().webhookUrl().strip();
+    if (url.isEmpty()) {
+      return new DisabledOpsAlertClient();
+    }
+    if (!url.startsWith("https://")) {
+      throw new IllegalStateException(
+          "trupass.ops.webhook-url(TRUPASS_OPS_WEBHOOK_URL)은 https:// 주소여야 한다");
+    }
+    // 공통 builder에는 부른 주소를 로그에 남기는 인터셉터가 있다. 주소가 비밀이라 쓰지 않는다.
+    return new WebhookOpsAlertClient(
+        RestClient.builder()
+            .baseUrl(url)
+            .requestFactory(
+                RestClientConfig.requestFactory(
+                    properties.http().connectTimeout(), properties.http().readTimeout()))
+            .build());
   }
 
   /** 보내는 주소가 비어 있으면 기동을 멈춘다. 메일이 모두 실패하는 것을 배포할 때 바로 드러나게 한다. */

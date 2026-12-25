@@ -9,7 +9,9 @@ import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -89,6 +91,22 @@ public class MockPgClient implements PaymentClient {
   @Override
   public String provider() {
     return "mock";
+  }
+
+  /** 메모리에만 있어 재시작하면 지난 결제를 모른다. 원장과 맞춰 보면 재시작 전 결제가 모두 없는 것으로 나온다. */
+  @Override
+  public boolean supportsRecords() {
+    return false;
+  }
+
+  @Override
+  public List<PaymentClientResDTO.Transaction> transactions(Instant from, Instant to) {
+    throw new UnsupportedOperationException("Mock PG는 지난 결제를 조회할 수 없다");
+  }
+
+  @Override
+  public PaymentClientResDTO.PaymentTotals totals(String paymentId) {
+    throw new UnsupportedOperationException("Mock PG는 지난 결제를 조회할 수 없다");
   }
 
   @Override
@@ -237,6 +255,10 @@ public class MockPgClient implements PaymentClient {
 
   @Override
   public void revokeBillingKey(PaymentClientReqDTO.RevokeBillingKey request) {
+    // 다른 결제사(토스)가 발급한 토큰은 여기서 폐기할 수 없다. 성공으로 답하면 부르는 쪽이 토큰을 지워, 그 결제사에 남은 토큰을 아무도 폐기하지 못한다.
+    if (!ISSUED_BILLING_KEY.matcher(request.billingKey()).matches()) {
+      throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
+    }
     // 없거나 이미 폐기한 키여도 성공으로 본다.
     activeBillingKeyOwners.remove(request.billingKey());
     revokedBillingKeys.add(request.billingKey());

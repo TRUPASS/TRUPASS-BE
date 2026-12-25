@@ -8,7 +8,7 @@ class ConfirmationMailTest {
 
   @Test
   void 여행_요약과_내_여행_링크를_적고_여행자와_카드는_적지_않는다() {
-    ConfirmationMail.Text mail =
+    MailText mail =
         new ConfirmationMail(TripDocumentWriterTest.properties(false, "https://fe.example"))
             .write(TripDocumentWriterTest.detail("신주쿠 호텔", null, true));
 
@@ -25,7 +25,7 @@ class ConfirmationMailTest {
 
   @Test
   void 취소한_여행이면_취소됐다고_쓰고_환불_금액과_수수료를_적는다() {
-    ConfirmationMail.Text mail =
+    MailText mail =
         new ConfirmationMail(TripDocumentWriterTest.properties(false, ""))
             .write(TripDocumentWriterTest.cancelled());
 
@@ -37,7 +37,7 @@ class ConfirmationMailTest {
 
   @Test
   void 숙소_이름은_HTML로_해석되지_않게_바꾼다() {
-    ConfirmationMail.Text mail =
+    MailText mail =
         new ConfirmationMail(TripDocumentWriterTest.properties(true, ""))
             .write(TripDocumentWriterTest.detail("<script>x</script> & Co", null, true));
 

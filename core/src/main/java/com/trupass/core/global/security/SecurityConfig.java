@@ -25,6 +25,8 @@ public class SecurityConfig implements WebMvcConfigurer {
     "/internal/**",
     "/webhooks/**",
     "/terms",
+    "/shared-trips/*",
+    "/auto-payments/cancel-by-token",
     "/actuator/health",
     "/actuator/health/**",
     "/actuator/info",

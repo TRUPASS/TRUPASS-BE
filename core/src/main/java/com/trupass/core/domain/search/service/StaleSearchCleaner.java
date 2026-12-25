@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import java.time.Clock;
@@ -10,6 +11,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,10 +27,13 @@ public class StaleSearchCleaner {
   private static final Logger log = LoggerFactory.getLogger(StaleSearchCleaner.class);
 
   private final SearchVersionRepository versionRepository;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
-  public StaleSearchCleaner(SearchVersionRepository versionRepository, Clock clock) {
+  public StaleSearchCleaner(
+      SearchVersionRepository versionRepository, ApplicationEventPublisher events, Clock clock) {
     this.versionRepository = versionRepository;
+    this.events = events;
     this.clock = clock;
   }
 
@@ -41,7 +46,11 @@ public class StaleSearchCleaner {
     }
     Instant now = clock.instant();
     SearchErrorCode reason = SearchErrorCode.SEARCH_INTERRUPTED;
-    stale.forEach(v -> v.fail(reason.getCode(), reason.getMessage(), now));
+    for (SearchVersion v : stale) {
+      v.fail(reason.getCode(), reason.getMessage(), now);
+      events.publishEvent(
+          new SearchFinishedEvent(v.getSearchId(), v.getVersionNo(), v.getStatus()));
+    }
     log.warn("marked {} interrupted searches as FAILED", stale.size());
   }
 }
