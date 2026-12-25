@@ -32,7 +32,7 @@ public class NotificationController {
   @Operation(
       summary = "내 알림",
       description =
-          "예약 확정 · 실패 · 확인 중 · 취소 결과와 출발 전 안내(일주일 전 · 하루 전)를 최근 순으로 size 건(기본 20, 1–50) 준다. 다음 쪽은 nextBefore 를 before 에 넣어 "
+          "예약 확정 · 실패 · 확인 중 · 취소 결과, 출발 전 안내(일주일 전 · 하루 전), 결제하지 않고 끝난 AI 자동 결제를 최근 순으로 size 건(기본 20, 1–50) 준다. 다음 쪽은 nextBefore 를 before 에 넣어 "
               + "읽는다. 읽어도 읽음으로 바뀌지 않으므로, 목록을 보여 준 뒤 POST /notifications/read 를 부른다.")
   public ApiResponse<NotificationResDTO.NotificationPage> list(
       @LoginUserId Long userId,

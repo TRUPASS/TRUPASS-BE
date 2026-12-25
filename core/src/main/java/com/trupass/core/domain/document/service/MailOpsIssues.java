@@ -1,15 +1,15 @@
 package com.trupass.core.domain.document.service;
 
-import com.trupass.core.domain.document.entity.enums.MailStatus;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.domain.document.repository.DocumentMailRepository;
+import com.trupass.core.domain.document.repository.DocumentMailRepository.Failed;
 import com.trupass.core.domain.ops.service.OpsIssue;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 끝내 보내지 못한 여행 메일. 취소 · 탈퇴처럼 보내지 않기로 한 메일은 뺀다. */
 @Component
@@ -28,23 +28,20 @@ class MailOpsIssues implements OpsIssueSource {
   }
 
   @Override
-  @Transactional(readOnly = true)
-  public List<OpsIssue> open() {
-    return repository
-        .findByStatusAndErrorCodeNotInOrderByIdDesc(MailStatus.FAILED, NOT_NEEDED, Limit.of(LIMIT))
-        .stream()
+  public Stream<OpsIssue> open() {
+    return OpsIssueSource.readAll(
+            after -> repository.findFailed(NOT_NEEDED, after, Limit.of(PAGE_SIZE)), Failed::id)
         .map(m ->
             OpsIssue.of(
                 "mail-failed",
-                m.getId(),
-                m.getCreatedAt(),
+                m.id(),
+                m.createdAt(),
                 "메일을 보내지 못함: 주문 "
-                    + m.getCheckoutId()
+                    + m.checkoutId()
                     + ", "
-                    + m.getReason()
+                    + m.reason()
                     + " ("
-                    + m.getErrorCode()
-                    + ")"))
-        .toList();
+                    + m.errorCode()
+                    + ")"));
   }
 }

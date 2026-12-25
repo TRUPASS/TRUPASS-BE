@@ -32,6 +32,10 @@ public class Notification {
   @Column(name = "checkout_id")
   private @Nullable Long checkoutId;
 
+  /** 자동 결제 알림이면 그 검색. 그 밖에는 null이다. */
+  @Column(name = "search_id")
+  private @Nullable Long searchId;
+
   @Column(nullable = false, length = 100)
   private String subject;
 
@@ -56,6 +60,14 @@ public class Notification {
     this.createdAt = createdAt;
   }
 
+  /** 주문 없이 끝난 자동 결제 알림. */
+  public static Notification ofSearch(
+      Long userId, NotificationType type, Long searchId, String subject, Instant createdAt) {
+    Notification notification = new Notification(userId, type, null, subject, createdAt);
+    notification.searchId = searchId;
+    return notification;
+  }
+
   public Long getId() {
     return id;
   }
@@ -70,6 +82,10 @@ public class Notification {
 
   public @Nullable Long getCheckoutId() {
     return checkoutId;
+  }
+
+  public @Nullable Long getSearchId() {
+    return searchId;
   }
 
   public String getSubject() {

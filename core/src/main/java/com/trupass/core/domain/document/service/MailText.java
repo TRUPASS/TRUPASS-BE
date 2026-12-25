@@ -7,6 +7,9 @@ import org.springframework.web.util.HtmlUtils;
 /** 여행 메일의 제목과 본문. 같은 내용을 글과 HTML로 만든다. */
 record MailText(String subject, String plain, String html) {
 
+  /** 본문 아래의 링크 하나. */
+  record Link(String label, String url) {}
+
   /**
    * @param lines 항목. 한 줄에 하나
    * @param closing 항목 아래에 적는 안내
@@ -17,6 +20,20 @@ record MailText(String subject, String plain, String html) {
       List<String> lines,
       List<String> closing,
       @Nullable String link,
+      boolean testNotice) {
+    return of(
+        heading,
+        lines,
+        closing,
+        link == null ? List.of() : List.of(new Link("내 여행에서 보기", link)),
+        testNotice);
+  }
+
+  static MailText of(
+      String heading,
+      List<String> lines,
+      List<String> closing,
+      List<Link> links,
       boolean testNotice) {
     StringBuilder plain = new StringBuilder(heading).append("\n\n");
     StringBuilder html =
@@ -29,9 +46,13 @@ record MailText(String subject, String plain, String html) {
     lines.forEach(line -> line(plain, html, line));
     plain.append('\n');
     closing.forEach(line -> line(plain, html, line));
-    if (link != null) {
-      plain.append("내 여행에서 보기: ").append(link).append('\n');
-      html.append("<p><a href=\"").append(escape(link)).append("\">내 여행에서 보기</a></p>");
+    for (Link link : links) {
+      plain.append(link.label()).append(": ").append(link.url()).append('\n');
+      html.append("<p><a href=\"")
+          .append(escape(link.url()))
+          .append("\">")
+          .append(escape(link.label()))
+          .append("</a></p>");
     }
     html.append("</body></html>");
     return new MailText(

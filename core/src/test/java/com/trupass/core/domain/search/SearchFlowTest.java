@@ -60,6 +60,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -79,7 +80,10 @@ import org.testcontainers.utility.DockerImageName;
       "trupass.search.ignav.enabled=false",
       "trupass.search.serpapi.enabled=false",
       "trupass.search.fx.enabled=false",
-      "trupass.search.mofa.service-key="
+      "trupass.search.mofa.service-key=",
+      // 검색이 끝나기 전에 주기 작업이 자동 결제를 끝내지 않게 한다.
+      "trupass.auto-payment.check-interval=1h",
+      "trupass.auto-payment.result-mail-interval=1h"
     })
 @AutoConfigureMockMvc
 @Testcontainers
@@ -108,6 +112,7 @@ class SearchFlowTest {
   @Autowired StaleSearchCleaner staleSearchCleaner;
   @Autowired SearchQueryService searchQueryService;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
+  @Autowired JdbcTemplate jdbc;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean AgentClient agentClient;
@@ -259,6 +264,15 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.addons").value(empty()))
         .andExpect(jsonPath("$.result.currency").value("KRW"));
 
+    // 자동 결제가 기다리는 중이면, 같은 조합을 다시 보낸 것으로는 멈추지 않고 다른 조합으로 바꾸면 멈춘다
+    long autoPayment = autoPayment(searchId);
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":" + firstFlightId + ",\"stayOfferId\":" + firstStayId + "}")
+        .andExpect(status().isOk());
+    assertThat(autoPaymentStatus(autoPayment)).isEqualTo("PREPARING");
+
     // 비싼 항공 · 그 항공의 조식 숙소로 바꾸면 서버가 후보 금액으로 다시 계산한다
     long nhId = id(offers, "$.result.flights[1].flightOfferId");
     long breakfastStayId = id(offers, "$.result.flights[1].stays[1].stayOfferId");
@@ -276,6 +290,7 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.totalAmount").value(720_000))
         .andExpect(jsonPath("$.result.budgetGap").value(BUDGET - 720_000));
     combination(token, searchId).andExpect(jsonPath("$.result.totalAmount").value(720_000));
+    assertThat(autoPaymentStatus(autoPayment)).isEqualTo("CANCELLED COMBINATION_CHANGED");
 
     // 이 검색의 후보가 아니면 거절한다
     changeCombination(
@@ -792,6 +807,78 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.flights").value(empty()));
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
+  }
+
+  @Test
+  void 검색이_끝나거나_실패하면_켜_둔_자동_결제에_알린다() throws Exception {
+    String token = accessToken("sub-search-auto-payment");
+    holdPlan();
+    long completed = startedId(token);
+    long first = autoPayment(completed);
+    planGate.countDown();
+    awaitFinished(token, completed);
+    // 이 서버는 기능을 꺼 두었다(기본값). 견적을 받지 않고 끝낸다.
+    assertThat(awaitAutoPayment(first)).isEqualTo("SKIPPED FEATURE_OFF true");
+    mockMvc
+        .perform(
+            get("/searches/" + completed + "/versions/1/auto-payment")
+                .header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.autoPayment.reason").value("FEATURE_OFF"));
+    mockMvc
+        .perform(
+            get("/searches/" + completed + "/versions/2/auto-payment")
+                .header("Authorization", "Bearer " + token))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("SEARCH404_2"));
+
+    CountDownLatch gate = new CountDownLatch(1);
+    given(agentClient.plan(any()))
+        .willAnswer(invocation -> {
+          gate.await(10, TimeUnit.SECONDS);
+          return plan();
+        });
+    willReturn(List.of()).given(flightSearchClient).search(any());
+    long failed = startedId(token);
+    long second = autoPayment(failed);
+    gate.countDown();
+    awaitFinished(token, failed);
+    assertThat(awaitAutoPayment(second)).isEqualTo("SKIPPED SEARCH_FAILED false");
+  }
+
+  /** 켜기 확인을 거치지 않고, 그 검색에 자동 결제를 켠 것처럼 행을 넣는다. */
+  private long autoPayment(long searchId) {
+    return jdbc.queryForObject(
+        """
+        INSERT INTO auto_payments (user_id, search_id, search_version_no, status, charge,
+            traveler_ids, personal_info_agreed_at, created_at, updated_at)
+        SELECT user_id, id, 1, 'PREPARING', 'NONE', '{1,2}', now(), now(), now()
+        FROM searches WHERE id = ? RETURNING id
+        """,
+        Long.class,
+        searchId);
+  }
+
+  private String autoPaymentStatus(long id) {
+    return jdbc.queryForObject(
+        "SELECT concat_ws(' ', status, reason) FROM auto_payments WHERE id = ?", String.class, id);
+  }
+
+  private String awaitAutoPayment(long id) throws Exception {
+    String now = null;
+    for (int i = 0; i < 100; i++) {
+      now =
+          jdbc.queryForObject(
+              "SELECT concat_ws(' ', status, reason, (notice_deadline_at IS NOT NULL)::text)"
+                  + " FROM auto_payments WHERE id = ?",
+              String.class,
+              id);
+      if (!now.startsWith("PREPARING")) {
+        return now;
+      }
+      Thread.sleep(50);
+    }
+    return now;
   }
 
   @Test

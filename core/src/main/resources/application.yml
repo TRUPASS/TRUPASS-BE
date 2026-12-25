@@ -205,6 +205,20 @@ trupass:
       region: ${TRUPASS_DOCUMENTS_MAIL_REGION:ap-northeast-2}
       # 보낼 메일을 찾는 주기
       send-interval: 10s
+  # AI 자동 결제(domain/autopayment). 검색이 끝나면 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. 기본은 꺼짐이다.
+  auto-payment:
+    # 끄면 새로 켤 수 없고, 기다리던 자동 결제도 결제하지 않고 끝낸다. 켜도 documents.app-url이 비어 있으면 열리지 않는다(메일에 멈추기 링크를 넣어야 한다).
+    enabled: ${TRUPASS_AUTO_PAYMENT_ENABLED:false}
+    # 이 회원 ID에게만 연다(쉼표로 여러 개). 비어 있으면 모두에게 연다.
+    user-ids: ${TRUPASS_AUTO_PAYMENT_USER_IDS:}
+    # 메일이 실제로 나갈 때(clients.mail=ses)만 연다. mock이면 결제를 알릴 길이 없다.
+    mail-required: true
+    # 기한이 지났거나 결제할 시각이 된 자동 결제를 찾는 주기
+    check-interval: 5s
+    # 조합 안내 메일을 보내지 못했을 때 다시 보내는 간격. 검색이 끝나고 2분이 지나면 그만둔다.
+    mail-retry-interval: 10s
+    # 결제하지 못했다는 메일을 보낼 차례인지 보는 주기
+    result-mail-interval: 10s
   # 운영 알림(domain/ops). 확인이 필요한 주문 · 결제 차이 · 보내지 못한 메일을 팀 메신저로 알린다.
   ops:
     # Slack 수신 웹훅 주소. Discord면 끝에 /slack을 붙인다. 비어 있으면 알리지 않는다.
@@ -270,6 +284,9 @@ trupass:
       # 로컬은 메일을 보내지 않아도(mock) 초기화 화면을 볼 수 있게 연다. 기다리는 시간도 짧게 둔다.
       wait-time: ${TRUPASS_PASSKEY_RESET_WAIT:1m}
       mail-required: false
+  auto-payment:
+    # 로컬은 메일을 보내지 않아도(mock) 화면을 볼 수 있게 한다. TRUPASS_AUTO_PAYMENT_ENABLED=true와 TRUPASS_DOCUMENTS_APP_URL은 있어야 열린다.
+    mail-required: false
   auth:
     jwt:
       # TRUPASS_JWT_SECRET이 없거나 비어 있으면 이 값을 쓴다. prod에는 이 값이 없어 TRUPASS_JWT_SECRET이 없으면 뜨지 않는다.

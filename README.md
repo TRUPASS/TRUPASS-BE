@@ -455,6 +455,40 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
     ```
 
   - 일정 공유 링크(V37) 이전 이미지로 되돌렸다가 다시 올릴 때: 이전 이미지는 탈퇴한 회원의 공유 링크를 지우지 않는다. 다시 올린 뒤 `DELETE FROM trip_shares WHERE user_id IN (SELECT id FROM users WHERE withdrawn_at IS NOT NULL);`을 한 번 실행한다. 되돌려 둔 동안에는 공유 링크가 열리지 않는다(API가 없다).
+  - AI 자동 결제(V39~V41) 이전 이미지로 되돌릴 때: 세 버전은 함께 배포하므로 그 사이의 이미지로는 되돌리지 않는다. **먼저 지금 이미지에서 진행 중인 결제를 끝낸다.** `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 다시 띄우고, 아래 두 수가 모두 0이 될 때까지 기다린다. `paying`은 이미 승인한 결제라 손으로 `SKIPPED`로 바꾸지 않는다. `mails`는 결제하지 못했다고 알리는 메일로, 이전 이미지는 보내지 못한다(다시 올리면 나가므로, 급하면 `paying`만 기다린다).
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    SELECT count(*) FILTER (WHERE status = 'PAYING') AS paying, count(*) FILTER (WHERE result_mail_status = 'PENDING') AS mails FROM auto_payments;
+    SQL
+    ```
+
+    그다음 데이터를 정리한다. 이전 이미지는 새 승인 방식 `AUTO_AFTER_NOTICE`를 읽지 못해, 그 방식으로 등록한 회원의 결제 권한 화면과 결제가 500이 된다. 자동 결제 알림도 읽지 못해, 그 알림을 받은 회원의 알림 목록도 500이 된다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`. 떠 있으면 그사이 다시 등록될 수 있다) 아래를 실행한 뒤 이전 이미지를 띄운다. 권한은 결제마다 패스키를 받는 더 엄격한 방식으로 바뀌고(서명한 원본은 `signed_payload`에 그대로 있다), 기다리던 자동 결제는 결제하지 않고 끝난다(이전 이미지는 끝내지 못해, 남겨 두면 다시 올린 뒤 그 회원이 새로 켤 수 없다). 다시 올린 뒤 자동 결제를 켜려면 그 회원이 결제 권한을 폐기하고 새로 등록해야 한다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    UPDATE mandates SET approval_mode = 'PASSKEY_EVERY_PAYMENT' WHERE approval_mode = 'AUTO_AFTER_NOTICE';
+    UPDATE auto_payments SET status = 'SKIPPED', reason = 'FEATURE_OFF', updated_at = now(), finished_at = now() WHERE status IN ('PREPARING', 'SCHEDULED');
+    DELETE FROM notifications WHERE notification_type = 'AUTO_PAYMENT_NOT_PAID';
+    SQL
+    ```
+
+    지금 이미지가 뜨지 않아 기다릴 수 없으면 `paying`이 남은 채로 정리하고 되돌린다. 주문은 이전 이미지가 이어서 끝내지만 자동 결제에는 결과가 남지 않아, 다시 올린 뒤 아래를 한 번 실행한다. 실행하지 않으면 그 회원은 자동 결제를 새로 켤 수 없다.
+
+    ```bash
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+    UPDATE auto_payments a
+    SET status = CASE WHEN c.status IN ('COMPLETED', 'CANCELLING', 'CANCELLED') THEN 'COMPLETED' ELSE 'FAILED' END,
+        reason = CASE c.status WHEN 'COMPENSATED' THEN 'PAYMENT_FAILED' WHEN 'NEEDS_MANUAL_REVIEW' THEN 'UNDER_REVIEW' END,
+        charge = CASE WHEN c.status IN ('COMPLETED', 'CANCELLING', 'CANCELLED') THEN 'PAID'
+                      WHEN c.status = 'NEEDS_MANUAL_REVIEW' THEN 'UNDER_REVIEW'
+                      WHEN EXISTS (SELECT 1 FROM ledger_entries l WHERE l.checkout_id = c.id AND l.entry_type = 'CUSTOMER_REFUND') THEN 'REFUNDED'
+                      ELSE 'NONE' END,
+        updated_at = now(), finished_at = now()
+    FROM checkouts c
+    WHERE c.id = a.checkout_id AND a.status = 'PAYING' AND c.status NOT IN ('IN_PROGRESS', 'COMPENSATING');
+    SQL
+    ```
 
 ## DB 백업과 복구
 
@@ -497,7 +531,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
    ```
 5. 서비스가 정상인 것을 확인한 뒤 `<DB 이름>_before_restore` DB를 지운다. 남아 있으면 다음 복구가 시작되지 않는다.
 
-- 백업한 뒤에 한 탈퇴 · 결제 권한 해지 · 일정 공유 끊기는 다시 적용한다. 모든 로그인을 끊고(다시 로그인해야 한다), 열려 있던 패스키 초기화 요청도 모두 닫는다(다시 요청해야 한다). 탈퇴하지 않은 회원이 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
+- 백업한 뒤에 한 탈퇴 · 결제 권한 해지 · 일정 공유 끊기는 다시 적용한다. 모든 로그인을 끊고(다시 로그인해야 한다), 열려 있던 패스키 초기화 요청도 모두 닫는다(다시 요청해야 한다). 기다리던 AI 자동 결제도 모두 닫는다. 백업한 뒤에 이미 결제했거나 멈췄을 수 있어, 되살리면 두 번 결제할 수 있다. 탈퇴하지 않은 회원이 그 사이 지운 패스키 · 여행자 · 카드는 다시 나타난다.
 - 탈퇴할 때 지우는 표를 새로 만들면 `pg-restore.sh`에도 넣는다.
 - 백업한 뒤에 가입한 회원의 번호는 다시 쓰지 않는다. 그 사람은 다시 로그인하면 새로 가입한다.
 

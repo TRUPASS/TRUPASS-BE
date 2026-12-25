@@ -47,7 +47,12 @@ public class SearchController {
       description =
           "새 검색 화면의 문장 3개로 검색을 시작한다. 검색은 서버 뒤에서 돌고 바로 searchId · versionNo 를 돌려준다. "
               + "진행 상태는 GET …/progress 로 폴링한다. 항공 문장은 비울 수 없고, 숙소 · 체험 문장은 빈 문자열로 보내도 된다. "
-              + "이미 진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1.")
+              + "이미 진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1. "
+              + "autoPayment 를 보내면 검색이 끝난 뒤 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. 켤 수 없으면 검색도 "
+              + "시작하지 않는다: 여행자 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 자동 결제를 열지 않았으면 AUTOPAY503_1, 이미 기다리는 "
+              + "자동 결제가 있으면 AUTOPAY409_1, 유효한 결제 권한이 없으면 MANDATE404_2, 권한의 승인 방식이 AUTO_AFTER_NOTICE 가 "
+              + "아니면 MANDATE409_2, 항공 · 숙소를 허용하지 않은 권한이면 MANDATE422_1, 카드를 쓸 수 없으면 PAYMENT404_2, 내 여행자가 "
+              + "아니면 TRAVELER404_1, 여권 정보가 없는 여행자가 있으면 CHECKOUT400_3, 결제사가 결제 취소를 못 하는 설정이면 CHECKOUT503_1.")
   public ApiResponse<SearchResDTO.Started> start(
       @LoginUserId Long userId, @Valid @RequestBody SearchReqDTO.Start request) {
     return ApiResponse.onSuccess(commandService.start(userId, request));
@@ -112,6 +117,7 @@ public class SearchController {
           "결과 화면 아래 입력창의 수정 요청으로 새 버전을 만들어 다시 찾는다. 처음 문장 3개는 그대로 두고 수정 요청을 덧붙인다. "
               + "새 versionNo 로 GET …/progress 를 폴링한다. 끝나면 요청 표에서 바뀐 줄은 changed = true 이고, changeSummary 에 "
               + "바뀐 내용이 한 줄로 들어간다. 비교 대상은 앞의 가장 가까운 끝난 버전이다(앞 버전이 실패했으면 그 앞). "
+              + "이 검색의 자동 결제가 기다리고 있었으면 멈춘다. "
               + "진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1, 없는 검색이면 SEARCH404_1.")
   public ApiResponse<SearchResDTO.Started> revise(
       @LoginUserId Long userId,
@@ -157,6 +163,7 @@ public class SearchController {
       description =
           "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 더보기(moreFlights · moreStays)의 id 도 된다. "
               + "금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
+              + "다른 조합으로 바꾸면 이 검색의 자동 결제가 기다리고 있었을 때 멈춘다. "
               + "같은 값을 다시 보내도 결과가 같다. 이 검색의 후보가 아니면 COMBINATION400_1(항공) · COMBINATION400_2(숙소), "
               + "숙소 날짜가 그 항공 일정과 다르면 COMBINATION400_4, "
               + "addonIds 를 보내면 COMBINATION400_3, 검색이 끝나지 않았으면 COMBINATION409_1.")

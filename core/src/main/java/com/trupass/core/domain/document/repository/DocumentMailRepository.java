@@ -2,7 +2,6 @@ package com.trupass.core.domain.document.repository;
 
 import com.trupass.core.domain.document.entity.DocumentMail;
 import com.trupass.core.domain.document.entity.enums.MailReason;
-import com.trupass.core.domain.document.entity.enums.MailStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -45,9 +44,18 @@ public interface DocumentMailRepository extends JpaRepository<DocumentMail, Long
           + " and m.nextAttemptAt <= :now order by m.nextAttemptAt, m.id")
   List<Long> findDue(@Param("now") Instant now, Limit limit);
 
-  /** 그 상태의 메일 중 그 오류가 아닌 것을 최근 것부터(운영 알림). */
-  List<DocumentMail> findByStatusAndErrorCodeNotInOrderByIdDesc(
-      MailStatus status, Collection<String> errorCodes, Limit limit);
+  /** 끝내 보내지 못한 메일. {@code reason}은 이 버전이 모르는 값이어도 읽도록 글자 그대로 둔다. */
+  record Failed(Long id, Long checkoutId, String reason, String errorCode, Instant createdAt) {}
+
+  /** 보내지 못한 메일 중 그 오류가 아닌 것을 {@code after} 다음 번호부터(운영 알림). */
+  @Query(
+      "select new com.trupass.core.domain.document.repository.DocumentMailRepository$Failed("
+          + "m.id, m.checkoutId, cast(m.reason as String), m.errorCode, m.createdAt)"
+          + " from DocumentMail m"
+          + " where m.status = com.trupass.core.domain.document.entity.enums.MailStatus.FAILED"
+          + " and m.errorCode not in :errorCodes and m.id > :after order by m.id")
+  List<Failed> findFailed(
+      @Param("errorCodes") Collection<String> errorCodes, @Param("after") Long after, Limit limit);
 
   /** 행을 읽지 않고 다음 차례만 미룬다. 읽지 못하는 행에도 쓴다. */
   @Modifying

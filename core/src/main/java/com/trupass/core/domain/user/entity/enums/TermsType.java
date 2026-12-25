@@ -13,18 +13,25 @@ import java.util.stream.Collectors;
  */
 public enum TermsType {
   /** (필수) Trupass 이용약관 */
-  TERMS_OF_SERVICE(true, "v1"),
+  TERMS_OF_SERVICE("Trupass 이용약관", true, "v1"),
   /** (필수) 개인정보 수집 · 이용 */
-  PRIVACY_COLLECTION(true, "v1"),
+  PRIVACY_COLLECTION("개인정보 수집 · 이용", true, "v1"),
   /** (선택) 여행 혜택 · 알림 수신(마케팅 정보 수신) */
-  MARKETING(false, "v1");
+  MARKETING("여행 혜택 · 알림 수신", false, "v1");
 
+  private final String title;
   private final boolean required;
   private final String currentVersion;
 
-  TermsType(boolean required, String currentVersion) {
+  TermsType(String title, boolean required, String currentVersion) {
+    this.title = title;
     this.required = required;
     this.currentVersion = currentVersion;
+  }
+
+  /** 화면에 보여 줄 약관 이름. */
+  public String title() {
+    return title;
   }
 
   public boolean isRequired() {

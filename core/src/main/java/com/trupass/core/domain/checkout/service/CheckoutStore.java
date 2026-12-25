@@ -27,6 +27,7 @@ import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -101,6 +102,7 @@ class CheckoutStore {
       Instant expiresAt,
       List<DraftItem> items,
       List<TravelerSnapshot> travelers,
+      Instant personalInfoAgreedAt,
       LongFunction<CheckoutTrip> trip) {}
 
   /** 승인 직전 확인. 주문 행을 잠근 트랜잭션 안에서, 이번 달 사용액(이 주문 빼고)과 함께 부른다. 막으려면 던진다. */
@@ -195,9 +197,14 @@ class CheckoutStore {
   /**
    * 초안과 항목, 모든 단계(PENDING), 여행자, 여행(내 여행에 보일 복사본)을 한 트랜잭션으로 만든다. 단계와 멱등키는 승인 전에 정해 두고 바꾸지 않는다. 초안은
    * 진행 중 유일 인덱스에 걸리지 않는다.
+   *
+   * <p>여행자의 여권 정보를 복사하므로 회원 행을 먼저 잠근다. 탈퇴와 겹치면 초안이 먼저일 때 탈퇴가 그 사본까지 지우고, 탈퇴가 먼저일 때 초안을 만들지 않는다.
+   *
+   * @throws GeneralException 그사이 탈퇴했으면 {@code USER401_1}
    */
   @Transactional
   Snapshot createDraft(NewDraft draft, String publicId, Instant now) {
+    userService.lockActiveUser(draft.userId());
     long total = draft.items().stream().mapToLong(DraftItem::amount).sum();
     Checkout checkout =
         checkoutRepository.saveAndFlush(
@@ -213,6 +220,7 @@ class CheckoutStore {
                 total,
                 draft.currency(),
                 draft.expiresAt(),
+                draft.personalInfoAgreedAt(),
                 now));
     List<CheckoutItem> items = new ArrayList<>();
     int itemSeq = 0;
@@ -323,13 +331,18 @@ class CheckoutStore {
 
   /**
    * 초안을 승인한다(DRAFT → IN_PROGRESS). 회원 행과 주문 행을 잠근 뒤 {@code check}를 부르므로, 같은 회원의 승인은 한 줄로 서서 월 한도를
-   * 함께 넘지 못한다. 같은 사람의 주문이 이미 진행 중이면 DB 제약에 걸린다(부르는 쪽이 {@code CHECKOUT409_3}으로 바꾼다).
+   * 함께 넘지 못한다.
    *
+   * <p>진행 중인 주문이 없는 것을 {@code check}보다 먼저 본다. 그래야 {@code check}가 보는 확정된 여행에, 방금까지 진행하던 주문이 빠지지 않는다.
+   *
+   * @param auto 사용자가 아니라 AI 자동 결제가 승인하는가
+   * @param clock 잠근 뒤에 읽는다. 잠금을 기다리는 사이 견적이 만료될 수 있다
    * @throws GeneralException 내 주문이 아니면 {@code CHECKOUT404_1}, 초안이 아니면 {@code CHECKOUT409_1}, 견적이
-   *     만료됐으면 {@code CHECKOUT409_4}, 탈퇴한 회원이면 {@code USER401_1}. {@code check}가 던진 것은 그대로
+   *     만료됐으면 {@code CHECKOUT409_4}, 다른 주문이 진행 중이면 {@code CHECKOUT409_3}, 탈퇴한 회원이면 {@code
+   *     USER401_1}. {@code check}가 던진 것은 그대로
    */
   @Transactional
-  Snapshot approve(Long userId, Long checkoutId, Instant now, ApprovalCheck check) {
+  Snapshot approve(Long userId, Long checkoutId, boolean auto, Clock clock, ApprovalCheck check) {
     userService.lockActiveUser(userId);
     Checkout checkout =
         checkoutRepository
@@ -338,11 +351,15 @@ class CheckoutStore {
     if (checkout.getStatus() != CheckoutStatus.DRAFT) {
       throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
     }
+    Instant now = clock.instant();
     if (checkout.isExpired(now)) {
       throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
     }
+    if (checkoutRepository.existsByUserIdAndStatusIn(userId, BOOKING)) {
+      throw new GeneralException(CheckoutErrorCode.ALREADY_RUNNING);
+    }
     check.verify(checkout, usedThisMonth(userId, now));
-    checkout.approve(paymentChargeService.provider(), now);
+    checkout.approve(paymentChargeService.provider(), auto, now);
     checkoutRepository.saveAndFlush(checkout);
     return snapshot(checkout);
   }
@@ -413,6 +430,20 @@ class CheckoutStore {
   @Transactional(readOnly = true)
   List<CheckoutTraveler> travelers(Long checkoutId) {
     return travelerRepository.findByCheckoutIdOrderBySeqAsc(checkoutId);
+  }
+
+  /** {@link CheckoutService#failure}. */
+  @Transactional(readOnly = true)
+  CheckoutService.Failure failure(Long checkoutId) {
+    String paymentError =
+        stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId).stream()
+            .filter(step -> step.getType() == CheckoutStepType.COLLECT)
+            .map(CheckoutStep::getErrorCode)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    return new CheckoutService.Failure(
+        paymentError, ledgerService.customerRefunded(checkoutId) > 0);
   }
 
   /** 주문한 여행의 복사본. V25 전에 만든 주문은 없다. */

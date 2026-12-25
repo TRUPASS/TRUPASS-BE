@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import java.util.stream.Gatherers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -43,7 +44,7 @@ class OpsAlerter {
       return;
     }
     try {
-      List<OpsIssue> issues = store.unsent(open());
+      List<OpsIssue> issues = unsent();
       if (issues.isEmpty()) {
         return;
       }
@@ -57,13 +58,17 @@ class OpsAlerter {
     }
   }
 
-  private List<OpsIssue> open() {
+  /** 열려 있는 일을 나눠 읽으며 아직 알리지 않은 것만 모은다. */
+  private List<OpsIssue> unsent() {
     List<OpsIssue> issues = new ArrayList<>();
     for (OpsIssueSource source : sources) {
       try {
-        issues.addAll(source.open());
+        source
+            .open()
+            .gather(Gatherers.windowFixed(OpsIssueSource.PAGE_SIZE))
+            .forEach(page -> issues.addAll(store.unsent(page)));
       } catch (RuntimeException e) {
-        // 한 도메인을 읽지 못해도 나머지는 알린다.
+        // 한 도메인을 끝까지 읽지 못해도 앞에서 찾은 일과 나머지 도메인은 알린다.
         log.error("ops issues not read: source={}", source.getClass().getSimpleName(), e);
       }
     }

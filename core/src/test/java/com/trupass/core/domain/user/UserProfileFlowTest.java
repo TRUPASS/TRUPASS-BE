@@ -231,17 +231,35 @@ class UserProfileFlowTest {
   }
 
   @Test
-  void 약관마다_필수_여부와_지금_판을_준다() throws Exception {
-    String accessToken = accessToken("sub-terms-list");
-
+  void 로그인하지_않아도_약관마다_제목과_필수_여부와_지금_판을_준다() throws Exception {
     mockMvc
-        .perform(get("/terms").header("Authorization", "Bearer " + accessToken))
+        .perform(get("/terms"))
         .andExpect(status().isOk())
         .andExpect(
             jsonPath("$.result[*].type")
                 .value(contains("TERMS_OF_SERVICE", "PRIVACY_COLLECTION", "MARKETING")))
         .andExpect(jsonPath("$.result[*].required").value(contains(true, true, false)))
+        .andExpect(
+            jsonPath("$.result[*].title")
+                .value(contains("Trupass 이용약관", "개인정보 수집 · 이용", "여행 혜택 · 알림 수신")))
         .andExpect(jsonPath("$.result[*].version").value(contains("v1", "v1", "v1")));
+  }
+
+  @Test
+  void 로그인한_회원도_약관을_조회하고_잘못된_토큰을_보내면_401이다() throws Exception {
+    mockMvc
+        .perform(get("/terms").header("Authorization", "Bearer " + accessToken("sub-terms-list")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.length()").value(3));
+    mockMvc
+        .perform(get("/terms").header("Authorization", "Bearer wrong-token"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401_1"));
+  }
+
+  @Test
+  void 약관을_열어도_내_정보는_로그인해야_본다() throws Exception {
+    mockMvc.perform(get("/users/me")).andExpect(status().isUnauthorized());
   }
 
   @Test
@@ -337,6 +355,10 @@ class UserProfileFlowTest {
     assertThat(withdrawParams).doesNotContain("userId");
     Map<String, Object> withdrawOp = doc.read("$.paths['/users/me'].delete");
     assertThat(withdrawOp).isNotNull();
+
+    // 전역 bearerAuth 요구를 빈 목록으로 덮어야 스펙에 로그인 없이 부르는 API로 나온다.
+    List<Object> termsSecurity = doc.read("$.paths['/terms'].get.security");
+    assertThat(termsSecurity).isNotNull().isEmpty();
 
     List<String> profileRequired = doc.read("$.components.schemas.Profile.required");
     assertThat(profileRequired).containsExactlyInAnyOrder("nickname", "birthYear", "agreements");
