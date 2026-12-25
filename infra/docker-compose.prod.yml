@@ -94,6 +94,9 @@ services:
       POSTGRES_PORT: "5432"
       TRUPASS_AUDIT_LOCAL_DIR: /app/data/audit
       REDIS_HOST: redis
+      # AI 자동 결제는 운영에서 켜 둔다. 결제는 토스 테스트 키(test_sk_)나 Mock PG로만 되고, 라이브 키면 core가 뜨지 않는다.
+      # 끄려면 .env에 TRUPASS_AUTO_PAYMENT_ENABLED=false를 넣고 core를 다시 띄운다. 메일(ses)이나 화면 주소가 없으면 켜도 열리지 않는다.
+      TRUPASS_AUTO_PAYMENT_ENABLED: ${TRUPASS_AUTO_PAYMENT_ENABLED:-true}
     volumes:
       - audit-data:/app/data/audit
     depends_on:

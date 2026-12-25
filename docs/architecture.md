@@ -592,7 +592,7 @@ ORDER BY d.found_at;
 
 검색을 시작할 때 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
 
-- **기본은 꺼짐이다.** `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
+- **기본은 꺼짐이고, 운영은 `infra/docker-compose.prod.yml`이 켠다.** 결제는 테스트로만 된다(토스는 테스트 키만 받고, 라이브 키면 core가 뜨지 않는다). `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고 끄며, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
 - **동의는 결제 권한의 승인 방식 `AUTO_AFTER_NOTICE`로 받는다.** `AUTO_WITHIN_LIMIT`는 자동 결제에 동의한 것으로 보지 않는다. 승인 방식은 서명한 내용이라 바꿀 수 없고, 폐기한 뒤 새로 등록한다.
 - **켤 때**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
 - **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 적은 예산 → 견적 만료까지 남은 시간(3분 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.
