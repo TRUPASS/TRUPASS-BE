@@ -101,13 +101,37 @@ public class CheckoutDraftService {
    *     {@code CHECKOUT409_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
   public CheckoutResDTO.CheckoutDraft create(Long userId, CheckoutReqDTO.CreateCheckout request) {
+    return create(
+        userId, request.searchId(), request.versionNo(), request.travelerIds(), clock.instant());
+  }
+
+  /**
+   * 자동 결제가 쓸 초안을 만든다. 사용자가 직접 만들 때와 같은 확인을 한다.
+   *
+   * @param personalInfoAgreedAt 여행자 정보 제공에 동의한 시각(검색을 시작한 때)
+   * @throws GeneralException {@link #create(Long, CheckoutReqDTO.CreateCheckout)}와 같다
+   */
+  public CheckoutResDTO.CheckoutDraft createForAutoPayment(
+      Long userId,
+      Long searchId,
+      int versionNo,
+      List<Long> travelerIds,
+      Instant personalInfoAgreedAt) {
+    return create(userId, searchId, versionNo, travelerIds, personalInfoAgreedAt);
+  }
+
+  private CheckoutResDTO.CheckoutDraft create(
+      Long userId,
+      Long searchId,
+      int versionNo,
+      List<Long> travelerIds,
+      Instant personalInfoAgreedAt) {
     if (!paymentChargeService.supportsCancel()) {
       throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
     }
-    SelectedTrip selected =
-        searchQueryService.selectedTrip(userId, request.searchId(), request.versionNo());
+    SelectedTrip selected = searchQueryService.selectedTrip(userId, searchId, versionNo);
     SearchResDTO.Combination combination = selected.combination();
-    List<TravelerSnapshot> travelers = travelerService.snapshots(userId, request.travelerIds());
+    List<TravelerSnapshot> travelers = travelerService.snapshots(userId, travelerIds);
     if (travelers.size() != combination.flight().passengerCount()) {
       throw new GeneralException(CheckoutErrorCode.TRAVELER_COUNT_MISMATCH);
     }
@@ -185,13 +209,14 @@ public class CheckoutDraftService {
                 userId,
                 grant.paymentMethodId(),
                 grant.mandateId(),
-                request.searchId(),
-                request.versionNo(),
+                searchId,
+                versionNo,
                 orderName(combination),
                 currency,
                 expiresAt,
                 items,
                 travelers,
+                personalInfoAgreedAt,
                 checkoutId -> trip(checkoutId, selected, grant)),
             publicId,
             now);

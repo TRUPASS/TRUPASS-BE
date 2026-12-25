@@ -115,6 +115,14 @@ public class CheckoutTripService {
         .toList();
   }
 
+  /** {@code first}부터 {@code last}까지와 하루라도 겹치는 내 여행이 있는가. 취소가 끝난 여행은 빼고, 취소하거나 확인하는 중인 여행은 넣는다. */
+  public boolean hasBookedBetween(Long userId, LocalDate first, LocalDate last) {
+    return booked(userId).stream()
+        .filter(booked -> !booked.cancelled())
+        .map(BookedTrip::trip)
+        .anyMatch(trip -> !trip.getStartDate().isAfter(last) && !trip.getEndDate().isBefore(first));
+  }
+
   /** 내 여행 하나. 없거나 남의 것이거나 예약이 끝나지 않았으면 비어 있다. */
   public Optional<BookedDetail> booked(Long userId, Long checkoutId) {
     return tripRepository

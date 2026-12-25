@@ -138,6 +138,7 @@ public class Checkout {
       long totalAmount,
       String currency,
       Instant expiresAt,
+      Instant personalInfoAgreedAt,
       Instant now) {
     Checkout checkout =
         new Checkout(
@@ -154,7 +155,7 @@ public class Checkout {
     checkout.searchId = searchId;
     checkout.searchVersionNo = searchVersionNo;
     checkout.expiresAt = expiresAt;
-    checkout.personalInfoAgreedAt = now;
+    checkout.personalInfoAgreedAt = personalInfoAgreedAt;
     return checkout;
   }
 

@@ -101,6 +101,7 @@ class CheckoutStore {
       Instant expiresAt,
       List<DraftItem> items,
       List<TravelerSnapshot> travelers,
+      Instant personalInfoAgreedAt,
       LongFunction<CheckoutTrip> trip) {}
 
   /** 승인 직전 확인. 주문 행을 잠근 트랜잭션 안에서, 이번 달 사용액(이 주문 빼고)과 함께 부른다. 막으려면 던진다. */
@@ -213,6 +214,7 @@ class CheckoutStore {
                 total,
                 draft.currency(),
                 draft.expiresAt(),
+                draft.personalInfoAgreedAt(),
                 now));
     List<CheckoutItem> items = new ArrayList<>();
     int itemSeq = 0;

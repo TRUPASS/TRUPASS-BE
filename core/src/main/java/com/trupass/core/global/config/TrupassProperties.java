@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -29,7 +30,8 @@ public record TrupassProperties(
     @DefaultValue Passkey passkey,
     @DefaultValue Documents documents,
     @DefaultValue Supplier supplier,
-    @DefaultValue Ops ops) {
+    @DefaultValue Ops ops,
+    @DefaultValue AutoPayment autoPayment) {
 
   /** 외부 연동 구현체 선택. {@link ClientConfig}가 이 값을 보고 구현체를 하나 고른다. */
   public record Clients(
@@ -48,6 +50,18 @@ public record TrupassProperties(
     MOCK,
     SUPPLIER
   }
+
+  /**
+   * AI 자동 결제. 검색이 끝나면 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다.
+   *
+   * @param enabled 끄면 새로 켤 수 없고 기다리던 자동 결제도 결제하지 않는다
+   * @param userIds 이 회원에게만 연다. 비어 있으면 모두에게 연다. 처음 켤 때 팀 계정으로 먼저 확인하는 데 쓴다
+   * @param mailRequired true면 메일이 실제로 나갈 때(clients.mail=ses)만 연다. local 프로필에서만 끈다
+   */
+  public record AutoPayment(
+      @DefaultValue("false") boolean enabled,
+      @DefaultValue Set<Long> userIds,
+      @DefaultValue("true") boolean mailRequired) {}
 
   /**
    * 실제 공급사 예약({@code trupass.clients.merchant=supplier}일 때만 쓴다). 키는 검색과 같은 것을 쓴다.
