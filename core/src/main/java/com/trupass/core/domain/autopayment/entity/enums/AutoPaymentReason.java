@@ -35,6 +35,19 @@ public enum AutoPaymentReason {
 
   // ---- 사용자가 한 일로 멈췄다(CANCELLED)
 
+  /** 결제하기 전에 견적이 만료됐다. */
+  QUOTE_EXPIRED,
+  /** 다른 주문을 결제하는 중이었다. */
+  OTHER_PAYMENT_RUNNING,
+  /** 카드 결제가 승인되지 않았다. */
+  CARD_DECLINED,
+  /** 항공이나 숙소를 예약하지 못했다. */
+  BOOKING_FAILED,
+  /** 자동으로 끝내지 못해 운영자가 확인한다. */
+  UNDER_REVIEW,
+  /** 그 밖의 까닭으로 결제하지 못했다. */
+  PAYMENT_FAILED,
+
   /** 화면에서 멈췄다. */
   USER,
   /** 메일 링크로 멈췄다. */

@@ -41,6 +41,7 @@ import org.testcontainers.utility.DockerImageName;
       "trupass.checkout.resume-enabled=false",
       "trupass.auto-payment.enabled=true",
       "trupass.auto-payment.check-interval=1h",
+      "trupass.auto-payment.result-mail-interval=1h",
       "trupass.documents.app-url=https://trupass.test",
     })
 @AutoConfigureMockMvc

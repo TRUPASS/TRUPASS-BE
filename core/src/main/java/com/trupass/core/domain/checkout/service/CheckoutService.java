@@ -151,24 +151,12 @@ public class CheckoutService {
   public CheckoutResDTO.CheckoutProgress approve(
       Long userId, Long checkoutId, @Nullable String stepUpToken) {
     Instant now = clock.instant();
-    CheckoutStore.Snapshot draft =
-        store
-            .loadOwned(userId, checkoutId)
-            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    CheckoutStore.Snapshot draft = draft(userId, checkoutId);
     Checkout checkout = draft.checkout();
-    if (checkout.getStatus() != CheckoutStatus.DRAFT) {
-      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
-    }
     // 직접 결제하려는 것이다. 기다리던 자동 결제가 함께 결제하지 않게 먼저 멈춘다.
     events.publishEvent(new DirectCheckoutEvent(userId));
-    if (checkout.isExpired(now)) {
-      throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
-    }
-    if (!paymentChargeService.supportsCancel()) {
-      throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
-    }
-    Set<OfferCategory> categories = EnumSet.noneOf(OfferCategory.class);
-    draft.items().forEach(item -> categories.add(item.getCategory()));
+    requirePayable(checkout, now);
+    Set<OfferCategory> categories = categories(draft);
 
     // 재확인 토큰을 쓰기 전에, 승인할 수 있는 주문인지와 승인 방식을 본다(트랜잭션 밖. 재확인 저장소는 Redis다).
     MandateAuthorizationService.Grant grant =
@@ -177,15 +165,68 @@ public class CheckoutService {
       stepUpService.require(
           userId, StepUpAction.CHECKOUT_APPROVE, String.valueOf(checkoutId), stepUpToken);
     }
+    return progress(
+        approve(
+            checkout,
+            false,
+            (locked, used) -> authorize(userId, locked, categories, used, clock.instant())));
+  }
 
+  /**
+   * AI 자동 결제가 초안을 승인한다. 패스키 대신, 메일로 알린 뒤 자동으로 결제하는 데 동의한 결제 권한({@code AUTO_AFTER_NOTICE})이어야 한다. 견적
+   * 기한 · 한도 · 카드는 직접 승인할 때와 똑같이 다시 본다.
+   *
+   * @param confirm 확인을 모두 통과한 뒤, 주문을 잠근 승인 트랜잭션 안에서 부른다. 여기서 적은 것은 승인과 함께 남고, 던지면 승인하지 않는다
+   * @throws GeneralException {@link #approve}와 같다. 승인 방식이 다르면 {@code MANDATE409_2}
+   */
+  public void approveAuto(Long userId, Long checkoutId, Runnable confirm) {
+    CheckoutStore.Snapshot draft = draft(userId, checkoutId);
+    requirePayable(draft.checkout(), clock.instant());
+    Set<OfferCategory> categories = categories(draft);
+    approve(
+        draft.checkout(),
+        true,
+        (locked, used) -> {
+          Instant now = clock.instant();
+          mandateAuthorizationService.requireAutoAfterNotice(userId, categories, now);
+          authorize(userId, locked, categories, used, now);
+          confirm.run();
+        });
+  }
+
+  private CheckoutStore.Snapshot draft(Long userId, Long checkoutId) {
+    CheckoutStore.Snapshot draft =
+        store
+            .loadOwned(userId, checkoutId)
+            .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
+    if (draft.checkout().getStatus() != CheckoutStatus.DRAFT) {
+      throw new GeneralException(CheckoutErrorCode.INVALID_STATUS);
+    }
+    return draft;
+  }
+
+  private void requirePayable(Checkout checkout, Instant now) {
+    if (checkout.isExpired(now)) {
+      throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
+    }
+    if (!paymentChargeService.supportsCancel()) {
+      throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
+    }
+  }
+
+  private static Set<OfferCategory> categories(CheckoutStore.Snapshot draft) {
+    Set<OfferCategory> categories = EnumSet.noneOf(OfferCategory.class);
+    draft.items().forEach(item -> categories.add(item.getCategory()));
+    return categories;
+  }
+
+  /** 승인을 적고, 커밋된 뒤 예약 · 결제를 뒤에서 시작한다. */
+  private CheckoutStore.Snapshot approve(
+      Checkout checkout, boolean auto, CheckoutStore.ApprovalCheck check) {
+    Long checkoutId = checkout.getId();
     CheckoutStore.Snapshot approved;
     try {
-      approved =
-          store.approve(
-              userId,
-              checkoutId,
-              clock.instant(),
-              (locked, used) -> authorize(userId, locked, categories, used, clock.instant()));
+      approved = store.approve(checkout.getUserId(), checkoutId, auto, clock.instant(), check);
     } catch (DataIntegrityViolationException e) {
       if (String.valueOf(e.getMostSpecificCause().getMessage()).contains(RUNNING_CONSTRAINT)) {
         throw new GeneralException(CheckoutErrorCode.ALREADY_RUNNING, e);
@@ -193,8 +234,24 @@ public class CheckoutService {
       throw e;
     }
     runner.runInBackground(checkoutId);
-    log.info("checkout approved: checkout={} total={}", checkoutId, checkout.getTotalAmount());
-    return progress(approved);
+    log.info(
+        "checkout approved: checkout={} total={} auto={}",
+        checkoutId,
+        checkout.getTotalAmount(),
+        auto);
+    return approved;
+  }
+
+  /**
+   * 예약하지 못하고 끝난 주문이 어디서 막혔는지. 주문 결과를 알리는 트랜잭션({@code CheckoutNoticeEvent}) 안에서도 부를 수 있다.
+   *
+   * @param paymentError 사용자 결제 단계의 오류 코드. 결제 단계에서 막힌 것이 아니면 null
+   * @param refunded 결제했다가 돌려준 돈이 있는가
+   */
+  public record Failure(@Nullable String paymentError, boolean refunded) {}
+
+  public Failure failure(Long checkoutId) {
+    return store.failure(checkoutId);
   }
 
   /** 결제 권한이 이 주문을 허락하는지. 초안을 만든 권한 · 카드와 같아야 한다. */
@@ -252,6 +309,7 @@ public class CheckoutService {
             .toList(),
         checkout.getCreatedAt(),
         checkout.getApprovedAt(),
+        checkout.isAutoApproved(),
         checkout.getFinishedAt(),
         cancellation(checkout),
         draft);

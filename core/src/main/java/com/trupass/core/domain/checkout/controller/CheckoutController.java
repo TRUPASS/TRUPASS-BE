@@ -126,7 +126,7 @@ public class CheckoutController {
               + "cancellation.errorCode 가 남는다. 취소를 끝내지 못하면 NEEDS_MANUAL_REVIEW(failureCode = CHECKOUT500_3)다. "
               + "items 는 판매자별 항목(이름 · 금액)이고 steps 와 merchantId 로 맞춘다. 아직 승인 전(DRAFT)이면 draft 에 POST "
               + "/checkouts 의 응답과 같은 초안을 준다. 승인 화면을 새로고침하면 이것으로 다시 그린다. 견적이 만료됐거나(draft.expiresAt) 결제 "
-              + "권한이 바뀐 초안도 주며, 그때는 승인이 거절된다. 승인한 뒤에는 draft 가 null 이다. 내 주문이 아니면 CHECKOUT404_1.")
+              + "권한이 바뀐 초안도 주며, 그때는 승인이 거절된다. 승인한 뒤에는 draft 가 null 이다. AI 자동 결제로 승인된 주문이면 autoPaid 가 true 다. 내 주문이 아니면 CHECKOUT404_1.")
   public ApiResponse<CheckoutResDTO.CheckoutProgress> progress(
       @LoginUserId Long userId, @PathVariable Long checkoutId) {
     return ApiResponse.onSuccess(checkoutService.progress(userId, checkoutId));

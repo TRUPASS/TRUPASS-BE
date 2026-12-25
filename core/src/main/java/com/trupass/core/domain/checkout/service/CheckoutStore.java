@@ -332,11 +332,12 @@ class CheckoutStore {
    * 초안을 승인한다(DRAFT → IN_PROGRESS). 회원 행과 주문 행을 잠근 뒤 {@code check}를 부르므로, 같은 회원의 승인은 한 줄로 서서 월 한도를
    * 함께 넘지 못한다. 같은 사람의 주문이 이미 진행 중이면 DB 제약에 걸린다(부르는 쪽이 {@code CHECKOUT409_3}으로 바꾼다).
    *
+   * @param auto 사용자가 아니라 AI 자동 결제가 승인하는가
    * @throws GeneralException 내 주문이 아니면 {@code CHECKOUT404_1}, 초안이 아니면 {@code CHECKOUT409_1}, 견적이
    *     만료됐으면 {@code CHECKOUT409_4}, 탈퇴한 회원이면 {@code USER401_1}. {@code check}가 던진 것은 그대로
    */
   @Transactional
-  Snapshot approve(Long userId, Long checkoutId, Instant now, ApprovalCheck check) {
+  Snapshot approve(Long userId, Long checkoutId, boolean auto, Instant now, ApprovalCheck check) {
     userService.lockActiveUser(userId);
     Checkout checkout =
         checkoutRepository
@@ -349,7 +350,7 @@ class CheckoutStore {
       throw new GeneralException(CheckoutErrorCode.QUOTE_EXPIRED);
     }
     check.verify(checkout, usedThisMonth(userId, now));
-    checkout.approve(paymentChargeService.provider(), now);
+    checkout.approve(paymentChargeService.provider(), auto, now);
     checkoutRepository.saveAndFlush(checkout);
     return snapshot(checkout);
   }
@@ -420,6 +421,20 @@ class CheckoutStore {
   @Transactional(readOnly = true)
   List<CheckoutTraveler> travelers(Long checkoutId) {
     return travelerRepository.findByCheckoutIdOrderBySeqAsc(checkoutId);
+  }
+
+  /** {@link CheckoutService#failure}. */
+  @Transactional(readOnly = true)
+  CheckoutService.Failure failure(Long checkoutId) {
+    String paymentError =
+        stepRepository.findByCheckoutIdOrderBySeqAsc(checkoutId).stream()
+            .filter(step -> step.getType() == CheckoutStepType.COLLECT)
+            .map(CheckoutStep::getErrorCode)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    return new CheckoutService.Failure(
+        paymentError, ledgerService.customerRefunded(checkoutId) > 0);
   }
 
   /** 주문한 여행의 복사본. V25 전에 만든 주문은 없다. */

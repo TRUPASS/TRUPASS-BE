@@ -259,4 +259,4 @@
 
 사용자가 멈춘 경우(`CANCELLED`)에는 메일을 보내지 않는다. 메일에 여권 정보와 여행자 이름은 넣지 않는다.
 
-`SKIPPED`이거나 결제를 시작하지 못한 `FAILED`면 화면 알림(`GET /notifications`)에 새 종류 `AUTO_PAYMENT_NOT_PAID`가 온다. 결제를 시작한 뒤의 결과는 지금 있는 `BOOKING_CONFIRMED` · `BOOKING_FAILED` · `BOOKING_UNDER_REVIEW`로 온다.
+`SKIPPED`이거나 결제를 시작하지 못한 `FAILED`면 화면 알림(`GET /notifications`)에 새 종류 `AUTO_PAYMENT_NOT_PAID`가 온다. 이 알림은 `checkoutId`가 null이고 새 칸 `searchId`가 있다(다른 알림은 `searchId`가 null). 누르면 그 검색의 결과 화면으로 보낸다. `subject`는 주문 이름이고, 견적을 받기 전에 끝났으면 "AI 자동 결제"다. 결제를 시작한 뒤의 결과는 지금 있는 `BOOKING_CONFIRMED` · `BOOKING_FAILED` · `BOOKING_UNDER_REVIEW`로 온다.
