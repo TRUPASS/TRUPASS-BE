@@ -1,16 +1,16 @@
 package com.trupass.core.domain.checkout.service;
 
+import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
 import com.trupass.core.domain.ops.service.OpsIssue;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.List;
+import java.time.Instant;
 import java.util.stream.Stream;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 운영자가 봐야 하는 주문. 자동으로 되돌리지 못해 멈춘 주문과, 오래 끝나지 않는 주문이다. */
 @Component
@@ -28,29 +28,31 @@ class CheckoutOpsIssues implements OpsIssueSource {
   }
 
   @Override
-  @Transactional(readOnly = true)
-  public List<OpsIssue> open() {
-    Limit limit = Limit.of(LIMIT);
+  public Stream<OpsIssue> open() {
+    Instant stuckBefore = clock.instant().minus(STUCK_AFTER);
+    Limit limit = Limit.of(PAGE_SIZE);
     return Stream.concat(
-            repository
-                .findByStatusOrderByUpdatedAtDesc(CheckoutStatus.NEEDS_MANUAL_REVIEW, limit)
-                .stream()
-                .map(c ->
-                    OpsIssue.of(
-                        "checkout-review",
-                        c.getId(),
-                        c.getUpdatedAt(),
-                        "주문 확인 필요: " + c.orderNo() + " (" + c.getFailureCode() + ")")),
-            repository
-                .findByStatusInAndUpdatedAtBeforeOrderByUpdatedAtDesc(
-                    CheckoutStore.RUNNING, clock.instant().minus(STUCK_AFTER), limit)
-                .stream()
-                .map(c ->
-                    OpsIssue.of(
-                        "checkout-stuck",
-                        c.getId(),
-                        c.getUpdatedAt(),
-                        "주문이 1시간 넘게 끝나지 않음: " + c.orderNo() + " (" + c.getStatus() + ")")))
-        .toList();
+        OpsIssueSource.readAll(
+                after ->
+                    repository.findByStatusAndIdGreaterThanOrderById(
+                        CheckoutStatus.NEEDS_MANUAL_REVIEW, after, limit),
+                Checkout::getId)
+            .map(c ->
+                OpsIssue.of(
+                    "checkout-review",
+                    c.getId(),
+                    c.getUpdatedAt(),
+                    "주문 확인 필요: " + c.orderNo() + " (" + c.getFailureCode() + ")")),
+        OpsIssueSource.readAll(
+                after ->
+                    repository.findByStatusInAndUpdatedAtBeforeAndIdGreaterThanOrderById(
+                        CheckoutStore.RUNNING, stuckBefore, after, limit),
+                Checkout::getId)
+            .map(c ->
+                OpsIssue.of(
+                    "checkout-stuck",
+                    c.getId(),
+                    c.getUpdatedAt(),
+                    "주문이 1시간 넘게 끝나지 않음: " + c.orderNo() + " (" + c.getStatus() + ")")));
   }
 }
