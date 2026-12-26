@@ -20,7 +20,7 @@ class ReminderMailTest {
     assertThat(text.subject()).isEqualTo("[Trupass] 도쿄 3박 4일 여행이 7일 남았습니다");
     for (String body : new String[] {text.plain(), text.html()}) {
       assertThat(body)
-          .contains("2026년 12월 18일 (금) 09:10", "인천 (ICN)", "나리타 (NRT)")
+          .contains("2026년 12월 18일 (금)", "09:10", "인천 (ICN)", "나리타 (NRT)")
           .contains("KE 703", "7K2M9Q", "신주쿠 호텔", "2093115512")
           .contains("출발 전날까지 내 여행에서 취소할 수 있습니다")
           .contains("https://fe.example/trips/417")

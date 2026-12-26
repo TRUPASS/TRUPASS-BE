@@ -338,6 +338,13 @@ DB `mandates.audit_location`에는 `s3://버킷/키?versionId=…`가, `audit_sh
 
 4. `/opt/trupass/.env`에 `TRUPASS_CLIENTS_MAIL=ses`, `TRUPASS_DOCUMENTS_MAIL_FROM="Trupass <no-reply@trupass.online>"`, `TRUPASS_DOCUMENTS_APP_URL=https://www.trupass.online`을 넣고 core를 다시 만든다. 보내는 주소가 비어 있으면 core가 뜨지 않는다.
 5. 내 여행에서 메일을 다시 보내고 문서함의 메일 상태가 `SENT`가 되는지, 메일이 오는지 본다. `PENDING`이 이어지면 core 로그의 `SES is not available`을 본다(권한 · 도메인 확인 · 한도 문제).
+6. (선택) 받은편지함에서 보내는 사람 그림을 로고로 바꾼다. 그림은 메일 앱이 정하므로 코드로 넣을 수 없다. Gmail은 보내는 주소와 같은 Google 계정의 프로필 사진을 보여 준다. Google 계정을 만들 때 "기존 이메일 사용"으로 보내는 주소를 넣고 로고를 프로필 사진으로 올린다. 확인 코드를 받아야 하므로 그 주소로 메일을 받을 수 있어야 한다.
+
+메일 모양을 고쳤으면 아래를 돌린 뒤 `core/build/mail-preview`의 HTML을 브라우저로 열어 본다. 메일 종류마다 하나씩 만든다.
+
+```bash
+./gradlew :core:test --tests '*MailSheetTest'
+```
 
 SES에 문제가 생겨도 `mock`으로 되돌리지 않는다. 보내려고 기다리던 메일이 실제로 나가지 않은 채 `SIMULATED`로 끝나고 저절로 다시 보내지 않는다. 그대로 두면 정한 간격으로 다시 보낸다.
 

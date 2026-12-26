@@ -109,15 +109,17 @@ public class PasskeyResetService {
     try {
       accountMailService.send(
           userId,
-          "패스키 초기화를 요청했습니다",
-          List.of(
-              "요청한 시각: " + SEOUL_TIME.format(now),
-              "초기화할 수 있는 시각: "
-                  + SEOUL_TIME.format(availableAt)
-                  + "부터 "
-                  + SEOUL_TIME.format(reset.getExpiresAt())
-                  + "까지",
-              "이 시각이 되면 다시 로그인해 초기화를 끝낼 수 있습니다. 초기화하면 등록한 패스키와 카드가 모두 지워지고 결제 권한이 폐기됩니다.",
+          new AccountMailService.Notice(
+              "패스키 초기화를 요청했습니다",
+              "아래 시각이 되면 다시 로그인해 초기화를 끝낼 수 있습니다. 초기화하면 등록한 패스키와 카드가 모두 지워지고 결제 권한이 폐기됩니다.",
+              List.of(
+                  new AccountMailService.Fact("요청한 시각", SEOUL_TIME.format(now)),
+                  new AccountMailService.Fact(
+                      "초기화할 수 있는 시각",
+                      SEOUL_TIME.format(availableAt)
+                          + "부터 "
+                          + SEOUL_TIME.format(reset.getExpiresAt())
+                          + "까지")),
               "직접 요청하지 않았다면 지금 Trupass에 로그인해 패스키 초기화를 취소하고, Google 계정의 비밀번호를 바꿔 주세요. 등록한 패스키로 한 번 "
                   + "인증해도 요청이 취소됩니다."));
     } catch (GeneralException e) {
@@ -168,10 +170,10 @@ public class PasskeyResetService {
     try {
       accountMailService.send(
           userId,
-          "패스키를 초기화했습니다",
-          List.of(
-              "초기화한 시각: " + SEOUL_TIME.format(clock.instant()),
+          new AccountMailService.Notice(
+              "패스키를 초기화했습니다",
               "등록한 패스키와 카드를 모두 지우고 결제 권한을 폐기했습니다. 다시 결제하려면 패스키와 카드를 새로 등록해 주세요.",
+              List.of(new AccountMailService.Fact("초기화한 시각", SEOUL_TIME.format(clock.instant()))),
               "직접 한 일이 아니라면 Google 계정의 비밀번호를 바꿔 주세요."));
     } catch (GeneralException e) {
       // 초기화는 이미 끝났다. 앱 알림은 남아 있다.

@@ -26,7 +26,7 @@ class AutoPaymentMailServiceTest {
         .contains("가는 편: 대한항공 KE 703, 2026년 12월 18일 (금) 09:10")
         .contains("오는 편: 대한항공 KE 704")
         .contains("숙소: 신주쿠 호텔, 2026년 12월 18일 (금) ~ 2026년 12월 20일 (일) (2박)")
-        .contains("인원: 2명", "결제 금액: 512,000원", "결제 카드: 목업카드 (끝 4자리 1234)")
+        .contains("인원: 2명", "결제 금액: 512,000원", "결제 카드: 목업카드 ···· 1234")
         .contains("자동 결제 멈추기: https://fe.example/auto-payment/stop#token=tok-1")
         .doesNotContain("검색에서 본 금액", "테스트");
     assertThat(mail.html())
@@ -103,7 +103,7 @@ class AutoPaymentMailServiceTest {
         .doesNotContain("확정 금액", "null");
   }
 
-  private static NotPaid notPaid(Money money, boolean hasCombination) {
+  static NotPaid notPaid(Money money, boolean hasCombination) {
     return new NotPaid(
         12L,
         1,
@@ -123,8 +123,7 @@ class AutoPaymentMailServiceTest {
         TripDocumentWriterTest.properties(testNotice, "https://fe.example"));
   }
 
-  private static AutoPaymentMailService.Notice notice(
-      SelectedTrip trip, @Nullable Long searchedAmount) {
+  static AutoPaymentMailService.Notice notice(SelectedTrip trip, @Nullable Long searchedAmount) {
     return new AutoPaymentMailService.Notice(
         12L, 1, trip, 512_000, searchedAmount, "KRW", "목업카드", "1234", "tok-1");
   }
