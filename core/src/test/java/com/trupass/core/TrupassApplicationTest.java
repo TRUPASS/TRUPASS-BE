@@ -32,11 +32,16 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(
     properties = {
       "trupass.clients.merchant=mock",
-      "trupass.services.mock-merchant-base-url=http://127.0.0.1:1"
+      "trupass.services.mock-merchant-base-url=http://127.0.0.1:1",
+      // 테스트는 local 프로필로 떠서 키 없이 열린다. 운영처럼 키를 요구하게 한다.
+      "trupass.services.internal-api-key-required=true",
+      "trupass.services.agent-internal-api-key=" + TrupassApplicationTest.INTERNAL_KEY
     })
 @AutoConfigureMockMvc
 @Testcontainers
 class TrupassApplicationTest {
+
+  static final String INTERNAL_KEY = "test-internal-key";
 
   /** infra/docker-compose.yml과 같은 이미지를 쓴다. */
   static final String POSTGRES_IMAGE = "pgvector/pgvector:0.8.7-pg18";
@@ -82,6 +87,7 @@ class TrupassApplicationTest {
     mockMvc
         .perform(
             post("/internal/tools/search-offers")
+                .header("X-Internal-API-Key", INTERNAL_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"destination\":\"\",\"travelers\":0}"))
         .andExpect(status().isBadRequest())
@@ -96,6 +102,7 @@ class TrupassApplicationTest {
     mockMvc
         .perform(
             post("/internal/tools/search-offers")
+                .header("X-Internal-API-Key", INTERNAL_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     """
@@ -104,6 +111,35 @@ class TrupassApplicationTest {
         .andExpect(status().isBadGateway())
         .andExpect(jsonPath("$.isSuccess").value(false))
         .andExpect(jsonPath("$.code").value("MERCHANT502_1"));
+  }
+
+  @Test
+  void 내부_API는_공유_키가_없으면_로그인했어도_막는다() throws Exception {
+    String body = "{\"destination\":\"\",\"travelers\":0}";
+    mockMvc
+        .perform(
+            post("/internal/tools/search-offers")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401"));
+    mockMvc
+        .perform(
+            post("/internal/tools/search-offers")
+                .header("X-Internal-API-Key", INTERNAL_KEY + "x")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(
+            post("/internal/tools/search-offers")
+                .with(jwt())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("COMMON403"));
+    // 없는 경로도 키가 없으면 있는지 없는지 알려 주지 않는다
+    mockMvc.perform(get("/internal/no-such-path")).andExpect(status().isUnauthorized());
   }
 
   @Test

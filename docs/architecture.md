@@ -184,7 +184,7 @@ FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh to
 FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
-- 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, `/terms`, health, Swagger. 나머지는 모두 로그인이 필요하다.
+- 열린 경로: `/auth/**`, `/webhooks/**`, `/terms`, health, Swagger. `/internal/**`은 agent 전용이라 로그인 대신 `X-Internal-API-Key`를 요구한다(`InternalApiAccess`). 나머지는 모두 로그인이 필요하다.
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
 - 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소). 패스키 재확인은 `TRUPASS_PASSKEY_RP_ID`(스킴 · 포트 · 경로 없는 호스트), `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(패스키를 받을 FE origin. CORS 허용 origin에도 있어야 하고 호스트가 RP ID와 같거나 그 하위여야 한다). 없으면 탈퇴 · 결제수단 변경 · 패스키 API가 `PASSKEY503_2`다.
@@ -442,7 +442,7 @@ agent (tools)   ──▶  core /internal/tools/*    "이 조건으로 상품 �
 
 - agent는 **외부 API(Duffel, 토스 등)를 직접 부르지 않는다.** 항상 core를 통한다.
 - agent는 **금액을 만들거나 바꾸지 않는다.** 상품 ID를 조합하고, 금액은 core가 확정한다.
-- `/internal/**`은 agent 전용이다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
+- `/internal/**`은 agent 전용이다. core가 agent를 부를 때 쓰는 것과 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 보내야 하고, 서버에 키가 없으면 모두 거절한다. local만 키 없이 연다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
 - core 응답은 `ApiResponse` 형식이라 agent의 `CoreClient`가 `result`를 꺼내 쓰고, 실패면 `CoreApiError`(core 에러 코드 포함)를 던진다.
 - JSON 필드는 양쪽 모두 camelCase다.
 

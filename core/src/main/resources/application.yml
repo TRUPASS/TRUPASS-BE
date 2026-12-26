@@ -72,7 +72,7 @@ trupass:
   services:
     mock-merchant-base-url: ${MOCK_MERCHANT_BASE_URL:http://localhost:9001}
     agent-base-url: ${AGENT_BASE_URL:http://localhost:8001}
-    # agent의 INTERNAL_API_KEY와 같은 값. 비어 있으면 agent가 503/401로 거절한다.
+    # agent의 INTERNAL_API_KEY와 같은 값. 비어 있으면 agent가 503/401로 거절한다. core의 /internal/**도 이 키를 요구하고, 비어 있으면 모두 거절한다.
     agent-internal-api-key: ${INTERNAL_API_KEY:}
     agent-read-timeout: 30s
   # 실제 판매자 예약(clients.merchant=supplier). 키는 아래 검색과 같은 것을 쓴다. 연락처는 항공사·호텔이 일정 변경을 알릴 Trupass 것이다.
@@ -279,6 +279,9 @@ trupass:
   cors:
     # allowed-origins와 합쳐서 연다. .env의 TRUPASS_CORS_ALLOWED_ORIGINS가 allowed-origins를 덮어도(비어 있거나 운영 주소만 있어도) 로컬 FE는 열린다.
     local-origins: http://localhost:5173
+  services:
+    # 로컬은 /internal/dev/**를 손으로 불러 볼 수 있게 키 없이 연다.
+    internal-api-key-required: false
   passkey:
     reset:
       # 로컬은 메일을 보내지 않아도(mock) 초기화 화면을 볼 수 있게 연다. 기다리는 시간도 짧게 둔다.

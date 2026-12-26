@@ -53,14 +53,31 @@ class CoreApiError(Exception):
 
 
 class CoreClient:
-    """core 내부 도구 API를 부르는 비동기 클라이언트. `async with`로 쓴다."""
+    """core 내부 도구 API를 부르는 비동기 클라이언트. `async with`로 쓴다.
 
-    def __init__(self, base_url: str, timeout_seconds: float = 10.0, transport: httpx.AsyncBaseTransport | None = None):
-        self._client = httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds, transport=transport)
+    core는 core → agent 호출과 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 요구한다.
+    로컬 core는 없어도 받는다.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        timeout_seconds: float = 10.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        internal_api_key: str = "",
+    ):
+        headers = {"X-Internal-API-Key": internal_api_key} if internal_api_key else None
+        self._client = httpx.AsyncClient(
+            base_url=base_url, timeout=timeout_seconds, transport=transport, headers=headers
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
-        return cls(settings.core_base_url, settings.core_timeout_seconds)
+        return cls(
+            settings.core_base_url,
+            settings.core_timeout_seconds,
+            internal_api_key=settings.internal_api_key.get_secret_value(),
+        )
 
     async def search_offers(self, request: SearchOffersRequest) -> SearchOffersResponse:
         """`POST /internal/tools/search-offers`. core 쪽은 MerchantClient 구현 전까지 501(COMMON501)을 돌려준다."""
