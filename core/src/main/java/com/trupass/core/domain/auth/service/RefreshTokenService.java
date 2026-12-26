@@ -5,6 +5,7 @@ import com.trupass.core.domain.auth.event.AccessTokenRevokedEvent;
 import com.trupass.core.domain.auth.exception.AuthErrorCode;
 import com.trupass.core.domain.auth.repository.RefreshTokenRepository;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
+import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import com.trupass.core.global.security.LoginSessions;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -38,16 +40,19 @@ public class RefreshTokenService {
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final RefreshTokenRepository refreshTokenRepository;
+  private final UserService userService;
   private final TrupassProperties properties;
   private final Clock clock;
   private final ApplicationEventPublisher events;
 
   public RefreshTokenService(
       RefreshTokenRepository refreshTokenRepository,
+      UserService userService,
       TrupassProperties properties,
       Clock clock,
       ApplicationEventPublisher events) {
     this.refreshTokenRepository = refreshTokenRepository;
+    this.userService = userService;
     this.properties = properties;
     this.clock = clock;
     this.events = events;
@@ -95,9 +100,9 @@ public class RefreshTokenService {
    * <p>이미 폐기된 토큰이 다시 오면 탈취로 보고 그 사용자의 refresh token을 모두 폐기하고 access token도 막는다. 예외를 던지지만 {@code
    * noRollbackFor}라서 폐기는 커밋되고, access token 폐기 기록은 그 커밋 뒤에 남는다.
    *
-   * <p>같은 토큰이 동시에 와도 행 락({@code SELECT ... FOR UPDATE})으로 한 줄로 세운다(#17). 뒤에 온 요청은 앞 요청이 커밋할 때까지
-   * 기다렸다가 "폐기됨"을 읽고 위의 재사용 분기로 간다. 이 분기가 앞 요청이 방금 발급한 새 refresh token까지 폐기하려면 발급이 같은 트랜잭션 안에 있어야
-   * 하므로 {@link AuthService#refresh}가 트랜잭션을 열고 이 메서드는 거기에 참여한다.
+   * <p>같은 토큰이 동시에 와도 행 락({@link #lock})으로 한 줄로 세운다(#17). 뒤에 온 요청은 앞 요청이 커밋할 때까지 기다렸다가 "폐기됨"을 읽고 위의
+   * 재사용 분기로 간다. 이 분기가 앞 요청이 방금 발급한 새 refresh token까지 폐기하려면 발급이 같은 트랜잭션 안에 있어야 하므로 {@link
+   * AuthService#refresh}가 트랜잭션을 열고 이 메서드는 거기에 참여한다.
    *
    * <p>{@code now}는 락을 잡은 뒤에 읽는다. 뒤에 온 요청의 기준 시각이 앞 요청이 커밋 전에 만든 access token의 발급 시각보다 앞서지 않게 하기
    * 위해서다.
@@ -112,9 +117,7 @@ public class RefreshTokenService {
   @Transactional(noRollbackFor = GeneralException.class)
   public Consumed consume(String rawToken) {
     RefreshToken token =
-        refreshTokenRepository
-            .findByTokenHashForUpdate(hash(rawToken))
-            .orElseThrow(() -> new GeneralException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+        lock(rawToken).orElseThrow(() -> new GeneralException(AuthErrorCode.INVALID_REFRESH_TOKEN));
     Instant now = clock.instant();
     if (token.isRevoked()) {
       refreshTokenRepository.revokeAllByUserId(token.getUserId(), now);
@@ -126,6 +129,23 @@ public class RefreshTokenService {
     }
     token.revoke(now);
     return new Consumed(token.getUserId(), token.getSessionStartedAt(), sessionIdOf(token), now);
+  }
+
+  /**
+   * 토큰 주인의 회원 행과 토큰 행을 차례로 잠그고 읽는다. 없는 토큰이면 비어 있다.
+   *
+   * <p>토큰 행만 잠그면 같은 회원의 다른 토큰으로 하는 재발급과 겹친다. 이미 쓴 토큰이 다시 와서 그 회원의 토큰을 모두 폐기하는 동안, 더 새 토큰으로 하던 재발급이
+   * 폐기가 보지 못한 새 토큰을 커밋하면 그 토큰이 살아남는다. 훔친 토큰으로 재발급을 되풀이하는 쪽은 그렇게 재사용 감지를 피할 수 있다. 탈퇴({@link
+   * UserService#withdraw})도 회원 행을 먼저 잠그므로 순서가 같아 교착이 없다.
+   */
+  private Optional<RefreshToken> lock(String rawToken) {
+    String tokenHash = hash(rawToken);
+    return refreshTokenRepository
+        .findUserIdByTokenHash(tokenHash)
+        .flatMap(userId -> {
+          userService.lockUser(userId);
+          return refreshTokenRepository.findByTokenHashForUpdate(tokenHash);
+        });
   }
 
   /**
@@ -169,8 +189,7 @@ public class RefreshTokenService {
    * 로그아웃. 이 refresh token이 속한 세션의 refresh token을 모두 폐기하고, 이 사용자의 access token을 모두 막는다(다른 기기도 401을
    * 받고 자기 refresh token으로 재발급한다). 없는 토큰이어도 성공으로 본다.
    *
-   * <p>재발급({@link #consume})과 같은 토큰 행을 {@code SELECT ... FOR UPDATE}로 잠근다. 같은 토큰으로 재발급과 로그아웃이 동시에
-   * 오면:
+   * <p>재발급({@link #consume})과 같은 행들을 잠근다({@link #lock}). 재발급과 로그아웃이 동시에 오면:
    *
    * <ul>
    *   <li>재발급이 먼저 잠그면 로그아웃은 재발급이 새 토큰 쌍을 커밋할 때까지 기다린다. 그 뒤 세션 단위로 폐기하므로 재발급이 받은 새 refresh token도 함께
@@ -182,8 +201,7 @@ public class RefreshTokenService {
    */
   @Transactional
   public void revoke(String rawToken) {
-    refreshTokenRepository
-        .findByTokenHashForUpdate(hash(rawToken))
+    lock(rawToken)
         .ifPresent(token -> {
           Instant now = clock.instant();
           boolean alreadyRevoked = token.isRevoked();
