@@ -176,6 +176,62 @@ class TossPaymentClientTest {
             e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAYMENT_REJECTED));
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "403, REJECT_CARD_PAYMENT, PAYMENT_REJECTED",
+    "403, REJECT_ACCOUNT_PAYMENT, PAYMENT_REJECTED",
+    "403, REJECT_CARD_COMPANY, PAYMENT_REJECTED",
+    "403, EXCEED_MAX_AUTH_COUNT, PAYMENT_REJECTED",
+    "403, KYC_BLOCKED, PAYMENT_REJECTED",
+    "403, INCORRECT_BASIC_AUTH_FORMAT, PG_UNAVAILABLE",
+    "403, FORBIDDEN_REQUEST, PG_UNAVAILABLE",
+    "401, UNAUTHORIZED_KEY, PG_UNAVAILABLE",
+    "401, REJECT_CARD_PAYMENT, PG_UNAVAILABLE",
+    "500, REJECT_CARD_PAYMENT, PG_UNAVAILABLE"
+  })
+  void 자동결제_403은_토스_에러_코드로_카드_거절과_키_문제를_가른다(int status, String code, PaymentErrorCode expected) {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(
+            withStatus(HttpStatus.valueOf(status))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"" + code + "\",\"message\":\"x\"}"));
+
+    assertThatThrownBy(() -> client.approveWithBillingKey(approveRequest()))
+        .isInstanceOfSatisfying(
+            GeneralException.class, e -> assertThat(e.getErrorCode()).isEqualTo(expected));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "<html>Forbidden</html>", "{}"})
+  void 토스_에러_코드가_없는_403은_거절로_보지_않는다(String body) {
+    server
+        .expect(requestTo(BASE + "/v1/billing/" + BILLING_KEY))
+        .andRespond(
+            withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON).body(body));
+
+    assertThatThrownBy(() -> client.approveWithBillingKey(approveRequest()))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PG_UNAVAILABLE));
+  }
+
+  @Test
+  void 카드사가_403으로_거절한_등록은_카드_등록_거절이다() {
+    server
+        .expect(requestTo(BASE + "/v1/billing/authorizations/issue"))
+        .andRespond(
+            withStatus(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"REJECT_CARD_COMPANY\",\"message\":\"x\"}"));
+
+    assertThatThrownBy(() ->
+            client.issueBillingKey(new PaymentClientReqDTO.IssueBillingKey("a", CUSTOMER_KEY)))
+        .isInstanceOfSatisfying(
+            GeneralException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.BILLING_KEY_REJECTED));
+  }
+
   /** 운영에서 쓰는 RestClient처럼 나가는 호출을 적는 인터셉터를 붙인다. 빌링키는 주소에 실려 나가지만 로그에는 없어야 한다. */
   @Test
   void 결제와_삭제에_쓴_빌링키를_로그에_남기지_않는다() {
