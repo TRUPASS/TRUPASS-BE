@@ -2,7 +2,8 @@
 # 개별 라이브러리 버전은 Spring Boot BOM이 관리하고, BOM에 없는 것만 여기서 지정한다.
 [versions]
 java = "25"
-spring-boot = "4.1.2"
+# 2026-12-26 기준 최신 GA. Tomcat 11.0.30 · Spring Security 7.1.4가 들어 있다.
+spring-boot = "4.1.4"
 springdoc = "3.2.0"
 archunit = "1.5.1"
 spotless = "8.11.0"
