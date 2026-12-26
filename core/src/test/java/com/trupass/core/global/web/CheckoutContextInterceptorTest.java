@@ -147,10 +147,22 @@ class CheckoutContextInterceptorTest {
   })
   void 쿼리_키_이름과_값에_상관없이_잘라_낸다(String name, String value) {
     String cut =
-        CheckoutContextInterceptor.withoutQuery(
+        CheckoutContextInterceptor.loggable(
             URI.create("https://api.test/v1/search.json?" + name + "=" + value + "&gl=kr#top"));
 
     assertThat(cut).doesNotContain(value).isEqualTo("https://api.test/v1/search.json");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "https://api.test/v1/billing/bk_live_Zx9, https://api.test/v1/billing/-",
+    "https://api.test/v1/billing/bk%2Blive%3D%3D?a=1, https://api.test/v1/billing/-",
+    "https://api.test/v1/billing/authorizations/issue,"
+        + " https://api.test/v1/billing/authorizations/issue",
+    "https://api.test/v1/payments/pay_1/cancel, https://api.test/v1/payments/pay_1/cancel"
+  })
+  void 경로에_실린_빌링키는_가리고_다른_주소는_그대로_남긴다(String url, String logged) {
+    assertThat(CheckoutContextInterceptor.loggable(URI.create(url))).isEqualTo(logged);
   }
 
   private ILoggingEvent onlyEvent(Level level) {

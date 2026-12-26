@@ -11,16 +11,22 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.trupass.core.domain.payment.client.dto.PaymentClientReqDTO;
 import com.trupass.core.domain.payment.client.dto.PaymentClientResDTO;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.IdempotencyKey;
 import com.trupass.core.global.common.Money;
+import com.trupass.core.global.web.CheckoutContextInterceptor;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -28,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -167,6 +174,60 @@ class TossPaymentClientTest {
         .isInstanceOfSatisfying(
             GeneralException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAYMENT_REJECTED));
+  }
+
+  /** 운영에서 쓰는 RestClient처럼 나가는 호출을 적는 인터셉터를 붙인다. 빌링키는 주소에 실려 나가지만 로그에는 없어야 한다. */
+  @Test
+  void 결제와_삭제에_쓴_빌링키를_로그에_남기지_않는다() {
+    RestClient.Builder logged =
+        RestClient.builder().baseUrl(BASE).requestInterceptor(new CheckoutContextInterceptor());
+    MockRestServiceServer toss = MockRestServiceServer.bindTo(logged).build();
+    TossPaymentClient loggedClient = new TossPaymentClient(logged.build(), SECRET);
+    String url = BASE + "/v1/billing/" + BILLING_KEY;
+    toss.expect(requestTo(url))
+        .andRespond(withSuccess(PAYMENT_RESPONSE, MediaType.APPLICATION_JSON));
+    toss.expect(requestTo(url)).andRespond(withException(new SocketTimeoutException("timed out")));
+    toss.expect(requestTo(url)).andRespond(withStatus(HttpStatus.FORBIDDEN));
+    toss.expect(requestTo(url)).andRespond(withSuccess());
+    toss.expect(requestTo(url)).andRespond(withException(new SocketTimeoutException("timed out")));
+    var revoke = new PaymentClientReqDTO.RevokeBillingKey(BILLING_KEY, CUSTOMER_KEY);
+
+    Logger root = (Logger) LoggerFactory.getLogger("com.trupass");
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    root.addAppender(appender);
+    try {
+      loggedClient.approveWithBillingKey(approveRequest());
+      assertThatThrownBy(() -> loggedClient.approveWithBillingKey(approveRequest()))
+          .isInstanceOf(GeneralException.class);
+      assertThatThrownBy(() -> loggedClient.approveWithBillingKey(approveRequest()))
+          .isInstanceOf(GeneralException.class);
+      loggedClient.revokeBillingKey(revoke);
+      assertThatThrownBy(() -> loggedClient.revokeBillingKey(revoke))
+          .isInstanceOf(GeneralException.class);
+    } finally {
+      root.detachAppender(appender);
+    }
+
+    toss.verify();
+    List<String> lines = appender.list.stream().map(TossPaymentClientTest::everything).toList();
+    assertThat(lines)
+        .filteredOn(line -> line.contains("outbound http call"))
+        .hasSize(5)
+        .allSatisfy(line -> assertThat(line).contains("url=\"" + BASE + "/v1/billing/-\""));
+    assertThat(lines).allSatisfy(line -> assertThat(line).doesNotContain(BILLING_KEY));
+  }
+
+  /** 로그 한 줄에 남는 모든 글: 메시지 · 키-값 · 예외와 그 원인의 메시지. */
+  private static String everything(ILoggingEvent event) {
+    StringBuilder text = new StringBuilder(event.getFormattedMessage());
+    if (event.getKeyValuePairs() != null) {
+      event.getKeyValuePairs().forEach(pair -> text.append(' ').append(pair));
+    }
+    for (IThrowableProxy t = event.getThrowableProxy(); t != null; t = t.getCause()) {
+      text.append(' ').append(t.getMessage());
+    }
+    return text.toString();
   }
 
   @Test
