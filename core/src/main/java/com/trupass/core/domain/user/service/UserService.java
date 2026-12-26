@@ -47,7 +47,8 @@ public class UserService {
   @Transactional
   public UserResDTO.GoogleLogin loginWithGoogle(UserReqDTO.GoogleProfile profile) {
     Instant now = clock.instant();
-    Optional<User> existing = userRepository.findByGoogleSub(profile.sub());
+    // 잠그지 않으면 그사이 커밋된 탈퇴를 읽어 둔 값(모든 열)으로 덮어써, 지운 개인정보와 계정이 되살아난다.
+    Optional<User> existing = userRepository.findByGoogleSubForUpdate(profile.sub());
     if (existing.isPresent()) {
       User user = existing.get();
       user.recordGoogleLogin(profile.email(), profile.name(), profile.pictureUrl(), now);
@@ -74,7 +75,8 @@ public class UserService {
     if (request.birthYear() > Year.now(clock).getValue()) {
       throw new GeneralException(UserErrorCode.INVALID_BIRTH_YEAR);
     }
-    User user = findActiveUser(userId);
+    // 로그인과 같은 이유로 잠근다. 동시에 온 저장끼리도 한 줄로 서서 약관 동의를 두 번 넣지 않는다.
+    User user = findActiveUserForUpdate(userId);
     Instant now = clock.instant();
     List<User.AgreementChange> changes =
         user.updateProfile(

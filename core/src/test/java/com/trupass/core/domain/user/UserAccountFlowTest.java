@@ -15,6 +15,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.auth.client.GoogleAuthClient;
 import com.trupass.core.domain.auth.client.dto.GoogleAuthClientResDTO;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.domain.user.dto.UserReqDTO;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import com.trupass.core.domain.user.service.UserService;
@@ -24,6 +25,15 @@ import java.time.Year;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +45,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -63,6 +74,7 @@ class UserAccountFlowTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired UserService userService;
   @Autowired StepUpTestSupport stepUp;
+  @Autowired TransactionTemplate tx;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
 
@@ -176,6 +188,101 @@ class UserAccountFlowTest {
         .isInstanceOf(GeneralException.class)
         .extracting(e -> ((GeneralException) e).getErrorCode().getCode())
         .isEqualTo("USER401_1");
+  }
+
+  @Test
+  void 탈퇴와_겹친_회원_정보_저장은_기다렸다가_거절되고_지운_개인정보를_되살리지_않는다() throws Exception {
+    String accessToken = accessToken("sub-race-profile");
+    Integer userId = userId(accessToken);
+    putProfile(accessToken, profile(false)).andExpect(status().isOk());
+
+    // 약관은 그대로 두고 저장한다. 회원 행만 고치는 저장이라 다른 테이블의 제약에 걸려 막히지 않는다.
+    Future<UserResDTO.Me> saving =
+        whileWithdrawing(
+            userId,
+            () ->
+                userService.updateProfile(
+                    userId.longValue(),
+                    new UserReqDTO.Profile(
+                        "되살아남",
+                        1994,
+                        null,
+                        Set.of(TravelInterest.FOOD),
+                        new UserReqDTO.Agreements(true, true, false))));
+
+    assertThatThrownBy(() -> saving.get(10, TimeUnit.SECONDS))
+        .isInstanceOf(ExecutionException.class)
+        .cause()
+        .isInstanceOf(GeneralException.class)
+        .extracting(e -> ((GeneralException) e).getErrorCode().getCode())
+        .isEqualTo("USER401_1");
+    assertWithdrawn(userId);
+  }
+
+  @Test
+  void 탈퇴와_겹친_Google_로그인은_기다렸다가_새로_가입하고_지운_개인정보를_되살리지_않는다() throws Exception {
+    Integer userId = userId(accessToken("sub-race-login"));
+
+    Future<UserResDTO.GoogleLogin> login =
+        whileWithdrawing(
+            userId,
+            () ->
+                userService.loginWithGoogle(
+                    new UserReqDTO.GoogleProfile(
+                        "sub-race-login", "sub-race-login@example.com", "여행자", null)));
+
+    UserResDTO.GoogleLogin joined = login.get(10, TimeUnit.SECONDS);
+    assertThat(joined.newUser()).isTrue();
+    assertThat(joined.user().userId()).isNotEqualTo(userId.longValue());
+    assertWithdrawn(userId);
+  }
+
+  /**
+   * 탈퇴 트랜잭션이 회원 행을 고치고 아직 커밋하지 않은 사이에 {@code action}을 시작한다. {@code action}이 그 커밋을 기다리는지 보고 나서 탈퇴를
+   * 커밋한다.
+   */
+  private <T> Future<T> whileWithdrawing(Integer userId, Supplier<T> action) throws Exception {
+    CountDownLatch withdrew = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> withdrawing =
+          pool.submit(() ->
+              tx.executeWithoutResult(status -> {
+                userService.withdraw(userId.longValue());
+                withdrew.countDown();
+                awaitQuietly(release);
+              }));
+      assertThat(withdrew.await(10, TimeUnit.SECONDS)).isTrue();
+
+      Future<T> acting = pool.submit(action::get);
+      assertThatThrownBy(() -> acting.get(500, TimeUnit.MILLISECONDS))
+          .isInstanceOf(TimeoutException.class);
+
+      release.countDown();
+      withdrawing.get(10, TimeUnit.SECONDS);
+      return acting;
+    } finally {
+      release.countDown();
+      pool.shutdown();
+    }
+  }
+
+  private void assertWithdrawn(Integer userId) {
+    Map<String, Object> row = jdbc.queryForMap("select * from users where id = ?", userId);
+    assertThat(row.get("withdrawn_at")).isNotNull();
+    assertThat(row.get("google_sub")).isEqualTo("withdrawn:" + userId);
+    assertThat(row.get("email")).isEqualTo("withdrawn-" + userId + "@deleted.invalid");
+    assertThat(row).containsEntry("name", null).containsEntry("nickname", null);
+    assertThat(count("user_interests", userId)).isZero();
+  }
+
+  private static void awaitQuietly(CountDownLatch latch) {
+    try {
+      latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private List<String> history(Integer userId) {
