@@ -110,6 +110,7 @@ class CheckoutApiFlowTest {
   @Autowired TravelerService travelerService;
   @Autowired CheckoutStore store;
   @Autowired CheckoutDraftCleaner draftCleaner;
+  @Autowired WithdrawnPassportCleaner passportCleaner;
   @Autowired TransactionTemplate transaction;
   @Autowired UserService userService;
 
@@ -825,6 +826,77 @@ class CheckoutApiFlowTest {
             Integer.class,
             checkoutId);
     assertThat(left).isZero();
+  }
+
+  @Test
+  void 예약하는_중에_탈퇴하면_주문이_끝난_뒤에_여권_정보를_지운다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    List<Long> travelers = List.of(traveler(true), traveler(false));
+    long checkoutId = checkoutId(createDraft(travelers, true));
+    // 항공 좌석을 잡는 사이 탈퇴하고 정리 작업까지 돈다. 숙소에는 아직 여권 정보를 넘겨야 한다.
+    merchant.beforeNext(
+        FakeMerchant.Op.HOLD,
+        "A",
+        () -> {
+          userService.withdraw(session.userId());
+          passportCleaner.purge();
+        });
+
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitStatus(checkoutId, "COMPLETED");
+
+    assertThat(merchant.travelers())
+        .as("탈퇴한 뒤에 부른 숙소도 여권 정보를 받는다")
+        .hasSize(2)
+        .allSatisfy(t -> assertThat(t.passportNumber()).isNotBlank());
+    assertThat(passports(checkoutId)).isEqualTo(2);
+
+    passportCleaner.purge();
+
+    assertThat(passports(checkoutId)).isZero();
+    assertThat(
+            jdbc.queryForList(
+                "SELECT family_name FROM checkout_travelers WHERE checkout_id = ?",
+                String.class,
+                checkoutId))
+        .as("이름은 거래 기록으로 남는다")
+        .hasSize(2)
+        .doesNotContainNull();
+  }
+
+  @Test
+  void 여권_정리는_탈퇴하지_않은_회원의_주문을_건드리지_않는다() throws Exception {
+    mandate(1_000_000, 2_000_000, true, true, "AUTO_WITHIN_LIMIT");
+    long checkoutId = checkoutId(createDraft(List.of(traveler(true), traveler(false)), true));
+    approve(checkoutId, null).andExpect(status().isOk());
+    awaitEnd(checkoutId);
+
+    passportCleaner.purge();
+
+    assertThat(passports(checkoutId)).isEqualTo(2);
+  }
+
+  private int passports(long checkoutId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM checkout_travelers"
+            + " WHERE checkout_id = ? AND passport_number IS NOT NULL",
+        Integer.class,
+        checkoutId);
+  }
+
+  /** 탈퇴하면 토큰으로 조회할 수 없으므로 DB에서 상태를 기다린다(5초). */
+  private void awaitStatus(long checkoutId, String expected) throws InterruptedException {
+    String status = null;
+    for (int i = 0; i < 100; i++) {
+      status =
+          jdbc.queryForObject(
+              "SELECT status FROM checkouts WHERE id = ?", String.class, checkoutId);
+      if (expected.equals(status)) {
+        return;
+      }
+      Thread.sleep(50);
+    }
+    throw new AssertionError("checkout " + checkoutId + " is " + status + ", not " + expected);
   }
 
   // ---------------------------------------------------------------- 도우미

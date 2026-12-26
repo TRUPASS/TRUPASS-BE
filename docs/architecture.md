@@ -630,7 +630,7 @@ ORDER BY d.found_at;
 - 취소하는 중에 온 결제 취소 웹훅은 진행 중인 주문과 같이 `CHECKOUT409_1`로 답해 나중에 다시 받는다.
 - 정하지 않은 것: 항공이나 숙소만 따로 취소하기, 출발한 뒤의 환불, Trupass 취소 수수료.
 
-회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
+회원이 탈퇴하면 여행자의 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다). 예약하거나 되돌리는 중(`IN_PROGRESS` · `COMPENSATING`)이던 주문은 판매자에게 여권 정보를 넘겨야 해서 그때는 남기고, 주문이 끝나면 `WithdrawnPassportCleaner`가 10분마다(`trupass.checkout.withdrawn-passport-purge-interval`) 찾아 지운다.
 
 ### 내 여행 (`trip`)
 

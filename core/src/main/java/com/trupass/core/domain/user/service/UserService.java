@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -154,6 +155,12 @@ public class UserService {
       Long userId, List<User.AgreementChange> changes, Instant now) {
     agreementHistoryRepository.saveAll(
         changes.stream()
+  /** 탈퇴한 회원 번호를 {@code afterId} 다음부터 번호 순으로 많아야 {@code limit}개. 탈퇴할 때 지우지 못한 것을 뒤에서 지우는 작업이 쓴다. */
+  @Transactional(readOnly = true)
+  public List<Long> withdrawnUserIds(long afterId, int limit) {
+    return userRepository.findWithdrawnIds(afterId, Limit.of(limit));
+  }
+
             .map(c -> new AgreementHistory(userId, c.type(), c.agreed(), c.version(), now))
             .toList());
   }

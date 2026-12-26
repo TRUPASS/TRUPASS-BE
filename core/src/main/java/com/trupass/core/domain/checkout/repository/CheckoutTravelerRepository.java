@@ -26,13 +26,19 @@ public interface CheckoutTravelerRepository extends JpaRepository<CheckoutTravel
 
   boolean existsByCheckoutIdAndPassportExpiresOnBefore(Long checkoutId, LocalDate day);
 
-  /** 회원이 탈퇴하면 진행 중이 아닌 주문의 여권 세 칸을 지운다. 이름 · 생년월일은 거래 기록으로 남는다. */
+  /**
+   * 탈퇴한 회원들의 진행 중이 아닌 주문에서 여권 세 칸을 지운다. 이름 · 생년월일은 거래 기록으로 남는다.
+   *
+   * @return 지운 여행자 수
+   */
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query(
       "update CheckoutTraveler t set t.passportNumber = null, t.passportExpiresOn = null,"
           + " t.passportIssuingCountry = null"
-          + " where t.checkoutId in (select c.id from Checkout c where c.userId = :userId"
+          + " where t.passportNumber is not null"
+          + " and t.checkoutId in (select c.id from Checkout c where c.userId in :userIds"
           + " and c.status not in :running)")
-  int clearPassportsOfUser(
-      @Param("userId") Long userId, @Param("running") Collection<CheckoutStatus> running);
+  int clearPassportsOfUsers(
+      @Param("userIds") Collection<Long> userIds,
+      @Param("running") Collection<CheckoutStatus> running);
 }

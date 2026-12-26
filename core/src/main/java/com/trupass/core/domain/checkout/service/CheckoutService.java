@@ -279,11 +279,14 @@ public class CheckoutService {
         .orElseThrow(() -> new GeneralException(CheckoutErrorCode.CHECKOUT_NOT_FOUND));
   }
 
-  /** 탈퇴하면 끝난 주문에서 여행자 여권 정보를 지운다(이름 · 금액은 거래 기록으로 남는다). 탈퇴 트랜잭션 안에서 돈다. */
+  /**
+   * 탈퇴하면 끝난 주문에서 여행자 여권 정보를 지운다(이름 · 금액은 거래 기록으로 남는다). 탈퇴 트랜잭션 안에서 돈다. 예약 중이던 주문의 것은 주문이 끝난 뒤에
+   * {@link WithdrawnPassportCleaner}가 지운다.
+   */
   @EventListener
   @Transactional
   public void onUserWithdrawn(UserWithdrawnEvent event) {
-    store.clearPassports(event.userId());
+    store.clearPassports(List.of(event.userId()));
   }
 
   /** 승인한 주문의 진행 상태. 초안은 없다. */

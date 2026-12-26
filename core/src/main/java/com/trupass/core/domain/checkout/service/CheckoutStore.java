@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -452,10 +453,14 @@ class CheckoutStore {
     return tripRepository.findById(checkoutId);
   }
 
-  /** 탈퇴한 회원의 끝난 주문에서 여권 정보를 지운다. 탈퇴 트랜잭션 안에서 돈다. */
+  /**
+   * 탈퇴한 회원들의 주문에서 여권 정보를 지운다. 예약하거나 되돌리는 중인 주문은 판매자에게 넘겨야 해서 남긴다.
+   *
+   * @return 지운 여행자 수
+   */
   @Transactional
-  void clearPassports(Long userId) {
-    travelerRepository.clearPassportsOfUser(userId, BOOKING);
+  int clearPassports(Collection<Long> withdrawnUserIds) {
+    return travelerRepository.clearPassportsOfUsers(withdrawnUserIds, BOOKING);
   }
 
   @Transactional(readOnly = true)

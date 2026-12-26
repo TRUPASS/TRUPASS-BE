@@ -2,7 +2,9 @@ package com.trupass.core.domain.user.repository;
 
 import com.trupass.core.domain.user.entity.User;
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -25,4 +27,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select u from User u where u.id = :id")
   Optional<User> findByIdForUpdate(@Param("id") Long id);
+
+  @Query(
+      "select u.id from User u where u.withdrawnAt is not null and u.id > :afterId order by u.id")
+  List<Long> findWithdrawnIds(@Param("afterId") long afterId, Limit limit);
 }
