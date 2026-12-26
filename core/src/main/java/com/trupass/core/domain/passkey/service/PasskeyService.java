@@ -1,5 +1,6 @@
 package com.trupass.core.domain.passkey.service;
 
+import com.trupass.core.domain.document.service.AccountMailService;
 import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.client.dto.WebAuthnClientDTO;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
@@ -16,6 +17,7 @@ import com.trupass.core.global.config.PasskeyRelyingParty;
 import com.trupass.core.global.config.TrupassProperties;
 import com.trupass.core.global.security.LoginSessions;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -57,6 +59,8 @@ public class PasskeyService {
   private final WebAuthnVerifier webAuthnVerifier;
   private final PasskeyChallengeStore challengeStore;
   private final RecentLoginGate recentLoginGate;
+  private final OldCardRemover oldCardRemover;
+  private final AccountMailService accountMailService;
   private final PasskeyRelyingParty relyingParty;
   private final int maxPerUser;
   private final Clock clock;
@@ -68,6 +72,8 @@ public class PasskeyService {
       WebAuthnVerifier webAuthnVerifier,
       PasskeyChallengeStore challengeStore,
       RecentLoginGate recentLoginGate,
+      OldCardRemover oldCardRemover,
+      AccountMailService accountMailService,
       PasskeyRelyingParty relyingParty,
       TrupassProperties properties,
       Clock clock) {
@@ -77,6 +83,8 @@ public class PasskeyService {
     this.webAuthnVerifier = webAuthnVerifier;
     this.challengeStore = challengeStore;
     this.recentLoginGate = recentLoginGate;
+    this.oldCardRemover = oldCardRemover;
+    this.accountMailService = accountMailService;
     this.relyingParty = relyingParty;
     this.maxPerUser = properties.passkey().maxPerUser();
     this.clock = clock;
@@ -158,7 +166,12 @@ public class PasskeyService {
         challengeStore.ttl().toSeconds());
   }
 
-  /** 등록 완료. 브라우저의 응답을 검증하고 패스키를 저장한다. challenge는 성공하든 실패하든 한 번만 쓴다. */
+  /**
+   * 등록 완료. 브라우저의 응답을 검증하고 패스키를 저장한다. challenge는 성공하든 실패하든 한 번만 쓴다.
+   *
+   * <p>첫 패스키인데 예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 저장하기 전에 카드와 결제 권한을 없애고({@link OldCardRemover}) 메일로
+   * 알린다. 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다.
+   */
   public PasskeyResDTO.Item verifyRegistration(Long userId, JsonNode credential) {
     requireConfigured();
     userService.getMe(userId);
@@ -197,6 +210,10 @@ public class PasskeyService {
     if (passkeyCredentialRepository.existsByCredentialId(registered.credentialId())) {
       throw new GeneralException(PasskeyErrorCode.ALREADY_REGISTERED);
     }
+    int removedCards =
+        challenge.gate() == PasskeyChallengeStore.Gate.RECENT_LOGIN
+            ? oldCardRemover.remove(userId)
+            : 0;
     PasskeyCredential saved;
     try {
       saved =
@@ -217,10 +234,32 @@ public class PasskeyService {
       throw new GeneralException(PasskeyErrorCode.ALREADY_REGISTERED, e);
     }
     log.info("패스키 등록 userId={}, passkeyId={}, gate={}", userId, saved.getId(), challenge.gate());
+    if (removedCards > 0) {
+      log.info("첫 패스키를 등록해 예전 카드를 지움 userId={}, cards={}", userId, removedCards);
+      mailCardsRemoved(userId, saved.getCreatedAt());
+    }
     return PasskeyResDTO.Item.of(saved);
   }
 
-  /** 삭제. 재확인은 controller가 먼저 한다. 마지막 하나도 지울 수 있다. */
+  private void mailCardsRemoved(Long userId, Instant registeredAt) {
+    try {
+      accountMailService.send(
+          userId,
+          new AccountMailService.Notice(
+              "새 패스키를 등록했습니다",
+              "등록한 패스키가 하나도 없는 상태에서 새로 등록해, 안전을 위해 예전 카드를 지우고 결제 권한을 폐기했습니다. 다시 결제하려면 카드를 새로 등록해"
+                  + " 주세요.",
+              List.of(
+                  new AccountMailService.Fact(
+                      "등록한 시각", PasskeyResetService.SEOUL_TIME.format(registeredAt))),
+              "직접 한 일이 아니라면 Google 계정의 비밀번호를 바꿔 주세요."));
+    } catch (GeneralException e) {
+      // 등록은 이미 끝났다. 카드가 지워진 것은 화면에서도 보인다.
+      log.warn("새 패스키 등록 메일을 보내지 못했다. userId={}", userId, e);
+    }
+  }
+
+  /** 삭제. 재확인은 controller가 먼저 한다. 마지막 하나도 지울 수 있다. 그때 남은 카드는 새 패스키를 등록할 때 없앤다. */
   public void delete(Long userId, Long passkeyId) {
     if (passkeyCredentialRepository.deleteByIdAndUserId(passkeyId, userId) == 0) {
       throw new GeneralException(PasskeyErrorCode.PASSKEY_NOT_FOUND);

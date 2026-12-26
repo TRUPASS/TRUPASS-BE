@@ -276,6 +276,105 @@ class PasskeyResetFlowTest {
     expectError(request(), 403, "PASSKEY403_1");
   }
 
+  // ---------------------------------------------------------------- 마지막 패스키를 지운 뒤 첫 등록
+
+  @Test
+  void 마지막_패스키를_지우고_새로_등록하면_예전_카드와_결제_권한을_없애고_메일로_알린다() throws Exception {
+    long cardId = registerCard("bln_last_ok");
+    long mandateId = registerMandate(cardId);
+    deleteEveryPasskey();
+    assertThat(paymentMethodService.activeCardIds(session.userId())).containsExactly(cardId);
+
+    // Google 계정만 있으면 누구나 여기까지 온다. 새 패스키로 예전 카드를 쓸 수 없어야 한다.
+    session = stepUp.verifiedLogin(sub);
+    stepUp.registerPasskey(session, new PasskeyTestAuthenticator(), null);
+
+    assertThat(passkeys()).isEqualTo(1);
+    assertThat(mandateStatus(mandateId)).isEqualTo("REVOKED");
+    assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+    verify(paymentClient).revokeBillingKey(any());
+    ArgumentCaptor<MailClientReqDTO.Mail> mail =
+        ArgumentCaptor.forClass(MailClientReqDTO.Mail.class);
+    verify(mailClient).send(mail.capture());
+    assertThat(mail.getValue().to()).isEqualTo(sub + "@example.com");
+    assertThat(mail.getValue().subject()).isEqualTo("[Trupass] 새 패스키를 등록했습니다");
+    assertThat(mail.getValue().text())
+        .contains("예전 카드를 지우고 결제 권한을 폐기했습니다", "2026년 12월 1일 09:00", "비밀번호를 바꿔 주세요");
+  }
+
+  @Test
+  void 결제사에서_예전_카드를_지우지_못하면_새_패스키를_만들지_않는다() throws Exception {
+    long cardId = registerCard("bln_last_pg");
+    deleteEveryPasskey();
+    session = stepUp.verifiedLogin(sub);
+    willThrow(new GeneralException(PaymentErrorCode.PG_UNAVAILABLE))
+        .given(paymentClient)
+        .revokeBillingKey(any());
+    PasskeyTestAuthenticator phone = new PasskeyTestAuthenticator();
+
+    String options =
+        stepUp.registrationOptions(session, null).andReturn().getResponse().getContentAsString();
+    expectError(stepUp.registrationVerify(session, phone.register(options)), 502, "PAYMENT502_1");
+    assertThat(passkeys()).isZero();
+    assertThat(paymentMethodService.activeCardIds(session.userId())).containsExactly(cardId);
+    verify(mailClient, never()).send(any());
+
+    reset(paymentClient);
+    stepUp.registerPasskey(session, phone, null);
+    assertThat(passkeys()).isEqualTo(1);
+    assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+  }
+
+  @Test
+  void 메일을_보내지_못해도_등록은_끝난다() throws Exception {
+    registerCard("bln_last_mail");
+    deleteEveryPasskey();
+    session = stepUp.verifiedLogin(sub);
+    given(mailClient.send(any()))
+        .willThrow(new GeneralException(DocumentErrorCode.MAIL_UNAVAILABLE));
+
+    stepUp.registerPasskey(session, new PasskeyTestAuthenticator(), null);
+
+    assertThat(passkeys()).isEqualTo(1);
+    assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+  }
+
+  @Test
+  void 카드가_없는_첫_등록과_재확인한_추가_등록은_카드를_건드리지_않는다() throws Exception {
+    // setUp에서 카드 없이 첫 패스키를 등록했다.
+    verify(paymentClient, never()).revokeBillingKey(any());
+    long cardId = registerCard("bln_second");
+    long mandateId = registerMandate(cardId);
+
+    stepUp.registerPasskey(
+        session,
+        new PasskeyTestAuthenticator(),
+        stepUp.tokenFor(session, StepUpAction.PASSKEY_REGISTER, null));
+
+    assertThat(passkeys()).isEqualTo(2);
+    assertThat(mandateStatus(mandateId)).isEqualTo("ACTIVE");
+    assertThat(paymentMethodService.activeCardIds(session.userId())).containsExactly(cardId);
+    verify(paymentClient, never()).revokeBillingKey(any());
+    verify(mailClient, never()).send(any());
+  }
+
+  private void deleteEveryPasskey() throws Exception {
+    for (Long passkeyId :
+        jdbc.queryForList(
+            "SELECT id FROM passkey_credentials WHERE user_id = ?", Long.class, session.userId())) {
+      mockMvc
+          .perform(
+              delete("/passkeys/" + passkeyId)
+                  .header("Authorization", session.bearer())
+                  .header(
+                      StepUpTestSupport.HEADER,
+                      stepUp.tokenFor(
+                          session, StepUpAction.PASSKEY_DELETE, String.valueOf(passkeyId))))
+          .andExpect(status().isOk());
+    }
+    assertThat(passkeys()).isZero();
+  }
+
   private ResultActions state() throws Exception {
     return mockMvc.perform(get("/passkeys/reset").header("Authorization", session.bearer()));
   }

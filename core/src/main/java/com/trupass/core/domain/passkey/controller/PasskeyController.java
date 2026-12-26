@@ -77,7 +77,9 @@ public class PasskeyController {
               + "돌려준다. 등록 시작에서 받은 challenge 는 한 번만 쓸 수 있다. 실패하면 등록 시작부터 다시 한다. challenge 가 없거나 "
               + "만료됐거나 다른 로그인 세션의 것이면 PASSKEY400_1, 검증에 실패하면(서명 · origin · 사용자 확인 없음 · 형식 오류 · 필드 누락) "
               + "PASSKEY400_2, 이미 등록한 패스키면 PASSKEY409_1, 10개를 넘으면 PASSKEY409_2 다. 본인 확인 저장소를 쓸 수 없으면 "
-              + "PASSKEY503_1, 서버에 패스키 설정이 없으면 PASSKEY503_2 다. 이 요청에는 X-Step-Up-Token 이 필요 없다.")
+              + "PASSKEY503_1, 서버에 패스키 설정이 없으면 PASSKEY503_2 다. 이 요청에는 X-Step-Up-Token 이 필요 없다. 패스키가 하나도 없는데 "
+              + "예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 카드와 결제 권한을 지운 뒤 등록하고 메일로 알린다. 결제사가 카드를 지우지 못하면 "
+              + "PAYMENT502_1 · PAYMENT504_1 이고 등록되지 않는다. 등록 시작부터 다시 한다.")
   public ApiResponse<PasskeyResDTO.Item> verifyRegistration(
       @LoginUserId Long userId, @Valid @RequestBody PasskeyReqDTO.RegistrationVerify request) {
     return ApiResponse.of(
@@ -90,7 +92,7 @@ public class PasskeyController {
       summary = "패스키 삭제",
       description =
           "패스키로 재확인(action PASSKEY_DELETE, targetId 는 passkeyId)해서 받은 X-Step-Up-Token 이 필요하다. 마지막 하나도 지울 수 "
-              + "있다. 지운 패스키로 받아 둔 재확인 토큰은 그때부터 쓸 수 없다. 삭제를 승인할 수 있는 패스키에는 제약이 있고(등록한 지 72시간이 안 된 "
+              + "있다. 그 뒤 새 패스키를 등록하면 그때 남아 있는 카드와 결제 권한은 지워진다. 지운 패스키로 받아 둔 재확인 토큰은 그때부터 쓸 수 없다. 삭제를 승인할 수 있는 패스키에는 제약이 있고(등록한 지 72시간이 안 된 "
               + "패스키로는 먼저 등록한 패스키를 지울 수 없다) 그 제약은 재확인 단계에서 PASSKEY403_5 로 걸린다. 헤더가 없으면 "
               + "PASSKEY403_2(패스키가 하나도 없으면 PASSKEY403_1), 토큰이 만료됐거나 이미 썼거나 다른 동작 · 대상의 것이면 "
               + "PASSKEY403_3, 없거나 남의 패스키면 PASSKEY404_1 이다. 본인 확인 저장소를 쓸 수 없으면 PASSKEY503_1, 서버에 패스키 "
