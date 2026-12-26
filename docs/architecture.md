@@ -145,7 +145,7 @@ payment/
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
 | `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 브라우저 푸시 |
-| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
+| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), `MailSheet`(메일 모양), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `ops` | `OpsAlerter`(확인이 필요한 일 알리기), `OpsIssueSource`(checkout · reconciliation · document와 `BackupOpsIssues`가 구현), `OpsAlertStore`, `OpsAlert`(V35), `BackupStatus`(V38), `OpsAlertClient` → `WebhookOpsAlertClient` / `DisabledOpsAlertClient` | 배포 실패 알림 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
@@ -667,6 +667,10 @@ ORDER BY d.found_at;
 - **문서:** 저장하지 않고 부를 때마다 주문의 복사본(`checkout_trips` · 항목 · 여행자)으로 만든다. 취소하기 전까지 내용이 같다. 취소한 여행은 영수증만 주고, 거기에 수수료와 환불 금액을 함께 적는다. 이름만 읽고 여권 정보는 복호화하지 않는다. 판매자가 항공권 번호를 주지 않아 "e-티켓"이라고 부르지 않는다.
 - **테스트 안내:** 지금은 판매자가 Mock이고 토스도 테스트 키만 받으므로, 문서와 메일에 실제 예약이 아니라고 적는다(`trupass.documents.test-notice`). 판매자와 결제가 모두 실제로 바뀐 뒤에만 끈다. 문서를 만들 때의 설정을 따르므로, 끄면 예전 테스트 주문의 문서에서도 안내가 사라진다. 끄기 전에 테스트 주문을 주문마다 구분하게 바꿔야 한다.
 - **글꼴:** 나눔고딕(OFL)을 앱에 넣고 쓴 글자만 PDF에 담는다. 글꼴에 없는 글자는 악센트를 떼고, 그래도 없으면 `?`로 적는다. 한자 · 태국어로만 된 주소는 읽을 수 없게 나올 수 있다.
+- **메일 모양:** 모든 메일(확정 · 취소 · 출발 전 안내 · 자동 결제 · 계정 보안)을 `MailSheet` 한 틀로 만든다. 적은 순서대로 글과 HTML이 함께 나와 둘의 내용이 어긋나지 않는다.
+  - 메일 앱이 `<style>` · 웹 글꼴 · flex를 지우는 곳이 많아 표와 인라인 스타일만 쓴다. 색은 프론트의 `tokens.css`와 같다.
+  - 머리 그림(`core/src/main/resources/mail/header.jpg`, 1200×336)은 주소로 부르지 않고 메일에 넣는다(`cid:`). 바깥 그림을 막는 앱에서도 보인다. 로고를 사진에 얹어 두어 어두운 화면에서 색이 뒤집히지 않는다.
+  - 자동 결제 안내는 3분 안에 정해야 하므로 금액과 멈추기 버튼을 일정보다 먼저 적는다.
 - **발송 대기열(`document_mails`, V26):** 주문을 `COMPLETED`로 닫는 트랜잭션에서 `CheckoutCompletedEvent`를 받아 한 줄을 함께 적는다. 서버가 바로 꺼져도 메일이 빠지지 않는다. 확정 메일은 주문마다 한 줄뿐이다(부분 unique index). 취소가 끝나면 `CheckoutCancelledEvent`로 취소 메일을 같은 방식으로 적는다. 확정 메일이 나가기 전에 취소했으면 확정 메일은 포기하고 취소 메일만 보낸다.
 - **출발 전 안내 메일:** 출발 일주일 전 · 하루 전에 항공 · 숙소 확정서를 붙여 보낸다(`REMIND_WEEK` · `REMIND_DAY`). 해외여행이고 입국일부터 6개월 안에 만료되는 여권이 있으면 확인하라고 적는다(누구인지는 쓰지 않는다). 문서함의 메일 상태와 다시 보내기는 안내 메일을 세지 않는다. 보내지 못한 채 출발일이 되면 포기한다.
 - **보내기:** `DocumentMailSender`가 10초마다 보낼 차례인 줄을 맡아(2분) 트랜잭션 밖에서 보내고 결과를 적는다. 맡은 시간이 지나면 다른 서버가 다시 맡고, 늦게 온 결과는 적지 않는다.
@@ -704,6 +708,8 @@ ORDER BY d.found_at;
 - 백업은 서버의 `db-backup` 컨테이너가 한다. 10분마다 상태를 `backup_status`(V38)에 적고, core는 읽기만 한다. 적힌 상태가 없으면(로컬) 알리지 않는다.
 - 도메인마다 `OpsIssueSource`로 열려 있는 일을 준다. `ops`는 다른 도메인을 모른다. 최근 몇 건만 보면 쌓인 일이 나머지를 가리므로, 번호 순으로 500건씩 끝까지 읽고 이미 알린 것을 뺀다. 메일은 알림에 쓰는 칸만 글자로 읽어, 이 버전이 모르는 종류가 적힌 행 하나가 나머지 알림을 막지 않는다.
 - 새로 생긴 일만 한 글로 묶어 보낸다. 보낸 다음에 `ops_alerts`(V35)에 적으므로, 보내지 못하면 다음 차례에 다시 보내고 드물게 두 번 갈 수 있다. 풀렸다가 다시 생긴 일은 다시 알린다.
+- 급한 것부터 한 글에 15건까지 적는다(`OpsIssue.Level`): 돈(멈춘 주문 · 끝나지 않는 주문 · 결제 차이) → 데이터(백업) → 메일. 돈 · 데이터 문제가 15건을 넘으면 적은 것만 알린 것으로 하고 나머지는 다음 차례에 이어 적는다. 메일만 넘치면 수만 적고("외 N건") 모두 알린 것으로 한다.
+- 한 도메인을 읽다 실패하면 앞에서 찾은 일까지만 알리고, 나머지는 다음 차례에 다시 찾는다.
 - 주문번호 · 오류 코드 · 금액만 보낸다. 이름 · 이메일 · 카드 정보는 넣지 않는다.
 - 웹훅 주소는 비밀이다. 호출 로그를 남기는 공통 HTTP 클라이언트를 쓰지 않고, 실패해도 상태 코드나 예외 종류만 남긴다.
 

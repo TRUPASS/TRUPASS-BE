@@ -3,10 +3,12 @@ package com.trupass.core.domain.document.client.ses;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.core.io.ClassPathResource;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sesv2.SesV2Client;
 
@@ -24,7 +26,7 @@ import software.amazon.awssdk.services.sesv2.SesV2Client;
 class SesMailClientLiveTest {
 
   @Test
-  void 첨부가_있는_한국어_메일을_보낸다() {
+  void 본문_그림과_첨부가_있는_한국어_메일을_보낸다() throws IOException {
     String region = System.getenv().getOrDefault("TRUPASS_SES_LIVE_REGION", "ap-northeast-2");
     try (var client =
         new SesMailClient(
@@ -36,7 +38,14 @@ class SesMailClientLiveTest {
                   System.getenv("TRUPASS_SES_LIVE_TO"),
                   "[Trupass] 메일 발송 확인",
                   "한국어 본문과 첨부 파일이 그대로 보이면 정상이다.",
-                  "<p>한국어 본문과 첨부 파일이 <b>그대로</b> 보이면 정상이다.</p>",
+                  "<p><img src=\"cid:header\" width=\"600\" alt=\"\"></p>"
+                      + "<p>로고 그림과 한국어 본문이 보이고, 첨부 파일이 하나면 정상이다.</p>",
+                  List.of(
+                      new MailClientReqDTO.InlineImage(
+                          "header",
+                          "header.jpg",
+                          "image/jpeg",
+                          new ClassPathResource("mail/header.jpg").getContentAsByteArray())),
                   List.of(
                       new MailClientReqDTO.Attachment(
                           "확인.txt",

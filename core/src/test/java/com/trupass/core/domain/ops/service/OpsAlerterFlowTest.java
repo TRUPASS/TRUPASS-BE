@@ -190,6 +190,26 @@ class OpsAlerterFlowTest {
   }
 
   @Test
+  void 메일이_많아도_주문과_결제_차이와_백업을_먼저_적는다() {
+    long review = trip("NEEDS_MANUAL_REVIEW", "CHECKOUT409_6", "2026-11-30T20:00:00Z");
+    long different = trip("COMPLETED", null, "2026-11-30T20:00:00Z");
+    difference(different, "2026-11-30T21:00:00Z");
+    backup(null, "2026-12-01T00:00:00Z");
+    mails(different);
+    autoPaymentMails(MANY);
+
+    alerter.alertNew();
+    alerter.alertNew();
+
+    assertThat(sent(1).lines().skip(1).limit(4))
+        .satisfiesExactly(
+            line -> assertThat(line).endsWith("-%04d (CHECKOUT409_6)".formatted(review)),
+            line -> assertThat(line).startsWith("• 결제사와 원장이 다름: 주문 " + different),
+            line -> assertThat(line).startsWith("• DB 백업이 하루 넘게 성공하지 못함"),
+            line -> assertThat(line).contains("메일을 보내지 못함"));
+  }
+
+  @Test
   void 한_번에_읽는_수보다_많아도_종류마다_빠짐없이_알린다() {
     copies(trip("NEEDS_MANUAL_REVIEW", "CHECKOUT409_6", "2026-11-30T20:00:00Z"));
     copies(trip("CANCELLING", null, "2026-11-30T20:00:00Z"));
@@ -200,8 +220,15 @@ class OpsAlerterFlowTest {
     autoPaymentMails(MANY);
 
     alerter.alertNew();
-    alerter.alertNew();
+    assertThat(sent(1)).startsWith("[Trupass] 확인이 필요한 일 " + 5 * MANY + "건\n");
 
+    // 돈 문제는 한 글에 적은 만큼만 알린 것으로 한다. 다 적을 때까지 이어진다.
+    int alerts = Math.ceilDiv(3 * MANY, OpsAlerter.LINES);
+    for (int i = 0; i < alerts; i++) {
+      alerter.alertNew();
+    }
+
+    verify(client, times(alerts)).send(anyString());
     assertThat(alerted())
         .isEqualTo(
             Map.of(
@@ -210,7 +237,6 @@ class OpsAlerterFlowTest {
                 "payment-difference", MANY,
                 "mail-failed", MANY,
                 "auto-payment-mail-failed", MANY));
-    assertThat(sent(1)).startsWith("[Trupass] 확인이 필요한 일 " + 5 * MANY + "건\n");
   }
 
   @Test

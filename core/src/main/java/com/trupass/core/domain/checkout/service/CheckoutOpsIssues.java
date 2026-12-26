@@ -4,6 +4,7 @@ import com.trupass.core.domain.checkout.entity.Checkout;
 import com.trupass.core.domain.checkout.entity.enums.CheckoutStatus;
 import com.trupass.core.domain.checkout.repository.CheckoutRepository;
 import com.trupass.core.domain.ops.service.OpsIssue;
+import com.trupass.core.domain.ops.service.OpsIssue.Level;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import java.time.Clock;
 import java.time.Duration;
@@ -39,6 +40,7 @@ class CheckoutOpsIssues implements OpsIssueSource {
                 Checkout::getId)
             .map(c ->
                 OpsIssue.of(
+                    Level.MONEY,
                     "checkout-review",
                     c.getId(),
                     c.getUpdatedAt(),
@@ -50,6 +52,7 @@ class CheckoutOpsIssues implements OpsIssueSource {
                 Checkout::getId)
             .map(c ->
                 OpsIssue.of(
+                    Level.MONEY,
                     "checkout-stuck",
                     c.getId(),
                     c.getUpdatedAt(),

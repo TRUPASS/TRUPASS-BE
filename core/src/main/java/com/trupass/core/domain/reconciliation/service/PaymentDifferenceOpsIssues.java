@@ -1,6 +1,7 @@
 package com.trupass.core.domain.reconciliation.service;
 
 import com.trupass.core.domain.ops.service.OpsIssue;
+import com.trupass.core.domain.ops.service.OpsIssue.Level;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
 import com.trupass.core.domain.reconciliation.entity.PaymentDifference;
 import com.trupass.core.domain.reconciliation.repository.PaymentDifferenceRepository;
@@ -24,6 +25,7 @@ class PaymentDifferenceOpsIssues implements OpsIssueSource {
             PaymentDifference::getCheckoutId)
         .map(d ->
             OpsIssue.of(
+                Level.MONEY,
                 "payment-difference",
                 d.getCheckoutId(),
                 d.getFoundAt(),

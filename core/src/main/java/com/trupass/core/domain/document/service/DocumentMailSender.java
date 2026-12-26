@@ -151,11 +151,8 @@ class DocumentMailSender {
             ? reminderMail.write(
                 detail, today, checkoutTripService.passportExpiring(detail.booked().trip()))
             : confirmationMail.write(detail);
-    return new MailClientReqDTO.Mail(
+    return text.to(
         to,
-        text.subject(),
-        text.plain(),
-        text.html(),
         DocumentService.available(detail.booked()).stream()
             .filter(type -> !reminder || type != DocumentType.RECEIPT)
             .map(type ->

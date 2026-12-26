@@ -6,6 +6,8 @@ import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.SdkBytes;
@@ -62,8 +64,25 @@ public class SesMailClient implements MailClient, AutoCloseable {
             c.simple(m ->
                 m.subject(utf8(mail.subject()))
                     .body(b -> b.text(utf8(mail.text())).html(utf8(mail.html())))
-                    .attachments(
-                        mail.attachments().stream().map(SesMailClient::attachment).toList())))
+                    .attachments(attachments(mail))))
+        .build();
+  }
+
+  private static List<Attachment> attachments(MailClientReqDTO.Mail mail) {
+    return Stream.concat(
+            mail.images().stream().map(SesMailClient::inline),
+            mail.attachments().stream().map(SesMailClient::attachment))
+        .toList();
+  }
+
+  private static Attachment inline(MailClientReqDTO.InlineImage image) {
+    return Attachment.builder()
+        .fileName(image.fileName())
+        .contentType(image.contentType())
+        .contentDisposition(AttachmentContentDisposition.INLINE)
+        .contentId(image.contentId())
+        .contentTransferEncoding(AttachmentContentTransferEncoding.BASE64)
+        .rawContent(SdkBytes.fromByteArray(image.content()))
         .build();
   }
 

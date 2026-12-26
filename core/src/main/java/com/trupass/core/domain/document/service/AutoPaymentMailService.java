@@ -1,14 +1,14 @@
 package com.trupass.core.domain.document.service;
 
 import com.trupass.core.domain.document.client.MailClient;
-import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
+import com.trupass.core.domain.document.service.MailSheet.Flight;
+import com.trupass.core.domain.document.service.MailSheet.Tone;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
-import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
@@ -113,91 +113,78 @@ public class AutoPaymentMailService {
         userService
             .findMailAddress(userId)
             .orElseThrow(() -> new GeneralException(UserErrorCode.WITHDRAWN_USER));
-    mailClient.send(
-        new MailClientReqDTO.Mail(to, text.subject(), text.plain(), text.html(), List.of()));
+    mailClient.send(text.to(to, List.of()));
   }
 
   MailText write(Notice notice) {
     SelectedTrip trip = notice.trip();
     SearchResDTO.CombinationFlight flight = trip.combination().flight();
     SearchResDTO.CombinationStay stay = trip.combination().stay();
-    List<String> lines = new ArrayList<>();
-    lines.add("이 메일을 보내고 3분 뒤 자동으로 결제합니다.");
-    lines.add("가는 편: " + leg(flight.airlineName(), trip.outbound()));
-    if (trip.inbound() != null) {
-      lines.add("오는 편: " + leg(flight.airlineName(), trip.inbound()));
+    MailSheet sheet =
+        new MailSheet(
+            Tone.INFO,
+            "AI 자동 결제",
+            title(trip) + " 조합을 3분 뒤 자동 결제합니다",
+            "이 메일을 보내고 3분 뒤 자동으로 결제합니다. 원하지 않으면 그 전에 멈춰 주세요.");
+    // 3분 안에 정해야 하므로 금액과 멈추기를 일정보다 먼저 적는다.
+    sheet.total("결제 금액", TripDocumentWriter.money(notice.amount(), notice.currency()));
+    if (notice.searchedAmount() != null) {
+      sheet.note(
+          "검색에서 본 금액은 "
+              + TripDocumentWriter.money(notice.searchedAmount(), notice.currency())
+              + "이었습니다. 판매자가 확정한 금액으로 결제합니다.");
     }
-    lines.add(
-        "숙소: "
-            + stay.hotelName()
-            + ", "
-            + TripDocumentWriter.date(trip.checkIn())
+    sheet.button("자동 결제 멈추기", appUrl + "/auto-payment/stop#token=" + notice.cancelToken());
+    sheet.note("로그인하지 않아도 됩니다. 열리는 화면에서 한 번 더 누르면 멈춥니다.");
+    sheet.flight(Flight.of("가는 편", flight.airlineName(), trip.outbound()));
+    if (trip.inbound() != null) {
+      sheet.flight(Flight.of("오는 편", flight.airlineName(), trip.inbound()));
+    }
+    sheet.row(
+        "숙소",
+        stay.hotelName(),
+        TripDocumentWriter.date(trip.checkIn())
             + " ~ "
             + TripDocumentWriter.date(trip.checkOut())
             + " ("
             + stay.nights()
             + "박)");
-    lines.add("인원: " + flight.passengerCount() + "명");
-    lines.add("결제 금액: " + TripDocumentWriter.money(notice.amount(), notice.currency()));
-    if (notice.searchedAmount() != null) {
-      lines.add(
-          "검색에서 본 금액은 "
-              + TripDocumentWriter.money(notice.searchedAmount(), notice.currency())
-              + "이었습니다. 판매자가 확정한 금액으로 결제합니다.");
-    }
-    lines.add("결제 카드: " + notice.cardCompany() + " (끝 4자리 " + notice.cardLast4() + ")");
-
-    return MailText.of(
-        title(trip) + " 조합을 3분 뒤 자동 결제합니다",
-        lines,
-        List.of(
-            "결제를 원하지 않으면 3분 안에 아래 링크에서 멈춰 주세요. 로그인하지 않아도 됩니다.",
-            "조합을 바꾸거나, 수정 요청을 보내거나, 직접 결제를 시작해도 자동 결제는 멈춥니다."),
-        List.of(
-            new MailText.Link(
-                "자동 결제 멈추기", appUrl + "/auto-payment/stop#token=" + notice.cancelToken()),
-            new MailText.Link("조합 보기", results(notice.searchId(), notice.versionNo()))),
-        testNotice);
+    sheet.row("인원", flight.passengerCount() + "명");
+    sheet.row("결제 카드", notice.cardCompany() + " ···· " + notice.cardLast4());
+    sheet.subButton("조합 보기", results(notice.searchId(), notice.versionNo()));
+    sheet.note("조합을 바꾸거나, 수정 요청을 보내거나, 직접 결제를 시작해도 자동 결제는 멈춥니다.");
+    return sheet.toText(testNotice);
   }
 
   MailText write(NotPaid notPaid) {
-    boolean underReview = notPaid.money() == Money.UNDER_REVIEW;
-    List<String> lines = new ArrayList<>();
-    if (notPaid.orderName() != null) {
-      lines.add("주문: " + notPaid.orderName());
-      lines.add("확정 금액: " + TripDocumentWriter.money(notPaid.amount(), notPaid.currency()));
-    }
-    lines.add("이유: " + notPaid.reason());
-    lines.add(
+    MailSheet sheet =
         switch (notPaid.money()) {
-          case NOT_CHARGED -> "카드에서 돈이 빠지지 않았습니다.";
-          case REFUNDED -> "결제한 금액은 모두 환불했습니다. 카드사에 따라 며칠 걸릴 수 있습니다.";
-          case UNDER_REVIEW -> "결제와 예약, 환불을 운영자가 확인하고 있습니다.";
-        });
-
-    if (underReview) {
-      return MailText.of(
-          "AI 자동 결제를 확인하고 있습니다",
-          lines,
-          List.of("확인이 끝날 때까지 같은 여행을 다시 결제하지 마세요."),
-          List.of(
-              new MailText.Link(
-                  "진행 상태 보기", appUrl + "/pay/processing?checkoutId=" + notPaid.checkoutId())),
-          testNotice);
+          case NOT_CHARGED -> notPaid(Tone.BAD, "결제하지 못함", "카드에서 돈이 빠지지 않았습니다.");
+          case REFUNDED -> notPaid(Tone.MUTED, "모두 환불", "결제한 금액은 모두 환불했습니다. 카드사에 따라 며칠 걸릴 수 있습니다.");
+          case UNDER_REVIEW ->
+              new MailSheet(
+                  Tone.WARNING, "확인 중", "AI 자동 결제를 확인하고 있습니다", "결제와 예약, 환불을 운영자가 확인하고 있습니다.");
+        };
+    sheet.row("이유", notPaid.reason());
+    if (notPaid.orderName() != null) {
+      sheet.row("주문", notPaid.orderName());
+      sheet.row("확정 금액", TripDocumentWriter.money(notPaid.amount(), notPaid.currency()));
     }
-    return MailText.of(
-        "AI 자동 결제를 하지 못했습니다",
-        lines,
-        List.of(
-            notPaid.hasCombination()
-                ? "자동으로 다시 결제하지 않습니다. 원하면 조합을 확인하고 직접 결제해 주세요."
-                : "자동으로 다시 결제하지 않습니다. 원하면 다시 검색해 주세요."),
-        List.of(
-            notPaid.hasCombination()
-                ? new MailText.Link(
-                    "조합 보고 직접 결제하기", results(notPaid.searchId(), notPaid.versionNo()))
-                : new MailText.Link("다시 검색하기", appUrl + "/search")),
-        testNotice);
+    if (notPaid.money() == Money.UNDER_REVIEW) {
+      sheet.warning("확인이 끝날 때까지 같은 여행을 다시 결제하지 마세요.");
+      sheet.button("진행 상태 보기", appUrl + "/pay/processing?checkoutId=" + notPaid.checkoutId());
+    } else if (notPaid.hasCombination()) {
+      sheet.button("조합 보고 직접 결제하기", results(notPaid.searchId(), notPaid.versionNo()));
+      sheet.note("자동으로 다시 결제하지 않습니다. 원하면 조합을 확인하고 직접 결제해 주세요.");
+    } else {
+      sheet.button("다시 검색하기", appUrl + "/search");
+      sheet.note("자동으로 다시 결제하지 않습니다. 원하면 다시 검색해 주세요.");
+    }
+    return sheet.toText(testNotice);
+  }
+
+  private static MailSheet notPaid(Tone tone, String badge, String lead) {
+    return new MailSheet(tone, badge, "AI 자동 결제를 하지 못했습니다", lead);
   }
 
   private String results(Long searchId, int versionNo) {
@@ -208,18 +195,5 @@ public class AutoPaymentMailService {
     String name = trip.destinationName();
     int nights = trip.combination().stay().nights();
     return (name == null ? "여행" : name + " 여행") + " " + nights + "박 " + (nights + 1) + "일";
-  }
-
-  private static String leg(String airlineName, SearchResDTO.FlightLeg leg) {
-    return airlineName
-        + (leg.flightNo() == null ? "" : " " + leg.flightNo())
-        + ", "
-        + TripDocumentWriter.dateTime(leg.departingAt())
-        + " "
-        + TripDocumentWriter.airport(leg.origin())
-        + " → "
-        + TripDocumentWriter.dateTime(leg.arrivingAt())
-        + " "
-        + TripDocumentWriter.airport(leg.destination());
   }
 }
