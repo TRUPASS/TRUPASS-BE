@@ -71,8 +71,9 @@ class _ClaudeCaller:
     _model: str
     _timeout: float
 
-    def _init_claude(self, effort: str) -> None:
+    def _init_claude(self, effort: str, server_fallback: bool = True) -> None:
         self._effort = effort
+        self._server_fallback = server_fallback
         self._claude: Any = None
 
     def _get_client(self) -> Any:
@@ -97,7 +98,7 @@ class _ClaudeCaller:
         }
         if self._effort:
             params['output_config'] = {'effort': self._effort}
-        if self._model.startswith(_SERVER_FALLBACK_MODELS):
+        if self._server_fallback and self._model.startswith(_SERVER_FALLBACK_MODELS):
             params['betas'] = [_SERVER_FALLBACK_BETA]
             params['fallbacks'] = 'default'
         try:
@@ -135,9 +136,10 @@ class ClaudeAnalyzer(_ClaudeCaller, GeminiAnalyzer):
 
 
 class ClaudeRecommender(_ClaudeCaller, GeminiRecommender):
-    def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
+    def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25,
+                 *, server_fallback: bool = True) -> None:
         super().__init__(api_key, model, cache, timeout)
-        self._init_claude(effort)
+        self._init_claude(effort, server_fallback)
 
     def _generate(self, user_text: str) -> tuple[Recommendation, int, int]:
         return self._call(RECOMMEND_INSTRUCTION, user_text, Recommendation, 16000)

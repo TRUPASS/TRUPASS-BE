@@ -62,3 +62,5 @@ core가 먼저 요청을 끊지 않도록 요청 하나에 LLM이 쓰는 전체 
 # agent에서 실행
 uv run --locked --python 3.14 pytest -q tests trupass-ai/tests
 ```
+
+추천 품질은 [평가 세트](trupass-ai/evals/README.md)로 잰다. 실제 LLM을 부르는 평가는 테스트와 CI에서 실행하지 않는다.

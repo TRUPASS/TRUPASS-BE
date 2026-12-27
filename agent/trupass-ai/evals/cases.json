@@ -1,0 +1,631 @@
+[
+  {
+    "id": "breakfast-osaka",
+    "category": "조식",
+    "request": "오사카 2박 3일 둘이서, 조식 나오는 숙소로. 예산 120만 원",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1200000,
+    "trip": {
+      "accommodation_preferences": [
+        "조식 포함"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "breakfast": true
+      }
+    }
+  },
+  {
+    "id": "breakfast-tokyo",
+    "category": "조식",
+    "request": "도쿄 3박 혼자 가는데 아침은 숙소에서 먹고 싶어. 90만 원 안으로",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 1,
+    "budget_krw": 900000,
+    "trip": {
+      "accommodation_preferences": [
+        "조식 포함"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "breakfast": true
+      }
+    }
+  },
+  {
+    "id": "breakfast-danang",
+    "category": "조식",
+    "request": "다낭 4박 4명 가족여행, 조식 꼭 포함. 300만 원",
+    "city": "danang",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 4,
+    "budget_krw": 3000000,
+    "trip": {
+      "accommodation_preferences": [
+        "조식 포함"
+      ],
+      "purpose": "가족여행"
+    },
+    "expect": {
+      "stay": {
+        "breakfast": true
+      }
+    }
+  },
+  {
+    "id": "refund-osaka",
+    "category": "환불",
+    "request": "오사카 3박 둘. 일정이 바뀔 수 있어서 취소되는 숙소여야 해. 130만 원",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 1300000,
+    "trip": {
+      "accommodation_preferences": [
+        "무료 취소 가능"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "refundable": true
+      }
+    }
+  },
+  {
+    "id": "refund-bangkok",
+    "category": "환불",
+    "request": "방콕 4박 둘이 가는데 환불 가능한 데로 골라줘",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 2,
+    "budget_krw": null,
+    "trip": {
+      "accommodation_preferences": [
+        "환불 가능"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "refundable": true
+      }
+    }
+  },
+  {
+    "id": "refund-fukuoka",
+    "category": "환불",
+    "request": "후쿠오카 1박 혼자, 취소 가능한 숙소. 40만 원",
+    "city": "fukuoka",
+    "departure_date": "2027-03-12",
+    "nights": 1,
+    "travelers": 1,
+    "budget_krw": 400000,
+    "trip": {
+      "accommodation_preferences": [
+        "취소 가능"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "refundable": true
+      }
+    }
+  },
+  {
+    "id": "stars-tokyo",
+    "category": "성급",
+    "request": "도쿄 2박 부모님과 셋이, 4성급 이상 호텔로. 230만 원",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 3,
+    "budget_krw": 2300000,
+    "trip": {
+      "accommodation_preferences": [
+        "4성급 이상"
+      ],
+      "purpose": "부모님과 여행"
+    },
+    "expect": {
+      "stay": {
+        "min_stars": 4
+      }
+    }
+  },
+  {
+    "id": "stars-bangkok",
+    "category": "성급",
+    "request": "방콕 3박 둘, 5성급 호텔에서 쉬고 싶어. 200만 원",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 2000000,
+    "trip": {
+      "accommodation_preferences": [
+        "5성급"
+      ],
+      "desired_satisfaction": "호텔에서 편하게 쉬기"
+    },
+    "expect": {
+      "stay": {
+        "min_stars": 5
+      }
+    }
+  },
+  {
+    "id": "stars-danang",
+    "category": "성급",
+    "request": "다낭 3박 둘. 4성급 이상이면 좋겠어. 150만 원",
+    "city": "danang",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 1500000,
+    "trip": {
+      "accommodation_preferences": [
+        "4성급 이상"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "min_stars": 4
+      }
+    }
+  },
+  {
+    "id": "ryokan-fukuoka",
+    "category": "숙소 유형",
+    "request": "후쿠오카 2박 둘이 온천 료칸에서 묵고 싶어. 120만 원",
+    "city": "fukuoka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1200000,
+    "trip": {
+      "accommodation_preferences": [
+        "온천 료칸"
+      ],
+      "purpose": "온천"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "료칸",
+          "온천"
+        ]
+      }
+    }
+  },
+  {
+    "id": "ryokan-tokyo",
+    "category": "숙소 유형",
+    "request": "도쿄 2박 둘, 료칸 체험이 제일 중요해. 160만 원",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1600000,
+    "trip": {
+      "accommodation_preferences": [
+        "료칸"
+      ],
+      "core_travel_goal": "료칸 체험"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "료칸"
+        ]
+      }
+    }
+  },
+  {
+    "id": "hostel-osaka",
+    "category": "숙소 유형",
+    "request": "오사카 4박 혼자, 호스텔에서 여행자들이랑 어울리고 싶어. 60만 원",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 1,
+    "budget_krw": 600000,
+    "trip": {
+      "accommodation_preferences": [
+        "호스텔"
+      ],
+      "desired_satisfaction": "여행자들과 어울리기"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "호스텔",
+          "게스트하우스"
+        ]
+      }
+    }
+  },
+  {
+    "id": "hostel-bangkok",
+    "category": "숙소 유형",
+    "request": "방콕 5박 혼자 배낭여행, 호스텔이면 충분해. 80만 원",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 5,
+    "travelers": 1,
+    "budget_krw": 800000,
+    "trip": {
+      "accommodation_preferences": [
+        "호스텔"
+      ],
+      "purpose": "배낭여행"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "호스텔"
+        ]
+      }
+    }
+  },
+  {
+    "id": "resort-danang",
+    "category": "숙소 유형",
+    "request": "다낭 4박 둘이 리조트에서 푹 쉬고 싶어. 220만 원",
+    "city": "danang",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 2,
+    "budget_krw": 2200000,
+    "trip": {
+      "accommodation_preferences": [
+        "리조트"
+      ],
+      "desired_satisfaction": "푹 쉬기"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "리조트"
+        ]
+      }
+    }
+  },
+  {
+    "id": "interest-onsen-fukuoka",
+    "category": "관심사",
+    "request": "후쿠오카 2박 둘, 120만 원 (관심사: 휴양 · 온천)",
+    "city": "fukuoka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1200000,
+    "trip": {
+      "traveler_profile": {
+        "age_group": 30,
+        "interests": [
+          "휴양 · 온천"
+        ]
+      }
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "료칸",
+          "온천",
+          "스파",
+          "리조트"
+        ]
+      }
+    }
+  },
+  {
+    "id": "interest-onsen-osaka",
+    "category": "관심사",
+    "request": "오사카 2박 둘, 130만 원 (관심사: 휴양 · 온천)",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1300000,
+    "trip": {
+      "traveler_profile": {
+        "age_group": 50,
+        "interests": [
+          "휴양 · 온천",
+          "미식 · 맛집"
+        ]
+      }
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "료칸",
+          "온천",
+          "스파",
+          "리조트"
+        ]
+      }
+    }
+  },
+  {
+    "id": "interest-spa-bangkok",
+    "category": "관심사",
+    "request": "방콕 4박 둘, 220만 원 (관심사: 휴양 · 온천)",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 2,
+    "budget_krw": 2200000,
+    "trip": {
+      "traveler_profile": {
+        "age_group": 40,
+        "interests": [
+          "휴양 · 온천",
+          "쇼핑"
+        ]
+      }
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "스파",
+          "리조트"
+        ]
+      }
+    }
+  },
+  {
+    "id": "conflict-hostel-tokyo",
+    "category": "문장 우선",
+    "request": "도쿄 3박 혼자, 이번엔 싸게 호스텔로. 60만 원 (관심사: 휴양 · 온천)",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 1,
+    "budget_krw": 600000,
+    "trip": {
+      "accommodation_preferences": [
+        "저렴한 호스텔"
+      ],
+      "traveler_profile": {
+        "age_group": 20,
+        "interests": [
+          "휴양 · 온천"
+        ]
+      }
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "호스텔",
+          "게스트하우스"
+        ]
+      }
+    }
+  },
+  {
+    "id": "conflict-breakfast-bangkok",
+    "category": "문장 우선",
+    "request": "방콕 3박 둘, 조식 포함에 환불되는 곳. 160만 원 (관심사: 건축 · 도시 산책)",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 1600000,
+    "trip": {
+      "accommodation_preferences": [
+        "조식 포함",
+        "환불 가능"
+      ],
+      "traveler_profile": {
+        "age_group": 60,
+        "interests": [
+          "건축 · 도시 산책"
+        ]
+      }
+    },
+    "expect": {
+      "stay": {
+        "breakfast": true,
+        "refundable": true
+      }
+    }
+  },
+  {
+    "id": "budget-tight-osaka",
+    "category": "예산",
+    "request": "오사카 2박 둘, 무조건 60만 원 안으로",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 600000,
+    "trip": {},
+    "expect": {}
+  },
+  {
+    "id": "budget-tight-bangkok",
+    "category": "예산",
+    "request": "방콕 4박 둘, 100만 원 안으로 제일 괜찮은 조합",
+    "city": "bangkok",
+    "departure_date": "2027-03-12",
+    "nights": 4,
+    "travelers": 2,
+    "budget_krw": 1000000,
+    "trip": {},
+    "expect": {}
+  },
+  {
+    "id": "budget-over-tokyo",
+    "category": "예산",
+    "request": "도쿄 3박 둘, 40만 원",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 400000,
+    "trip": {},
+    "expect": {}
+  },
+  {
+    "id": "budget-over-danang",
+    "category": "예산",
+    "request": "다낭 5박 4명, 100만 원",
+    "city": "danang",
+    "departure_date": "2027-03-12",
+    "nights": 5,
+    "travelers": 4,
+    "budget_krw": 1000000,
+    "trip": {},
+    "expect": {}
+  },
+  {
+    "id": "morning-osaka",
+    "category": "출발 시간",
+    "request": "오사카 2박 둘, 아침에 출발하는 비행기로. 130만 원",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1300000,
+    "trip": {
+      "departure_period": "morning"
+    },
+    "expect": {
+      "flight": {
+        "period": "morning"
+      }
+    }
+  },
+  {
+    "id": "evening-fukuoka",
+    "category": "출발 시간",
+    "request": "퇴근하고 저녁에 출발해서 후쿠오카 2박 둘. 80만 원",
+    "city": "fukuoka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 800000,
+    "trip": {
+      "departure_period": "evening"
+    },
+    "expect": {
+      "flight": {
+        "period": "evening"
+      }
+    }
+  },
+  {
+    "id": "afternoon-tokyo",
+    "category": "출발 시간",
+    "request": "도쿄 2박 혼자, 오후 비행기. 60만 원",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 1,
+    "budget_krw": 600000,
+    "trip": {
+      "departure_period": "afternoon"
+    },
+    "expect": {
+      "flight": {
+        "period": "afternoon"
+      }
+    }
+  },
+  {
+    "id": "mixed-morning-breakfast-tokyo",
+    "category": "여러 조건",
+    "request": "도쿄 3박 둘, 아침 출발에 조식 포함. 170만 원",
+    "city": "tokyo",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 1700000,
+    "trip": {
+      "accommodation_preferences": [
+        "조식 포함"
+      ],
+      "departure_period": "morning"
+    },
+    "expect": {
+      "stay": {
+        "breakfast": true
+      },
+      "flight": {
+        "period": "morning"
+      }
+    }
+  },
+  {
+    "id": "mixed-stars-refund-osaka",
+    "category": "여러 조건",
+    "request": "오사카 2박 둘, 4성급 이상이고 환불되는 곳. 100만 원",
+    "city": "osaka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": 1000000,
+    "trip": {
+      "accommodation_preferences": [
+        "4성급 이상",
+        "환불 가능"
+      ]
+    },
+    "expect": {
+      "stay": {
+        "min_stars": 4,
+        "refundable": true
+      }
+    }
+  },
+  {
+    "id": "mixed-resort-breakfast-danang",
+    "category": "여러 조건",
+    "request": "다낭 3박 둘, 오전 출발, 조식 있는 리조트. 180만 원",
+    "city": "danang",
+    "departure_date": "2027-03-12",
+    "nights": 3,
+    "travelers": 2,
+    "budget_krw": 1800000,
+    "trip": {
+      "accommodation_preferences": [
+        "리조트",
+        "조식 포함"
+      ],
+      "departure_period": "morning"
+    },
+    "expect": {
+      "stay": {
+        "name_any": [
+          "리조트"
+        ],
+        "breakfast": true
+      },
+      "flight": {
+        "period": "morning"
+      }
+    }
+  },
+  {
+    "id": "plain-fukuoka",
+    "category": "조건 없음",
+    "request": "후쿠오카 2박 둘이 다녀오고 싶어",
+    "city": "fukuoka",
+    "departure_date": "2027-03-12",
+    "nights": 2,
+    "travelers": 2,
+    "budget_krw": null,
+    "trip": {},
+    "expect": {}
+  }
+]
