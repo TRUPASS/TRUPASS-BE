@@ -5,7 +5,9 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout
 from app.domain.models import TripInput, TripRequirements
+from app.services.gemini_http import http_options
 
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / 'prompts' / 'extract_trip_requirements.md'
@@ -13,10 +15,11 @@ SYSTEM_INSTRUCTION = PROMPT_PATH.read_text(encoding='utf-8')
 
 
 class GeminiAnalyzer:
-    def __init__(self, api_key: str, model: str, cache: TTLCache):
+    def __init__(self, api_key: str, model: str, cache: TTLCache, timeout: float = 25):
         self._key = api_key
         self._model = model
         self._cache = cache
+        self._timeout = timeout
         self._client = None
 
     def _get_client(self):
@@ -49,6 +52,7 @@ class GeminiAnalyzer:
             model=self._model,
             contents=user_text,
             config=types.GenerateContentConfig(
+                http_options=http_options(call_timeout(self._timeout)),
                 system_instruction=SYSTEM_INSTRUCTION,
                 response_mime_type='application/json',
                 response_schema=TripRequirements,

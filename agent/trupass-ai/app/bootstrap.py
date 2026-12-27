@@ -41,7 +41,7 @@ def _entries(settings: Settings, gemini_type: type, claude_type: type, cache: TT
                     instance = claude_type(key, model, cache, effort=settings.anthropic_effort,
                                            timeout=timeout)
                 else:
-                    instance = gemini_type(key, model, cache)
+                    instance = gemini_type(key, model, cache, timeout)
                 entries.append((f'{provider}:{model}#{index}', instance))
     return entries
 
@@ -67,13 +67,15 @@ def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAn
     analyze_cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_entries)
     analyzers = _entries(settings, analyzer_type, ClaudeAnalyzer, analyze_cache, total)
     app.state.analyzer = _chain(settings, analyzers, FallbackAnalyzer,
-                                analyzer_type(settings.gemini_api_key, settings.gemini_model, analyze_cache),
+                                analyzer_type(settings.gemini_api_key, settings.gemini_model, analyze_cache,
+                                              total),
                                 total, attempt)
 
     recommend_cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_entries)
     recommenders = _entries(settings, recommender_type, ClaudeRecommender, recommend_cache, total)
     app.state.recommender = _chain(settings, recommenders, FallbackRecommender,
-                                   recommender_type(settings.gemini_api_key, settings.gemini_model, recommend_cache),
+                                   recommender_type(settings.gemini_api_key, settings.gemini_model, recommend_cache,
+                                                    total),
                                    total, attempt)
 
     # 장소 선정도 조건 추출·조합 추천과 같은 LLM 순서(LLM_PROVIDERS)와 폴백을 쓴다.
@@ -81,7 +83,8 @@ def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAn
     place_cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_entries)
     selectors = _entries(settings, place_selector_type, ClaudePlaceSelector, place_cache, place_total)
     app.state.place_selector = _chain(settings, selectors, FallbackPlaceSelector,
-                                      place_selector_type(settings.gemini_api_key, settings.gemini_model, place_cache),
+                                      place_selector_type(settings.gemini_api_key, settings.gemini_model, place_cache,
+                                                          place_total),
                                       place_total, place_attempt)
 
     logger.info('LLM order: %s', ', '.join(label for label, _ in analyzers) or 'gemini (no key)')

@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout
 from app.domain.places import PlacePick, PlaceSelection, PlaceSelectRequest
 from app.services.claude import _ClaudeCaller
 from app.services.fallback import _FallbackChain
+from app.services.gemini_http import http_options
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / 'prompts' / 'select_places.md'
 SYSTEM_INSTRUCTION = PROMPT_PATH.read_text(encoding='utf-8')
@@ -31,10 +33,11 @@ def _clip(text: str | None, limit: int) -> str:
 
 
 class GeminiPlaceSelector:
-    def __init__(self, api_key: str, model: str, cache: TTLCache):
+    def __init__(self, api_key: str, model: str, cache: TTLCache, timeout: float = 25):
         self._key = api_key
         self._model = model
         self._cache = cache
+        self._timeout = timeout
         self._client = None
 
     def _get_client(self):
@@ -108,6 +111,7 @@ class GeminiPlaceSelector:
             model=self._model,
             contents=user_text,
             config=types.GenerateContentConfig(
+                http_options=http_options(call_timeout(self._timeout)),
                 system_instruction=SYSTEM_INSTRUCTION,
                 response_mime_type='application/json',
                 response_schema=PlaceSelection,
@@ -129,8 +133,8 @@ class GeminiPlaceSelector:
 
 class ClaudePlaceSelector(_ClaudeCaller, GeminiPlaceSelector):
     def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
-        super().__init__(api_key, model, cache)
-        self._init_claude(effort, timeout)
+        super().__init__(api_key, model, cache, timeout)
+        self._init_claude(effort)
 
     def _generate(self, user_text: str) -> tuple[PlaceSelection, int, int]:
         return self._call(SYSTEM_INSTRUCTION, user_text, PlaceSelection, 8192)

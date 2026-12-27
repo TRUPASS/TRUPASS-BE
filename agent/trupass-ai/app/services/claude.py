@@ -61,10 +61,10 @@ class _ClaudeCaller:
 
     _key: str
     _model: str
+    _timeout: float
 
-    def _init_claude(self, effort: str, timeout: float) -> None:
+    def _init_claude(self, effort: str) -> None:
         self._effort = effort
-        self._timeout = timeout
         self._claude: Any = None
 
     def _get_client(self) -> Any:
@@ -117,8 +117,8 @@ class _ClaudeCaller:
 
 class ClaudeAnalyzer(_ClaudeCaller, GeminiAnalyzer):
     def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
-        super().__init__(api_key, model, cache)
-        self._init_claude(effort, timeout)
+        super().__init__(api_key, model, cache, timeout)
+        self._init_claude(effort)
 
     def _extract(self, user_text: str) -> tuple[TripRequirements, int, int]:
         # 생각(thinking) 토큰도 max_tokens에 들어가므로 출력 크기보다 넉넉하게 잡는다.
@@ -127,8 +127,8 @@ class ClaudeAnalyzer(_ClaudeCaller, GeminiAnalyzer):
 
 class ClaudeRecommender(_ClaudeCaller, GeminiRecommender):
     def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
-        super().__init__(api_key, model, cache)
-        self._init_claude(effort, timeout)
+        super().__init__(api_key, model, cache, timeout)
+        self._init_claude(effort)
 
     def _generate(self, user_text: str) -> tuple[Recommendation, int, int]:
         return self._call(RECOMMEND_INSTRUCTION, user_text, Recommendation, 16000)

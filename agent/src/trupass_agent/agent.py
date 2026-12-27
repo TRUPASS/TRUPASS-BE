@@ -2,8 +2,10 @@
 
 import asyncio
 
+from app.core.call_timeout import call_timeout
 from app.domain.models import TripRequirements
 from app.services.analyzer import SYSTEM_INSTRUCTION, GeminiAnalyzer
+from app.services.gemini_http import http_options
 from google.adk.agents import LlmAgent
 from google.adk.models.google_llm import Gemini
 from google.adk.runners import Runner
@@ -16,7 +18,7 @@ from trupass_agent.config import Settings
 AGENT_NAME = "trupass_planner"
 
 
-def build_root_agent(settings: Settings) -> LlmAgent:
+def build_root_agent(settings: Settings, timeout: float = 25) -> LlmAgent:
     if not settings.gemini_model:
         raise ValueError("GEMINI_MODEL 환경 변수가 비어 있다")
     key = settings.google_api_key
@@ -28,18 +30,29 @@ def build_root_agent(settings: Settings) -> LlmAgent:
         description="여행 요청에서 검색에 필요한 조건을 추출한다.",
         instruction=SYSTEM_INSTRUCTION,
         output_schema=TripRequirements,
-        generate_content_config=types.GenerateContentConfig(temperature=0, max_output_tokens=600),
+        generate_content_config=types.GenerateContentConfig(
+            temperature=0, max_output_tokens=600, http_options=http_options(timeout)
+        ),
     )
 
 
 class AdkTripAnalyzer(GeminiAnalyzer):
     def _extract(self, user_text: str) -> tuple[TripRequirements, int | None, int | None]:
         # FastAPI는 동기 추출 엔드포인트를 작업 스레드에서 실행한다.
-        return asyncio.run(self._run_agent(user_text))
+        return asyncio.run(self._run_within_limit(user_text))
 
-    async def _run_agent(self, user_text: str) -> tuple[TripRequirements, int | None, int | None]:
+    async def _run_within_limit(self, user_text: str) -> tuple[TripRequirements, int | None, int | None]:
+        limit = call_timeout(self._timeout)
+        try:
+            async with asyncio.timeout(limit):
+                return await self._run_agent(user_text, limit)
+        except TimeoutError as exc:
+            # 폴백 체인과 라우트가 아는 오류로 바꾼다. TimeoutError는 그대로 두면 500이 된다.
+            raise RuntimeError("ADK 여행 조건 추출이 제한 시간을 넘었습니다.") from exc
+
+    async def _run_agent(self, user_text: str, limit: float) -> tuple[TripRequirements, int | None, int | None]:
         settings = Settings(gemini_model=self._model, google_api_key=SecretStr(self._key))
-        agent = build_root_agent(settings)
+        agent = build_root_agent(settings, limit)
         message = types.Content(role="user", parts=[types.Part(text=user_text)])
         # 각 요청은 자체 세션을 갖는다. 요청 간 재사용은 상위 추출기의 TTL 캐시가 담당한다.
         async with Runner(
