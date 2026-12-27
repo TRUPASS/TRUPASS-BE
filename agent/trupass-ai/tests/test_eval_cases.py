@@ -27,6 +27,14 @@ def test_wide_candidates_can_satisfy_every_wish(case):
     assert reachable(case, build_request(case, 'wide')) is not False
 
 
+@pytest.mark.parametrize('case', CASES, ids=IDS)
+def test_every_flight_has_the_same_stay_dates(case):
+    # 숙소 요금은 nights박으로 계산하므로 모든 항공이 출발일에 도착하고 귀국일에 떠나야 한다.
+    request = build_request(case, 'wide')
+    dates = {(f.outbound.arriving_at[:10], f.inbound.departing_at[:10]) for f in request.flights}
+    assert dates == {(request.trip.departure_date.isoformat(), request.trip.return_date.isoformat())}
+
+
 def test_narrow_stays_follow_the_core_rule():
     # 예산 안에서 평점 1·2위와 남은 곳 중 가장 싼 곳
     case = next(case for case in CASES if case['id'] == 'mixed-morning-breakfast-tokyo')
