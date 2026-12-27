@@ -49,7 +49,7 @@ class ResultSearcherTest {
         };
 
     new ResultSearcher(flights, stays, new ResultRanker(usd1400()), clock)
-        .search(criteria(), new HashMap<>(), n -> {});
+        .search(criteria(), StayTaste.NONE, new HashMap<>(), n -> {});
 
     SearchClientReqDTO.Flight baseFlight =
         new SearchClientReqDTO.Flight(

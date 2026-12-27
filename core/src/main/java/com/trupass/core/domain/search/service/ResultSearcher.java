@@ -76,13 +76,17 @@ public class ResultSearcher {
   public record SearchedResults(RankedResults ranked, int flightOfferCount, int stayOfferCount) {}
 
   /**
+   * @param taste 숙소 취향. AI에게 넘길 취향 숙소를 고르는 데 쓴다.
    * @param onFlightsDone 항공 검색(넓힌 날짜 포함)이 끝나면 받아 온 운임 수로 부른다. 진행 단계를 FLIGHT → STAY로 넘기는 데 쓴다. 예외를
    *     던지면(예: 사용자가 취소함) 숙소 검색을 취소하고 그 예외를 그대로 던진다.
    * @throws GeneralException 맞는 항공이 없으면 {@code NO_FLIGHT_FOUND}, 어느 항공 일정에도 숙소가 없으면 {@code
    *     NO_STAY_FOUND}.
    */
   SearchedResults search(
-      SearchCriteria criteria, Map<String, Long> timings, IntConsumer onFlightsDone) {
+      SearchCriteria criteria,
+      StayTaste taste,
+      Map<String, Long> timings,
+      IntConsumer onFlightsDone) {
     StayDates requested = new StayDates(criteria.departureDate(), criteria.returnDate());
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       Future<Timed<List<StayOffer>>> baseStays =
@@ -120,7 +124,7 @@ public class ResultSearcher {
       staysByDates.put(requested, base.value());
       searchMissingStays(criteria, picks, staysByDates, executor, timings);
 
-      RankedResults ranked = ranker.assemble(picks, staysByDates, criteria);
+      RankedResults ranked = ranker.assemble(picks, staysByDates, criteria, taste);
       if (ranked.flights().isEmpty()) {
         throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
       }

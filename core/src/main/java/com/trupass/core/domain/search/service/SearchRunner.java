@@ -11,6 +11,7 @@ import com.trupass.core.domain.search.service.ResultSearcher.SearchedResults;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
+import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
@@ -143,24 +144,29 @@ public class SearchRunner implements DisposableBean {
     SearchCriteria criteria = resolver.resolve(plan.requirements(), null, today);
     proceed(writer.saveCriteria(versionId, criteria));
 
+    // 회원 성향(연령대 · 관심사)은 문장 조건을 보조하는 근거로만 쓴다. 숙소 후보를 고를 때와 AI 추천에 함께 쓴다.
+    UserResDTO.TravelPreference preference = travelPreference(version.getUserId());
+
     // 2. 항공·숙소 검색 → 항공 1–3순위, 항공 일정마다 숙소 1–3순위. 항공이 끝나면 진행 단계를 STAY로 넘긴다.
     SearchedResults searched =
         resultSearcher.search(
-            criteria, timings, flightCount -> proceed(writer.flightsDone(versionId, flightCount)));
+            criteria,
+            StayTaste.of(criteria, preference == null ? null : preference.interests()),
+            timings,
+            flightCount -> proceed(writer.flightsDone(versionId, flightCount)));
     Instant priceCheckedAt = clock.instant();
     proceed(writer.staysDone(versionId, searched.stayOfferCount()));
     RankedResults ranked = searched.ranked();
 
     // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
-    // 회원 성향(연령대 · 관심사)은 문장 조건을 보조하는 근거로 함께 넘긴다.
-    AiPicks picks = aiPicks(version, criteria, ranked.forAgent());
+    AiPicks picks = aiPicks(version, criteria, ranked.forAgent(), preference);
 
     // 4. 저장하고 끝낸다.
     proceed(
         writer.complete(
             versionId, criteria, ranked, picks.options(), picks.summary(), priceCheckedAt));
     log.info(
-        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} widened={}d options={} timings={}",
+        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} taste={} widened={}d options={} timings={}",
         versionId,
         criteria.origin().code(),
         criteria.destination().code(),
@@ -171,18 +177,23 @@ public class SearchRunner implements DisposableBean {
         searched.flightOfferCount(),
         ranked.distinctStays().size(),
         searched.stayOfferCount(),
+        ranked.tasteStays().size(),
         ranked.widenedDays(),
         picks.options().size(),
         timings);
   }
 
   /** AI 조합 추천. 결과 순위와 기본 조합은 규칙으로 정하므로, 추천이 실패하거나 쓸 조합이 없으면 빈 추천으로 두고 검색은 끝까지 진행한다. */
-  private AiPicks aiPicks(SearchVersion version, SearchCriteria criteria, Candidates candidates) {
+  private AiPicks aiPicks(
+      SearchVersion version,
+      SearchCriteria criteria,
+      Candidates candidates,
+      UserResDTO.TravelPreference preference) {
     try {
       AgentClientResDTO.Recommend recommendation =
           agentClient.recommend(
               recommendationService.toRecommendRequest(
-                  criteria, candidates, travelerProfile(version.getUserId())));
+                  criteria, candidates, TripRecommendationService.toTravelerProfile(preference)));
       List<SearchResDTO.Option> options =
           recommendationService.toOptions(recommendation, candidates, criteria);
       if (!options.isEmpty()) {
@@ -241,11 +252,14 @@ public class SearchRunner implements DisposableBean {
   }
 
   /** 추천에 실을 회원 성향. 회원 정보 입력 전이면 {@code null}이다. 검색 도중 탈퇴했거나 읽지 못하면 성향 없이 추천한다(검색을 실패시키지 않는다). */
-  private AgentClientReqDTO.TravelerProfile travelerProfile(Long userId) {
+  private UserResDTO.TravelPreference travelPreference(Long userId) {
     try {
-      return TripRecommendationService.toTravelerProfile(userService.getTravelPreference(userId));
+      return userService.getTravelPreference(userId);
     } catch (GeneralException e) {
       log.info("search traveler profile skipped: code={}", e.getErrorCode().getCode());
+      return null;
+    } catch (RuntimeException e) {
+      log.warn("search traveler profile failed unexpectedly", e);
       return null;
     }
   }
