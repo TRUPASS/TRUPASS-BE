@@ -172,3 +172,8 @@ def test_prompt_documents_output_fields_and_forbids_amounts():
         assert f'| {field} |' in SYSTEM_INSTRUCTION
     assert '금액 숫자' in SYSTEM_INSTRUCTION
     assert 'max_options' in SYSTEM_INSTRUCTION
+
+
+def test_prompt_limits_cheapest_claims_and_puts_price_first_over_budget():
+    assert '`price_krw`가 가장 낮은 항공과 가장 낮은 숙소' in SYSTEM_INSTRUCTION
+    assert '사실일 때만 쓴다' in SYSTEM_INSTRUCTION
