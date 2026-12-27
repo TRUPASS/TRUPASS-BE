@@ -29,7 +29,7 @@ _OVER_BUDGET = re.compile(
 _SCORE = re.compile(r'(?<![\d.])(\d{1,2}(?:\.\d+)?)\s*점(?!\s*(?:만점|중|대|이상))')
 _NEGATED = r'(?!\s*(?:은|는|이|가|하지|되지)?\s*(?:아니|아님|아닌|아닙|않|안\s|없|불가))'
 _DIRECT = re.compile(r'(?:직항|논스톱)' + _NEGATED)
-_BREAKFAST = re.compile(r'조식(?:이|도|을)?\s*포함' + _NEGATED)
+_BREAKFAST = re.compile(r'(?:조식|아침\s*식사)(?:이|가|은|는|도|을|를)?\s*(?:포함|제공)' + _NEGATED)
 _REFUND = re.compile(r'(?:무료\s*취소|(?:환불|취소)(?:이|도|가)?\s*가능)' + _NEGATED)
 
 
