@@ -90,6 +90,9 @@ def test_direct_flight_claim_is_checked():
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항이라 편합니다.'))['facts'] is False
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항은 아니지만 쌉니다.'))['facts'] is True
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항 아님.'))['facts'] is True
+    assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='논스톱입니다.'))['facts'] is False
+    for reason in ('논스톱이 아닙니다.', '직항이 아닙니다.'):
+        assert scored('plain-fukuoka', answer((stopping, 'S1'), reason=reason))['facts'] is True
 
 
 @pytest.mark.parametrize(('text', 'ok'), [
