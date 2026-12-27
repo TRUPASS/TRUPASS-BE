@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ METRICS = {
 }
 # (떠나는 날, 돌아오는 날)을 옮기는 날수. core의 BudgetAlternativeFinder와 같다.
 SHIFTS = {'DEPART_EARLIER': (-1, -1), 'DEPART_LATER': (1, 1), 'ONE_NIGHT_LESS': (0, -1)}
+PARALLEL_CALLS = 4
 Case = dict[str, Any]
 
 
@@ -75,29 +77,32 @@ def make_chooser(provider: str, model: str | None, settings: Settings) -> tuple[
     return name, build
 
 
+def run_case(case: Case, build: Callable[[], Any]) -> dict[str, Any]:
+    request, chosen, error, tokens, calls = build_request(case), None, None, [None, None], 0
+    while True:
+        started, retry = time.monotonic(), False
+        calls += 1
+        try:
+            chosen, _, *tokens = build().choose(request)
+            error = None
+        except FALLBACK_ERRORS as exc:
+            error = type(exc).__name__
+            retry = isinstance(exc, APIError) and exc.code in RETRY_CODES and calls <= MAX_RETRIES
+        seconds = round(time.monotonic() - started, 2)
+        if not retry:
+            break
+        time.sleep(RETRY_WAIT_SECONDS * calls)
+    return {'case': case['id'], 'error': error, 'calls': calls, 'seconds': seconds, 'tokens': list(tokens),
+            'scores': score(case, chosen), 'actions': chosen.actions if chosen else None,
+            'reason': chosen.reason if chosen else None}
+
+
 def run_cases(cases: list[Case], build: Callable[[], Any]) -> list[dict[str, Any]]:
-    rows = []
-    for case in cases:
-        request, chosen, error, tokens, calls = build_request(case), None, None, [None, None], 0
-        while True:
-            started, retry = time.monotonic(), False
-            calls += 1
-            try:
-                chosen, _, *tokens = build().choose(request)
-                error = None
-            except FALLBACK_ERRORS as exc:
-                error = type(exc).__name__
-                retry = isinstance(exc, APIError) and exc.code in RETRY_CODES and calls <= MAX_RETRIES
-            seconds = round(time.monotonic() - started, 2)
-            if not retry:
-                break
-            time.sleep(RETRY_WAIT_SECONDS * calls)
-        row = {'case': case['id'], 'error': error, 'calls': calls, 'seconds': seconds, 'tokens': list(tokens),
-               'scores': score(case, chosen), 'actions': chosen.actions if chosen else None,
-               'reason': chosen.reason if chosen else None}
-        rows.append(row)
+    with ThreadPoolExecutor(max_workers=PARALLEL_CALLS) as pool:
+        rows = list(pool.map(lambda case: run_case(case, build), cases))
+    for row in rows:
         failed = [METRICS[name] for name, passed in row['scores'].items() if passed is False]
-        print(f'{case["id"]}: {error or ("실패: " + ", ".join(failed) if failed else "통과")}', flush=True)
+        print(f'{row["case"]}: {row["error"] or ("실패: " + ", ".join(failed) if failed else "통과")}')
     return rows
 
 
