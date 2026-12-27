@@ -19,11 +19,16 @@ from app.core.config import Settings
 from app.services.claude import ClaudeRecommender
 from app.services.fallback import FALLBACK_ERRORS
 from app.services.recommender import SYSTEM_INSTRUCTION, GeminiRecommender
+from google.genai.errors import APIError
 
 from evals.cases import CANDIDATE_SETS, Case, build_request, dataset_digest, load_cases
 from evals.scoring import METRICS, reachable, score
 
 RESULTS_DIR = Path(__file__).parent / 'results'
+# Gemini가 잠시 못 받는 오류. 추천 품질과 상관없으므로 조금 쉬고 다시 부른다.
+RETRY_CODES = {429, 500, 502, 503, 504}
+MAX_RETRIES = 3
+RETRY_WAIT_SECONDS = 5
 Report = dict[str, Any]
 
 
@@ -55,6 +60,16 @@ def make_recommender(provider: str, model: str | None, settings: Settings) -> tu
     return name, build
 
 
+def recommend_with_retry(build: Callable[[], Any], request: Any) -> Any:
+    for tried in range(MAX_RETRIES + 1):
+        try:
+            return build().recommend(request)
+        except APIError as exc:
+            if exc.code not in RETRY_CODES or tried == MAX_RETRIES:
+                raise
+            time.sleep(RETRY_WAIT_SECONDS * (tried + 1))
+
+
 def run_cases(cases: list[Case], candidates: str, repeat: int, build: Callable[[], Any],
               delay: float = 0) -> list[dict[str, Any]]:
     rows = []
@@ -66,7 +81,7 @@ def run_cases(cases: list[Case], candidates: str, repeat: int, build: Callable[[
             started = time.monotonic()
             result, error, tokens = None, None, (None, None)
             try:
-                result, _, *tokens = build().recommend(request)
+                result, _, *tokens = recommend_with_retry(build, request)
             except FALLBACK_ERRORS as exc:
                 error = type(exc).__name__
             names = {c.key: c.name for c in request.stays} | {c.key: c.carrier for c in request.flights}

@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from google.genai.errors import APIError
 
 from app.domain.recommend import Recommendation, RecommendedOption
 from evals import recommend as cli
@@ -127,6 +128,28 @@ def test_run_saves_a_report_and_compare_shows_the_difference(monkeypatch, tmp_pa
     assert '후보: narrow → wide' in shown
     assert '취향 일치 (1순위 조합): 0/2 (0%) → 1/2 (50%)' in shown
     assert '나빠진 예시: 없음' in shown
+
+
+@pytest.mark.parametrize(('code', 'calls'), [(503, 2), (400, 1)])
+def test_only_temporary_errors_are_retried(monkeypatch, code, calls):
+    monkeypatch.setattr(cli, 'RETRY_WAIT_SECONDS', 0)
+    replies = [APIError(code, {'error': {'message': 'busy'}}), 'ok']
+    seen = []
+
+    class Flaky:
+        def recommend(self, request):
+            seen.append(request)
+            reply = replies[len(seen) - 1]
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+    if code == 503:
+        assert cli.recommend_with_retry(Flaky, 'request') == 'ok'
+    else:
+        with pytest.raises(APIError):
+            cli.recommend_with_retry(Flaky, 'request')
+    assert len(seen) == calls
 
 
 def test_compare_rejects_different_data(monkeypatch, tmp_path):
