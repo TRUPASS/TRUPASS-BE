@@ -66,10 +66,10 @@ public class MandateRevokeService {
     closeActive(event.userId(), "탈퇴");
   }
 
-  /** 패스키를 초기화하면 예전 패스키로 서명한 결제 권한을 폐기한다. 유효한 권한이 없으면 아무것도 하지 않는다. */
+  /** 패스키를 초기화하거나 패스키 없이 첫 패스키를 등록하면 예전 패스키로 서명한 결제 권한을 폐기한다. 유효한 권한이 없으면 아무것도 하지 않는다. */
   @Transactional
   public void revokeActive(Long userId) {
-    closeActive(userId, "패스키 초기화");
+    closeActive(userId, "패스키 교체");
   }
 
   private void closeActive(Long userId, String reason) {

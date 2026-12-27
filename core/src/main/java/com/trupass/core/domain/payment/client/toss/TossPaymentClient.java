@@ -65,6 +65,18 @@ public class TossPaymentClient implements PaymentClient {
   private static final Set<String> CANCEL_RETRYABLE_ERRORS =
       Set.of("IDEMPOTENT_REQUEST_PROCESSING", "FORBIDDEN_CONSECUTIVE_REQUEST");
 
+  /**
+   * 토스가 403으로 주는 카드 거절. 한도 초과 · 잔액 부족처럼 흔한 거절이 여기에 있고 키 설정 문제도 403이라, 상태 코드가 아니라 토스 에러 코드로 가른다. 토스
+   * 문서의 자동결제 승인 에러 표에서 가져왔다. https://docs.tosspayments.com/reference/error-codes
+   */
+  private static final Set<String> DECLINED_WITH_403 =
+      Set.of(
+          "REJECT_CARD_PAYMENT",
+          "REJECT_ACCOUNT_PAYMENT",
+          "REJECT_CARD_COMPANY",
+          "EXCEED_MAX_AUTH_COUNT",
+          "KYC_BLOCKED");
+
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final DateTimeFormatter TRANSACTION_TIME =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
@@ -519,9 +531,12 @@ public class TossPaymentClient implements PaymentClient {
   }
 
   /**
-   * 토스 응답 에러를 우리 에러 코드로 바꾼다. 4xx는 카드·요청 거절({@code rejected}), 단 401·403은 키 설정 문제라 PG 오류로 본다. 5xx는
-   * PG 오류, 연결·읽기 시간 초과는 PG_TIMEOUT이다. 409는 같은 멱등 키의 첫 요청이 아직 처리 중이라는 뜻이라 다시 시도할 수 있는 PG 오류로 본다.
-   * 429(요청이 많다)도 처리하지 않았다는 뜻일 뿐 거절이 아니라 PG 오류다.
+   * 토스 응답 에러를 우리 에러 코드로 바꾼다. 4xx는 카드·요청 거절({@code rejected})이다. 단 401과, 카드 거절({@link
+   * #DECLINED_WITH_403})이 아닌 403은 키 설정 문제라 PG 오류로 본다. 5xx는 PG 오류, 연결·읽기 시간 초과는 PG_TIMEOUT이다. 409는
+   * 같은 멱등 키의 첫 요청이 아직 처리 중이라는 뜻이라 다시 시도할 수 있는 PG 오류로 본다. 429(요청이 많다)도 처리하지 않았다는 뜻일 뿐 거절이 아니라 PG
+   * 오류다.
+   *
+   * <p>카드 거절을 PG 오류로 보면 안 된다. 주문 엔진은 PG 오류를 "결제됐는지 모른다"로 읽어 주문을 수동 확인으로 멈추고, 그 금액을 이번 달 사용액에 넣는다.
    *
    * <p>원래 예외는 원인(cause)으로 붙이지 않는다. 자동결제·삭제는 빌링키가 요청 URL에 들어가고, RestClient 예외 메시지에는 그 URL이 그대로 남는다.
    * 5xx 에러는 전역 예외 처리에서 원인까지 로그에 찍히므로, 상태·토스 에러 코드·예외 종류만 따로 남긴다.
@@ -531,12 +546,16 @@ public class TossPaymentClient implements PaymentClient {
       return c.get();
     } catch (RestClientResponseException e) {
       int status = e.getStatusCode().value();
-      log.warn("toss {} failed: status={} code={}", operation, status, errorCode(e));
-      if (status == 401
-          || status == 403
-          || status == 409
-          || status == 429
-          || e.getStatusCode().is5xxServerError()) {
+      String code = errorCode(e);
+      log.warn("toss {} failed: status={} code={}", operation, status, code);
+      // 본문이 없거나 토스 형식이 아니면 code가 null이다(Set.of의 contains는 null에 NPE를 던진다).
+      boolean declined = status == 403 && code != null && DECLINED_WITH_403.contains(code);
+      if (!declined
+          && (status == 401
+              || status == 403
+              || status == 409
+              || status == 429
+              || e.getStatusCode().is5xxServerError())) {
         throw new GeneralException(PaymentErrorCode.PG_UNAVAILABLE);
       }
       throw new GeneralException(rejected);
