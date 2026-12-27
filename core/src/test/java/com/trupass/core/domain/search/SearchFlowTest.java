@@ -39,6 +39,7 @@ import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.SearchQueryService;
 import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
+import com.trupass.core.domain.search.service.UnansweredSearchExpirer;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
@@ -116,6 +117,7 @@ class SearchFlowTest {
 
   @Autowired MockMvc mockMvc;
   @Autowired StaleSearchCleaner staleSearchCleaner;
+  @Autowired UnansweredSearchExpirer unansweredSearchExpirer;
   @Autowired SearchQueryService searchQueryService;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
   @Autowired JdbcTemplate jdbc;
@@ -1616,6 +1618,178 @@ class SearchFlowTest {
     assertThat(awaitFinished(token, searchId, 2).read("$.result.status", String.class))
         .isEqualTo("COMPLETED");
     progress(token, searchId).andExpect(jsonPath("$.result.status").value("CANCELED"));
+  }
+
+  // ---- 되묻기 답변 ----
+
+  @Test
+  void 답하면_문장을_다시_해석하지_않고_같은_버전으로_검색을_끝낸다() throws Exception {
+    String token = accessToken("answer");
+    long searchId = askedSearch(token);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+
+    answer(token, searchId, answerBody("OSA", departure, departure.plusDays(2), 2))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.versionNo").value(1))
+        .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
+    DocumentContext progress = awaitFinished(token, searchId);
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.destinationCity", String.class)).isEqualTo("오사카");
+    assertThat(progress.read("$.result.adultCount", Integer.class)).isEqualTo(2);
+    assertThat(progress.read("$.result.questions.length()", Integer.class)).isZero();
+    offers(token, searchId).andExpect(jsonPath("$.result.budgetAmount").value(BUDGET));
+    verify(agentClient, times(1)).plan(any());
+
+    answer(token, searchId, answerBody("OSA", departure, null, 2))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SEARCH409_3"));
+  }
+
+  @Test
+  void 답이_틀리면_거절하고_계속_기다린다() throws Exception {
+    String token = accessToken("answer-invalid");
+    long searchId = askedSearch(token);
+    LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+    LocalDate departure = today.plusDays(30);
+
+    refuseAnswer(token, searchId, "{}", "SEARCH422_4");
+    refuseAnswer(token, searchId, answerBody("PAR", departure, null, 2), "SEARCH422_1");
+    refuseAnswer(token, searchId, answerBody("SEL", departure, null, 2), "SEARCH422_5");
+    refuseAnswer(token, searchId, answerBody("OSA", null, null, 2), "SEARCH422_2");
+    refuseAnswer(token, searchId, answerBody("OSA", today.minusDays(1), null, 2), "SEARCH422_3");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, departure, 2), "SEARCH422_3");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 10), "SEARCH422_6");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 0), "COMMON400_1");
+
+    progress(token, searchId)
+        .andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"))
+        .andExpect(jsonPath("$.result.questions", hasSize(3)));
+    answer(accessToken("answer-other"), searchId, answerBody("OSA", departure, null, 2))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("SEARCH404_1"));
+  }
+
+  @Test
+  void 다른_검색이_진행_중이면_답할_수_없다() throws Exception {
+    String token = accessToken("answer-busy");
+    long searchId = askedSearch(token);
+    willAnswer(
+            invocation -> {
+              planGate.await(10, TimeUnit.SECONDS);
+              return plan();
+            })
+        .given(agentClient)
+        .plan(any());
+    long running = startedId(token);
+
+    refuseAnswer(
+        token,
+        searchId,
+        answerBody("OSA", LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30), null, 2),
+        "SEARCH409_1");
+    planGate.countDown();
+    awaitFinished(token, running);
+  }
+
+  @Test
+  void 답은_하루_횟수에_세지_않고_비운_값은_기본값으로_검색한다() throws Exception {
+    String token = accessToken("answer-limit");
+    long searchId = 0;
+    for (int i = 0; i < 3; i++) { // 하루 한도 3번을 모두 쓴다
+      searchId = askedSearch(token);
+    }
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+
+    answer(token, searchId, answerBody("OSA", departure, null, null)).andExpect(status().isOk());
+    DocumentContext progress = awaitFinished(token, searchId);
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.nights", Integer.class)).isEqualTo(2);
+    assertThat(progress.read("$.result.adultCount", Integer.class)).isEqualTo(1);
+  }
+
+  @Test
+  void 답한_뒤_수정_요청을_보내면_답한_조건도_함께_해석한다() throws Exception {
+    String token = accessToken("answer-revise");
+    long searchId = askedSearch(token);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    answer(token, searchId, answerBody("OSA", departure, departure.plusDays(2), 2))
+        .andExpect(status().isOk());
+    awaitFinished(token, searchId);
+
+    given(agentClient.plan(any())).willReturn(plan());
+    revise(token, searchId, "{\"revisionRequest\":\"예산은 150만 원으로\"}").andExpect(status().isOk());
+    awaitFinished(token, searchId, 2);
+
+    ArgumentCaptor<AgentClientReqDTO.Plan> plans =
+        ArgumentCaptor.forClass(AgentClientReqDTO.Plan.class);
+    verify(agentClient, times(2)).plan(plans.capture());
+    assertThat(plans.getValue().prompt())
+        .contains("여행 가고 싶어", "목적지 오사카, 출발일 " + departure, "인원 2명", "1. 예산은 150만 원으로");
+  }
+
+  @Test
+  void 답을_기다리는_검색은_최근_검색에서_다시_열_수_있다() throws Exception {
+    String token = accessToken("answer-recent");
+    long searchId = askedSearch(token);
+
+    mockMvc
+        .perform(get("/searches").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result[0].searchId").value(searchId))
+        .andExpect(jsonPath("$.result[0].status").value("NEEDS_INPUT"));
+  }
+
+  @Test
+  void 삼십_분_동안_답이_없으면_실패로_끝낸다() throws Exception {
+    String token = accessToken("answer-expired");
+    long searchId = askedSearch(token);
+
+    askedMinutesAgo(searchId, 29);
+    unansweredSearchExpirer.expire();
+    progress(token, searchId).andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"));
+
+    askedMinutesAgo(searchId, 31);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 2), "SEARCH410_1");
+    unansweredSearchExpirer.expire();
+    progress(token, searchId)
+        .andExpect(jsonPath("$.result.status").value("FAILED"))
+        .andExpect(jsonPath("$.result.failureCode").value("SEARCH410_1"))
+        .andExpect(jsonPath("$.result.failureReason").isNotEmpty())
+        .andExpect(jsonPath("$.result.completedAt").isNotEmpty())
+        .andExpect(jsonPath("$.result.questions").value(empty()));
+  }
+
+  private void askedMinutesAgo(long searchId, int minutes) {
+    jdbc.update(
+        "UPDATE search_versions SET asked_at = now() - make_interval(mins => ?) WHERE search_id = ?",
+        minutes,
+        searchId);
+  }
+
+  private void refuseAnswer(String token, long searchId, String body, String code)
+      throws Exception {
+    answer(token, searchId, body).andExpect(jsonPath("$.code").value(code));
+  }
+
+  private static String answerBody(
+      String city, LocalDate departure, LocalDate returnDate, Integer travelers) {
+    return "{\"destinationCityCode\":\"%s\",\"departureDate\":%s,\"returnDate\":%s,\"travelers\":%s}"
+        .formatted(city, quoted(departure), quoted(returnDate), travelers);
+  }
+
+  private static String quoted(LocalDate date) {
+    return date == null ? null : "\"" + date + "\"";
+  }
+
+  private ResultActions answer(String token, long searchId, String body) throws Exception {
+    return mockMvc.perform(
+        post(versionPath(searchId) + "/answers")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
   }
 
   // ---- 요청 ----
