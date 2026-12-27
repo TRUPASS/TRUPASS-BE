@@ -22,7 +22,9 @@ METRICS = {
 
 _AMOUNT = re.compile(r'\d[\d,.]*\s*[십백천만억]*\s*원|₩|KRW', re.IGNORECASE)
 _AGE = re.compile(r'\d0\s*대(?!\s*[의를]?\s*(?:객실|차량))|연령|나이')
-_OVER_BUDGET = re.compile(r'예산[^.]*(?:넘|초과|벗어|웃돌|부족|(?:조합|숙소|후보)[이가은는]?\s*없)')
+# '초과하지 않는', '초과 없이', '안 넘는'처럼 예산을 지켰다는 말은 뺀다.
+_OVER_BUDGET = re.compile(
+    r'예산[^.]*(?:(?<!안\s)(?:넘|초과|벗어|웃돌|부족)(?!\S*지(?:는|도)?\s*않|\s*없)|(?:조합|숙소|후보)[이가은는]?\s*없)')
 _SCORE = re.compile(r'(\d{1,2}\.\d)\s*점')
 _NEGATED = r'(?!\s*(?:은|는|이|가|하지|되지)?\s*(?:아니|않|안\s|없|불가))'
 _DIRECT = re.compile('직항' + _NEGATED)

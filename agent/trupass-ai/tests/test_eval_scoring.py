@@ -41,9 +41,13 @@ def test_budget_must_be_kept_or_announced():
     assert scored('budget-tight-osaka', answer(('F1', cheap)))['budget'] is True
     # 예산 안 조합이 없으면 넘는다고 알려야 한다.
     assert scored('budget-over-tokyo', answer(('F1', 'S3')))['budget'] is False
-    for summary in ('예산을 조금 넘는 조합입니다.', '예산 조건을 만족하는 조합이 없어 가장 가까운 조합입니다.'):
+    for summary in ('예산을 조금 넘는 조합입니다.', '예산 조건을 만족하는 조합이 없어 가장 가까운 조합입니다.',
+                    '예산을 초과하는 조합입니다.', '예산을 넘지 않는 조합이 없어 가장 가까운 조합입니다.',
+                    '예산을 넘지만 가장 저렴한 조합입니다.'):
         assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary=summary))['budget'] is True
-    assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary='예산 안 조합입니다.'))['budget'] is False
+    for summary in ('예산 안 조합입니다.', '예산을 초과하지 않는 조합입니다.', '예산을 넘지 않습니다.',
+                    '예산 초과 없이 골랐습니다.', '예산을 안 넘는 조합입니다.'):
+        assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary=summary))['budget'] is False
 
 
 def test_period_and_not_applicable_metrics():
