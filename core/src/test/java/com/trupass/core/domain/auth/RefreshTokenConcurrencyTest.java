@@ -1,6 +1,7 @@
 package com.trupass.core.domain.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
@@ -109,34 +110,54 @@ class RefreshTokenConcurrencyTest {
   @Test
   void 재발급과_로그아웃이_겹치면_재발급이_받은_새_토큰까지_폐기된다() throws Exception {
     LoggedIn user = loginAs("google-sub-refresh-logout");
-    // 재발급이 토큰 행을 잠근 뒤(소비 다음) 발급을 일부러 늦춘다. 그사이 로그아웃이 같은 토큰으로 온다.
-    CountDownLatch consumed = new CountDownLatch(1);
-    willAnswer(
-            invocation -> {
-              consumed.countDown();
-              Thread.sleep(300);
-              return invocation.callRealMethod();
-            })
-        .given(jwtTokenProvider)
-        .createAccessToken(anyLong(), any(), any(), any());
 
-    AuthResDTO.Tokens winner;
-    try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-      Future<AuthResDTO.Tokens> refreshing =
-          pool.submit(() -> authService.refresh(new AuthReqDTO.Refresh(user.refreshToken())));
-      assertThat(consumed.await(10, TimeUnit.SECONDS)).isTrue();
-      Future<?> loggingOut =
-          pool.submit(() -> authService.logout(new AuthReqDTO.Logout(user.refreshToken())));
-
-      winner = refreshing.get(10, TimeUnit.SECONDS);
-      loggingOut.get(10, TimeUnit.SECONDS);
-    }
+    AuthResDTO.Tokens winner =
+        refreshWhile(
+            user.refreshToken(),
+            () -> authService.logout(new AuthReqDTO.Logout(user.refreshToken())));
 
     // 로그아웃은 재발급이 커밋할 때까지 기다렸다가, 재발급이 받은 새 refresh token까지 세션째 폐기한다
     assertThat(aliveRefreshTokens(user.userId())).as("살아 있는 refresh token 수").isZero();
     me(winner.accessToken())
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("COMMON401_1"));
+  }
+
+  @Test
+  void 이미_쓴_토큰이_다시_오면_그사이_더_새_토큰으로_하던_재발급이_받은_토큰까지_폐기된다() throws Exception {
+    LoggedIn user = loginAs("google-sub-reuse-race");
+    // 훔친 쪽이 먼저 재발급해 이어 가고, 주인에게는 이미 쓴 토큰만 남았다.
+    String stolen = authService.refresh(new AuthReqDTO.Refresh(user.refreshToken())).refreshToken();
+
+    AuthResDTO.Tokens thief =
+        refreshWhile(
+            stolen,
+            () ->
+                assertThatThrownBy(
+                        () -> authService.refresh(new AuthReqDTO.Refresh(user.refreshToken())))
+                    .isInstanceOfSatisfying(
+                        GeneralException.class,
+                        e ->
+                            assertThat(e.getErrorCode())
+                                .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN)));
+
+    assertThat(aliveRefreshTokens(user.userId())).as("살아 있는 refresh token 수").isZero();
+    me(thief.accessToken())
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("COMMON401_1"));
+    refresh(thief.refreshToken())
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("AUTH401_3"));
+  }
+
+  @Test
+  void 이미_쓴_토큰으로_로그아웃해도_그사이_하던_재발급이_받은_새_토큰까지_폐기된다() throws Exception {
+    LoggedIn user = loginAs("google-sub-stale-logout");
+    String next = authService.refresh(new AuthReqDTO.Refresh(user.refreshToken())).refreshToken();
+
+    refreshWhile(next, () -> authService.logout(new AuthReqDTO.Logout(user.refreshToken())));
+
+    assertThat(aliveRefreshTokens(user.userId())).as("살아 있는 refresh token 수").isZero();
   }
 
   @Test
@@ -149,6 +170,28 @@ class RefreshTokenConcurrencyTest {
     // 다른 기기의 refresh token은 살아 있어, access token이 막혀도 재발급으로 이어 간다
     assertThat(aliveRefreshTokens(phone.userId())).isEqualTo(1);
     refresh(laptop.refreshToken()).andExpect(status().isOk());
+  }
+
+  /** 재발급이 토큰을 소비하고 아직 새 토큰을 커밋하지 않은 사이에 {@code meanwhile}을 부른다. 재발급이 받은 토큰을 돌려준다. */
+  private AuthResDTO.Tokens refreshWhile(String refreshToken, Runnable meanwhile) throws Exception {
+    CountDownLatch consumed = new CountDownLatch(1);
+    willAnswer(
+            invocation -> {
+              consumed.countDown();
+              Thread.sleep(300);
+              return invocation.callRealMethod();
+            })
+        .given(jwtTokenProvider)
+        .createAccessToken(anyLong(), any(), any(), any());
+    try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+      Future<AuthResDTO.Tokens> refreshing =
+          pool.submit(() -> authService.refresh(new AuthReqDTO.Refresh(refreshToken)));
+      assertThat(consumed.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<?> other = pool.submit(meanwhile);
+      AuthResDTO.Tokens tokens = refreshing.get(10, TimeUnit.SECONDS);
+      other.get(10, TimeUnit.SECONDS);
+      return tokens;
+    }
   }
 
   private void assertOneWinnerAndEverythingRevoked(Outcomes outcomes, long userId)

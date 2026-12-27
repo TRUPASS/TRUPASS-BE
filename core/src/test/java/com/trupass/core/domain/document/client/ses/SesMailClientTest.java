@@ -36,13 +36,15 @@ class SesMailClientTest {
           "제목",
           "본문",
           "<p>본문</p>",
+          List.of(
+              new MailClientReqDTO.InlineImage("logo", "logo.jpg", "image/jpeg", new byte[] {3})),
           List.of(new MailClientReqDTO.Attachment("a.pdf", "application/pdf", new byte[] {1, 2})));
 
   private final SesV2Client ses = mock(SesV2Client.class);
   private final SesMailClient client = new SesMailClient(ses, "Trupass <no-reply@example.com>");
 
   @Test
-  void 제목과_본문은_UTF8로_문서는_첨부로_보낸다() {
+  void 제목과_본문은_UTF8로_그림은_본문_안에_문서는_첨부로_보낸다() {
     given(ses.sendEmail(any(SendEmailRequest.class)))
         .willReturn(SendEmailResponse.builder().messageId("m-1").build());
 
@@ -58,7 +60,13 @@ class SesMailClientTest {
     assertThat(message.subject().charset()).isEqualTo("UTF-8");
     assertThat(message.body().text().data()).isEqualTo("본문");
     assertThat(message.body().html().data()).isEqualTo("<p>본문</p>");
-    Attachment attachment = message.attachments().getFirst();
+    assertThat(message.attachments()).hasSize(2);
+    Attachment image = message.attachments().getFirst();
+    assertThat(image.contentId()).as("본문이 cid:logo로 가리킨다").isEqualTo("logo");
+    assertThat(image.contentDisposition()).isEqualTo(AttachmentContentDisposition.INLINE);
+    assertThat(image.contentType()).isEqualTo("image/jpeg");
+    assertThat(image.rawContent().asByteArray()).containsExactly(3);
+    Attachment attachment = message.attachments().getLast();
     assertThat(attachment.fileName()).isEqualTo("a.pdf");
     assertThat(attachment.contentType()).isEqualTo("application/pdf");
     assertThat(attachment.contentDisposition()).isEqualTo(AttachmentContentDisposition.ATTACHMENT);

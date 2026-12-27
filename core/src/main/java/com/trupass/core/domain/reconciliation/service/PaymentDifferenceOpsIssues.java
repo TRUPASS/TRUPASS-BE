@@ -1,12 +1,13 @@
 package com.trupass.core.domain.reconciliation.service;
 
 import com.trupass.core.domain.ops.service.OpsIssue;
+import com.trupass.core.domain.ops.service.OpsIssue.Level;
 import com.trupass.core.domain.ops.service.OpsIssueSource;
+import com.trupass.core.domain.reconciliation.entity.PaymentDifference;
 import com.trupass.core.domain.reconciliation.repository.PaymentDifferenceRepository;
-import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 결제사와 원장이 다른 주문. 취소하는 중이면 잠깐 다를 수 있어, 찾은 뒤 한 번 더 봐도 다른 것만 알린다. */
 @Component
@@ -18,11 +19,13 @@ class PaymentDifferenceOpsIssues implements OpsIssueSource {
   }
 
   @Override
-  @Transactional(readOnly = true)
-  public List<OpsIssue> open() {
-    return repository.findConfirmed(Limit.of(LIMIT)).stream()
+  public Stream<OpsIssue> open() {
+    return OpsIssueSource.readAll(
+            after -> repository.findConfirmed(after, Limit.of(PAGE_SIZE)),
+            PaymentDifference::getCheckoutId)
         .map(d ->
             OpsIssue.of(
+                Level.MONEY,
                 "payment-difference",
                 d.getCheckoutId(),
                 d.getFoundAt(),
@@ -32,7 +35,6 @@ class PaymentDifferenceOpsIssues implements OpsIssueSource {
                         d.getPgPaid(),
                         d.getPgRefunded(),
                         d.getLedgerPaid(),
-                        d.getLedgerRefunded())))
-        .toList();
+                        d.getLedgerRefunded())));
   }
 }

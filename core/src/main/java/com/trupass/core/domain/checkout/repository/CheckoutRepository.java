@@ -85,12 +85,13 @@ public interface CheckoutRepository extends JpaRepository<Checkout, Long> {
   /** 진행 중인데 지금 설정한 결제사가 아닌 주문 수. 설정을 되돌려야 이어 갈 수 있다. */
   long countByStatusInAndPaymentProviderNot(Collection<CheckoutStatus> statuses, String provider);
 
-  /** 그 상태의 주문을 최근에 바뀐 것부터(운영 알림). */
-  List<Checkout> findByStatusOrderByUpdatedAtDesc(CheckoutStatus status, Limit limit);
+  /** 그 상태의 주문을 {@code after} 다음 번호부터(운영 알림). */
+  List<Checkout> findByStatusAndIdGreaterThanOrderById(
+      CheckoutStatus status, Long after, Limit limit);
 
-  /** 그 상태로 {@code before} 뒤에 바뀐 적이 없는 주문을 최근에 바뀐 것부터(운영 알림). */
-  List<Checkout> findByStatusInAndUpdatedAtBeforeOrderByUpdatedAtDesc(
-      Collection<CheckoutStatus> statuses, Instant before, Limit limit);
+  /** 그 상태로 {@code before} 뒤에 바뀐 적이 없는 주문을 {@code after} 다음 번호부터(운영 알림). */
+  List<Checkout> findByStatusInAndUpdatedAtBeforeAndIdGreaterThanOrderById(
+      Collection<CheckoutStatus> statuses, Instant before, Long after, Limit limit);
 
   /** 주문번호로 찾은 그 결제사의 주문(결제 대사). */
   List<Checkout> findByPublicIdInAndPaymentProvider(

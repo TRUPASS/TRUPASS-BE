@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
+import com.trupass.core.domain.document.service.AccountMailService;
 import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyCredential;
@@ -89,6 +90,9 @@ class PasskeyServiceTest {
         mock(WebAuthnVerifier.class),
         mock(PasskeyChallengeStore.class),
         mock(RecentLoginGate.class),
+        mock(PasskeyRegistrationStore.class),
+        mock(OldCardRemover.class),
+        mock(AccountMailService.class),
         PasskeyRelyingParty.resolve(passkey, List.of(PasskeyTestAuthenticator.ORIGIN)),
         PasskeyTestProperties.properties(passkey),
         new MutableClock(NOW));

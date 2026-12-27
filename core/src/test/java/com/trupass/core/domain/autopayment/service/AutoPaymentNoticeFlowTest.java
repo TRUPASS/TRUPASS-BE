@@ -81,7 +81,7 @@ class AutoPaymentNoticeFlowTest extends AutoPaymentFlowSupport {
     assertThat(mail.text())
         .contains("이 메일을 보내고 3분 뒤 자동으로 결제합니다.")
         .contains("KE 703", "KE 704", "신주쿠 호텔", "2026년 12월 18일", "2026년 12월 20일")
-        .contains("결제 금액: 512,000원", "검색에서 본 금액은 500,000원", "끝 4자리 1234")
+        .contains("결제 금액: 512,000원", "검색에서 본 금액은 500,000원", "목업카드 ···· 1234")
         .contains("https://trupass.test/results?searchId=" + searchId + "&versionNo=1")
         .doesNotContain("홍길동", "HONG", "M12345678");
     assertThat(mail.attachments()).isEmpty();

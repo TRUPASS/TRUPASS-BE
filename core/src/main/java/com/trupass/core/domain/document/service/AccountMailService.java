@@ -1,18 +1,29 @@
 package com.trupass.core.domain.document.service;
 
 import com.trupass.core.domain.document.client.MailClient;
-import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
+import com.trupass.core.domain.document.service.MailSheet.Tone;
 import com.trupass.core.domain.user.exception.UserErrorCode;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.TrupassProperties;
 import java.util.List;
 import org.springframework.stereotype.Service;
-import org.springframework.web.util.HtmlUtils;
 
 /** 계정 보안 안내 메일. 대기열을 거치지 않고 바로 보내, 부르는 쪽이 발송 서비스가 받았는지 알 수 있다. DB 트랜잭션 안에서 부르지 않는다. */
 @Service
 public class AccountMailService {
+
+  /**
+   * 계정에 생긴 일.
+   *
+   * @param lead 무슨 일인지
+   * @param facts 시각처럼 확인할 값
+   * @param warning 직접 한 일이 아닐 때 할 일
+   */
+  public record Notice(String heading, String lead, List<Fact> facts, String warning) {}
+
+  public record Fact(String label, String value) {}
+
   private final UserService userService;
   private final MailClient mailClient;
   private final boolean deliversForReal;
@@ -37,31 +48,19 @@ public class AccountMailService {
    * @throws GeneralException 탈퇴한 회원이면 {@code USER401_1}, 보내지 못하면 {@code DOCUMENT502_1} · {@code
    *     DOCUMENT503_1}
    */
-  public void send(Long userId, String heading, List<String> lines) {
+  public void send(Long userId, Notice notice) {
     String to =
         userService
             .findMailAddress(userId)
             .orElseThrow(() -> new GeneralException(UserErrorCode.WITHDRAWN_USER));
-    StringBuilder plain = new StringBuilder(heading).append("\n\n");
-    StringBuilder html =
-        new StringBuilder("<!DOCTYPE html><html lang=\"ko\"><body><h2>")
-            .append(escape(heading))
-            .append("</h2>");
-    for (String line : lines) {
-      plain.append(line).append('\n');
-      html.append("<p>").append(escape(line)).append("</p>");
-    }
-    if (!appUrl.isEmpty()) {
-      plain.append("\nTrupass 열기: ").append(appUrl).append('\n');
-      html.append("<p><a href=\"").append(escape(appUrl)).append("\">Trupass 열기</a></p>");
-    }
-    html.append("</body></html>");
-    mailClient.send(
-        new MailClientReqDTO.Mail(
-            to, "[Trupass] " + heading, plain.toString(), html.toString(), List.of()));
+    mailClient.send(write(notice).to(to, List.of()));
   }
 
-  private static String escape(String text) {
-    return HtmlUtils.htmlEscape(text, "UTF-8");
+  MailText write(Notice notice) {
+    MailSheet sheet = new MailSheet(Tone.INFO, "계정 보안", notice.heading(), notice.lead());
+    notice.facts().forEach(fact -> sheet.row(fact.label(), fact.value()));
+    sheet.warning(notice.warning());
+    sheet.button("Trupass 열기", appUrl.isEmpty() ? null : appUrl);
+    return sheet.toText(false);
   }
 }

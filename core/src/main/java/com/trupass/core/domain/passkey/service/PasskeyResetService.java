@@ -1,13 +1,10 @@
 package com.trupass.core.domain.passkey.service;
 
 import com.trupass.core.domain.document.service.AccountMailService;
-import com.trupass.core.domain.mandate.service.MandateRevokeService;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyReset;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.repository.PasskeyCredentialRepository;
-import com.trupass.core.domain.payment.exception.PaymentErrorCode;
-import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.PasskeyRelyingParty;
@@ -33,7 +30,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class PasskeyResetService {
   private static final Logger log = LoggerFactory.getLogger(PasskeyResetService.class);
-  private static final DateTimeFormatter SEOUL_TIME =
+  static final DateTimeFormatter SEOUL_TIME =
       DateTimeFormatter.ofPattern("yyyy년 M월 d일 HH:mm").withZone(ZoneId.of("Asia/Seoul"));
 
   private final PasskeyResetStore store;
@@ -41,8 +38,7 @@ public class PasskeyResetService {
   private final UserService userService;
   private final RecentLoginGate recentLoginGate;
   private final PasskeyChallengeStore challengeStore;
-  private final MandateRevokeService mandateRevokeService;
-  private final PaymentMethodService paymentMethodService;
+  private final OldCardRemover oldCardRemover;
   private final AccountMailService accountMailService;
   private final PasskeyRelyingParty relyingParty;
   private final Duration wait;
@@ -56,8 +52,7 @@ public class PasskeyResetService {
       UserService userService,
       RecentLoginGate recentLoginGate,
       PasskeyChallengeStore challengeStore,
-      MandateRevokeService mandateRevokeService,
-      PaymentMethodService paymentMethodService,
+      OldCardRemover oldCardRemover,
       AccountMailService accountMailService,
       PasskeyRelyingParty relyingParty,
       TrupassProperties properties,
@@ -67,8 +62,7 @@ public class PasskeyResetService {
     this.userService = userService;
     this.recentLoginGate = recentLoginGate;
     this.challengeStore = challengeStore;
-    this.mandateRevokeService = mandateRevokeService;
-    this.paymentMethodService = paymentMethodService;
+    this.oldCardRemover = oldCardRemover;
     this.accountMailService = accountMailService;
     this.relyingParty = relyingParty;
     this.wait = properties.passkey().reset().waitTime();
@@ -109,15 +103,17 @@ public class PasskeyResetService {
     try {
       accountMailService.send(
           userId,
-          "패스키 초기화를 요청했습니다",
-          List.of(
-              "요청한 시각: " + SEOUL_TIME.format(now),
-              "초기화할 수 있는 시각: "
-                  + SEOUL_TIME.format(availableAt)
-                  + "부터 "
-                  + SEOUL_TIME.format(reset.getExpiresAt())
-                  + "까지",
-              "이 시각이 되면 다시 로그인해 초기화를 끝낼 수 있습니다. 초기화하면 등록한 패스키와 카드가 모두 지워지고 결제 권한이 폐기됩니다.",
+          new AccountMailService.Notice(
+              "패스키 초기화를 요청했습니다",
+              "아래 시각이 되면 다시 로그인해 초기화를 끝낼 수 있습니다. 초기화하면 등록한 패스키와 카드가 모두 지워지고 결제 권한이 폐기됩니다.",
+              List.of(
+                  new AccountMailService.Fact("요청한 시각", SEOUL_TIME.format(now)),
+                  new AccountMailService.Fact(
+                      "초기화할 수 있는 시각",
+                      SEOUL_TIME.format(availableAt)
+                          + "부터 "
+                          + SEOUL_TIME.format(reset.getExpiresAt())
+                          + "까지")),
               "직접 요청하지 않았다면 지금 Trupass에 로그인해 패스키 초기화를 취소하고, Google 계정의 비밀번호를 바꿔 주세요. 등록한 패스키로 한 번 "
                   + "인증해도 요청이 취소됩니다."));
     } catch (GeneralException e) {
@@ -151,16 +147,7 @@ public class PasskeyResetService {
     requireRecentLogin(userId);
     store.requireReady(userId);
 
-    mandateRevokeService.revokeActive(userId);
-    for (Long paymentMethodId : paymentMethodService.activeCardIds(userId)) {
-      try {
-        paymentMethodService.delete(userId, paymentMethodId);
-      } catch (GeneralException e) {
-        if (e.getErrorCode() != PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND) {
-          throw e;
-        }
-      }
-    }
+    oldCardRemover.remove(userId);
     int deleted = store.complete(userId);
     // 진행 중이던 등록 · 재확인은 버린다. 지운 패스키로 받아 둔 재확인 토큰은 require가 걸러 낸다.
     challengeStore.discardAll(userId);
@@ -168,10 +155,10 @@ public class PasskeyResetService {
     try {
       accountMailService.send(
           userId,
-          "패스키를 초기화했습니다",
-          List.of(
-              "초기화한 시각: " + SEOUL_TIME.format(clock.instant()),
+          new AccountMailService.Notice(
+              "패스키를 초기화했습니다",
               "등록한 패스키와 카드를 모두 지우고 결제 권한을 폐기했습니다. 다시 결제하려면 패스키와 카드를 새로 등록해 주세요.",
+              List.of(new AccountMailService.Fact("초기화한 시각", SEOUL_TIME.format(clock.instant()))),
               "직접 한 일이 아니라면 Google 계정의 비밀번호를 바꿔 주세요."));
     } catch (GeneralException e) {
       // 초기화는 이미 끝났다. 앱 알림은 남아 있다.

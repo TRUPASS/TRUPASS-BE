@@ -145,7 +145,7 @@ payment/
 | `ledger` | `LedgerEntry`(분개 한 줄, V24), `LedgerService`(기록 · 주문별 잔액 · 주문별 결제와 환불 합계) | |
 | `reconciliation` | `PaymentReconciler`(결제사 기록과 원장을 하루 단위로 대사), `PaymentReconciliation` · `PaymentDifference`(V33) | 판매자 잔액과의 대사 |
 | `notification` | `NotificationController`(`GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/read`), `NotificationService`, `Notification`(V28) | 브라우저 푸시 |
-| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
+| `document` | `DocumentController`(`GET /trips/{tripId}/documents`, `GET …/documents/pdf`, `POST …/documents/mail`), `DocumentService`, `TripDocumentWriter`(PDF), `MailSheet`(메일 모양), 메일 대기열 `DocumentMail`(V26) · `DocumentMailStore` · `DocumentMailSender`, `MailClient` → `MockMailClient` / `SesMailClient`, `DocumentErrorCode` | 반송 · 수신 거부 알림 받기 |
 | `ops` | `OpsAlerter`(확인이 필요한 일 알리기), `OpsIssueSource`(checkout · reconciliation · document와 `BackupOpsIssues`가 구현), `OpsAlertStore`, `OpsAlert`(V35), `BackupStatus`(V38), `OpsAlertClient` → `WebhookOpsAlertClient` / `DisabledOpsAlertClient` | 배포 실패 알림 |
 | `user` | `User` 엔티티(Google 계정 + 닉네임·출생 연도·성별·여행 관심사·약관 동의), `AgreementHistory`(약관 동의·철회 이력), `UserService`(추천용 `getTravelPreference` 포함), `UserController`(`GET /users/me`, `PUT /users/me/profile`, `DELETE /users/me`), `UserWithdrawnEvent` | |
 | `auth` | `AuthController`(`/auth/google`, `/auth/refresh`, `/auth/logout`), `AuthService`, `RefreshTokenService`, `GoogleAuthClient` → `GoogleIdTokenClient` | |
@@ -184,7 +184,7 @@ FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh to
 FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
-- 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, `/terms`, health, Swagger. 나머지는 모두 로그인이 필요하다.
+- 열린 경로: `/auth/**`, `/webhooks/**`, `/terms`, health, Swagger. `/internal/**`은 agent 전용이라 로그인 대신 `X-Internal-API-Key`를 요구한다(`InternalApiAccess`). 나머지는 모두 로그인이 필요하다.
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
 - 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소). 패스키 재확인은 `TRUPASS_PASSKEY_RP_ID`(스킴 · 포트 · 경로 없는 호스트), `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(패스키를 받을 FE origin. CORS 허용 origin에도 있어야 하고 호스트가 RP ID와 같거나 그 하위여야 한다). 없으면 탈퇴 · 결제수단 변경 · 패스키 API가 `PASSKEY503_2`다.
@@ -232,6 +232,7 @@ JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이
 같은 refresh token으로 `POST /auth/refresh`가 동시에 와도 한 건만 성공한다(#17).
 
 - `consume`은 토큰 행을 `SELECT ... FOR UPDATE`(`findByTokenHashForUpdate`)로 읽는다. 뒤에 온 요청은 앞 요청이 커밋할 때까지 기다렸다가 "폐기됨"을 읽고 재사용 감지 분기로 간다.
+- 재발급 · 재사용 감지 · 로그아웃은 토큰 행보다 회원 행을 먼저 잠근다(`UserService.lockUser`). 토큰 행만 잠그면 같은 회원의 다른 토큰으로 하는 재발급과 겹친다. 이미 쓴 토큰이 다시 와서 모두 폐기하는 동안 더 새 토큰으로 하던 재발급이 새 토큰을 커밋하면, 그 토큰은 폐기를 피해 살아남는다. 훔친 토큰으로 재발급을 되풀이하면 감지를 피할 수 있었다. 탈퇴도 회원 행을 먼저 잠그므로 순서가 같다.
 - 동시에 온 두 번째 요청도 재사용(탈취)으로 본다. 그 사용자의 refresh token을 모두 폐기하고 기준 시각을 남기므로, 앞 요청이 받은 새 토큰 쌍까지 막힌다. 결제를 다루는 서비스라 탈취를 놓치는 쪽보다 정상 사용자가 다시 로그인하는 쪽을 골랐다. FE는 재발급을 한 번에 하나씩 보내므로 정상 사용자가 겪을 일은 드물다.
 - 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
 - 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
@@ -303,6 +304,8 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 3. `POST /passkeys/reset/complete`: 7일 안에 다시 로그인해 끝낸다. 결제 권한 폐기 → 카드 삭제(결제사 포함) → 패스키 삭제 순이다. 결제사가 실패하면 패스키는 남고 다시 부르면 된다.
 
 - 본인 확인은 Google 로그인뿐이다. Google 계정을 빼앗은 사람도 72시간 뒤에는 초기화할 수 있으므로, 예전 카드로 결제할 수 없게 카드와 결제 권한을 함께 없앤다. 예약 취소(환불은 원래 카드로 간다)와 탈퇴는 할 수 있게 된다.
+- 마지막 패스키를 직접 지운 뒤 새로 등록할 때도 같은 규칙이다. 패스키가 하나도 없으면 방금 한 Google 로그인만으로 첫 패스키를 만들 수 있다. 그래서 저장하기 전에 남아 있는 결제 권한과 카드를 없애고 메일로 알린다(`OldCardRemover`). 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다.
+- 같은 회원의 등록이 겹치면 하나만 된다(`PasskeyRegistrationStore`). 지울 카드를 고를 때와 저장할 때 회원 행을 잠그고 패스키 유무를 다시 본다. 결제사 호출은 잠금 밖에서 한다. 그사이 다른 등록이 끝났거나, 재확인에 쓴 패스키까지 모두 지워졌으면 `PASSKEY400_1`이다.
 - 메일이 실제로 나가지 않는 설정(`clients.mail=mock`)에서는 주인이 알 길이 없어 닫혀 있다(`PASSKEY503_3`, `available=false`). local 프로필에서만 열고 1분만 기다린다.
 - 요청 · 취소 · 완료는 `passkey_resets`(V29)에 남는다.
 
@@ -446,7 +449,7 @@ agent (tools)   ──▶  core /internal/tools/*    "이 조건으로 상품 �
 
 - agent는 **외부 API(Duffel, 토스 등)를 직접 부르지 않는다.** 항상 core를 통한다.
 - agent는 **금액을 만들거나 바꾸지 않는다.** 상품 ID를 조합하고, 금액은 core가 확정한다.
-- `/internal/**`은 agent 전용이다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
+- `/internal/**`은 agent 전용이다. core가 agent를 부를 때 쓰는 것과 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 보내야 하고, 서버에 키가 없으면 모두 거절한다. local만 키 없이 연다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
 - core 응답은 `ApiResponse` 형식이라 agent의 `CoreClient`가 `result`를 꺼내 쓰고, 실패면 `CoreApiError`(core 에러 코드 포함)를 던진다.
 - JSON 필드는 양쪽 모두 camelCase다.
 
@@ -598,7 +601,7 @@ ORDER BY d.found_at;
 
 검색을 시작할 때 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
 
-- **기본은 꺼짐이다.** `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
+- **기본은 꺼짐이고, 운영은 `infra/docker-compose.prod.yml`이 켠다.** 결제는 테스트로만 된다(토스는 테스트 키만 받고, 라이브 키면 core가 뜨지 않는다). `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고 끄며, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
 - **동의는 결제 권한의 승인 방식 `AUTO_AFTER_NOTICE`로 받는다.** `AUTO_WITHIN_LIMIT`는 자동 결제에 동의한 것으로 보지 않는다. 승인 방식은 서명한 내용이라 바꿀 수 없고, 폐기한 뒤 새로 등록한다.
 - **켤 때**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
 - **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 적은 예산 → 견적 만료까지 남은 시간(3분 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.
@@ -636,7 +639,7 @@ ORDER BY d.found_at;
 - 취소하는 중에 온 결제 취소 웹훅은 진행 중인 주문과 같이 `CHECKOUT409_1`로 답해 나중에 다시 받는다.
 - 정하지 않은 것: 항공이나 숙소만 따로 취소하기, 출발한 뒤의 환불, Trupass 취소 수수료.
 
-회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
+회원이 탈퇴하면 여행자의 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다). 예약하거나 되돌리는 중(`IN_PROGRESS` · `COMPENSATING`)이던 주문은 판매자에게 여권 정보를 넘겨야 해서 그때는 남기고, 주문이 끝나면 `WithdrawnPassportCleaner`가 10분마다(`trupass.checkout.withdrawn-passport-purge-interval`) 찾아 지운다.
 
 ### 내 여행 (`trip`)
 
@@ -673,6 +676,10 @@ ORDER BY d.found_at;
 - **문서:** 저장하지 않고 부를 때마다 주문의 복사본(`checkout_trips` · 항목 · 여행자)으로 만든다. 취소하기 전까지 내용이 같다. 취소한 여행은 영수증만 주고, 거기에 수수료와 환불 금액을 함께 적는다. 이름만 읽고 여권 정보는 복호화하지 않는다. 판매자가 항공권 번호를 주지 않아 "e-티켓"이라고 부르지 않는다.
 - **테스트 안내:** 지금은 판매자가 Mock이고 토스도 테스트 키만 받으므로, 문서와 메일에 실제 예약이 아니라고 적는다(`trupass.documents.test-notice`). 판매자와 결제가 모두 실제로 바뀐 뒤에만 끈다. 문서를 만들 때의 설정을 따르므로, 끄면 예전 테스트 주문의 문서에서도 안내가 사라진다. 끄기 전에 테스트 주문을 주문마다 구분하게 바꿔야 한다.
 - **글꼴:** 나눔고딕(OFL)을 앱에 넣고 쓴 글자만 PDF에 담는다. 글꼴에 없는 글자는 악센트를 떼고, 그래도 없으면 `?`로 적는다. 한자 · 태국어로만 된 주소는 읽을 수 없게 나올 수 있다.
+- **메일 모양:** 모든 메일(확정 · 취소 · 출발 전 안내 · 자동 결제 · 계정 보안)을 `MailSheet` 한 틀로 만든다. 적은 순서대로 글과 HTML이 함께 나와 둘의 내용이 어긋나지 않는다.
+  - 메일 앱이 `<style>` · 웹 글꼴 · flex를 지우는 곳이 많아 표와 인라인 스타일만 쓴다. 색은 프론트의 `tokens.css`와 같다.
+  - 머리 그림(`core/src/main/resources/mail/header.jpg`, 1200×336)은 주소로 부르지 않고 메일에 넣는다(`cid:`). 바깥 그림을 막는 앱에서도 보인다. 로고를 사진에 얹어 두어 어두운 화면에서 색이 뒤집히지 않는다.
+  - 자동 결제 안내는 3분 안에 정해야 하므로 금액과 멈추기 버튼을 일정보다 먼저 적는다.
 - **발송 대기열(`document_mails`, V26):** 주문을 `COMPLETED`로 닫는 트랜잭션에서 `CheckoutCompletedEvent`를 받아 한 줄을 함께 적는다. 서버가 바로 꺼져도 메일이 빠지지 않는다. 확정 메일은 주문마다 한 줄뿐이다(부분 unique index). 취소가 끝나면 `CheckoutCancelledEvent`로 취소 메일을 같은 방식으로 적는다. 확정 메일이 나가기 전에 취소했으면 확정 메일은 포기하고 취소 메일만 보낸다.
 - **출발 전 안내 메일:** 출발 일주일 전 · 하루 전에 항공 · 숙소 확정서를 붙여 보낸다(`REMIND_WEEK` · `REMIND_DAY`). 해외여행이고 입국일부터 6개월 안에 만료되는 여권이 있으면 확인하라고 적는다(누구인지는 쓰지 않는다). 문서함의 메일 상태와 다시 보내기는 안내 메일을 세지 않는다. 보내지 못한 채 출발일이 되면 포기한다.
 - **보내기:** `DocumentMailSender`가 10초마다 보낼 차례인 줄을 맡아(2분) 트랜잭션 밖에서 보내고 결과를 적는다. 맡은 시간이 지나면 다른 서버가 다시 맡고, 늦게 온 결과는 적지 않는다.
@@ -708,8 +715,10 @@ ORDER BY d.found_at;
 
 - **알리는 일:** 자동으로 되돌리지 못해 멈춘 주문(`NEEDS_MANUAL_REVIEW`), 1시간 넘게 끝나지 않는 주문, 결제사와 원장이 다른 주문(`payment_differences`. 취소하는 중이면 잠깐 다를 수 있어 한 번 더 봐도 다른 것만), 끝내 보내지 못한 메일, 26시간 넘게 성공하지 못했거나 멈춘 하루 백업. 취소 · 탈퇴처럼 보내지 않기로 한 메일은 뺀다.
 - 백업은 서버의 `db-backup` 컨테이너가 한다. 10분마다 상태를 `backup_status`(V38)에 적고, core는 읽기만 한다. 적힌 상태가 없으면(로컬) 알리지 않는다.
-- 도메인마다 `OpsIssueSource`로 열려 있는 일을 준다. `ops`는 다른 도메인을 모른다.
+- 도메인마다 `OpsIssueSource`로 열려 있는 일을 준다. `ops`는 다른 도메인을 모른다. 최근 몇 건만 보면 쌓인 일이 나머지를 가리므로, 번호 순으로 500건씩 끝까지 읽고 이미 알린 것을 뺀다. 메일은 알림에 쓰는 칸만 글자로 읽어, 이 버전이 모르는 종류가 적힌 행 하나가 나머지 알림을 막지 않는다.
 - 새로 생긴 일만 한 글로 묶어 보낸다. 보낸 다음에 `ops_alerts`(V35)에 적으므로, 보내지 못하면 다음 차례에 다시 보내고 드물게 두 번 갈 수 있다. 풀렸다가 다시 생긴 일은 다시 알린다.
+- 급한 것부터 한 글에 15건까지 적는다(`OpsIssue.Level`): 돈(멈춘 주문 · 끝나지 않는 주문 · 결제 차이) → 데이터(백업) → 메일. 돈 · 데이터 문제가 15건을 넘으면 적은 것만 알린 것으로 하고 나머지는 다음 차례에 이어 적는다. 메일만 넘치면 수만 적고("외 N건") 모두 알린 것으로 한다.
+- 한 도메인을 읽다 실패하면 앞에서 찾은 일까지만 알리고, 나머지는 다음 차례에 다시 찾는다.
 - 주문번호 · 오류 코드 · 금액만 보낸다. 이름 · 이메일 · 카드 정보는 넣지 않는다.
 - 웹훅 주소는 비밀이다. 호출 로그를 남기는 공통 HTTP 클라이언트를 쓰지 않고, 실패해도 상태 코드나 예외 종류만 남긴다.
 
