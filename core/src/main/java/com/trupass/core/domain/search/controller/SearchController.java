@@ -48,6 +48,8 @@ public class SearchController {
           "새 검색 화면의 문장 3개로 검색을 시작한다. 검색은 서버 뒤에서 돌고 바로 searchId · versionNo 를 돌려준다. "
               + "진행 상태는 GET …/progress 로 폴링한다. 항공 문장은 비울 수 없고, 숙소 · 체험 문장은 빈 문자열로 보내도 된다. "
               + "이미 진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1. "
+              + "askBack 을 true 로 보내면 목적지나 여행 날짜를 알 수 없을 때 실패로 끝내지 않고 NEEDS_INPUT 으로 멈춰 질문을 준다"
+              + "(GET …/progress 의 questions). 보내지 않거나 autoPayment 를 함께 보내면 되묻지 않는다. "
               + "autoPayment 를 보내면 검색이 끝난 뒤 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. 켤 수 없으면 검색도 "
               + "시작하지 않는다: 여행자 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 자동 결제를 열지 않았으면 AUTOPAY503_1, 이미 기다리는 "
               + "자동 결제가 있으면 AUTOPAY409_1, 유효한 결제 권한이 없으면 MANDATE404_2, 권한의 승인 방식이 AUTO_AFTER_NOTICE 가 "
@@ -76,7 +78,7 @@ public class SearchController {
       summary = "검색 진행 상태",
       description =
           "검색 중 화면이 1.5초마다 읽는다. status 가 IN_PROGRESS 가 아니면 폴링을 멈춘다. COMPLETED 면 결과 화면으로, "
-              + "FAILED 면 failureReason 을 보여 준다. 문장 해석(PARSING)이 끝나기 전에는 조건 칸이 null 이다.")
+              + "FAILED 면 failureReason 을, NEEDS_INPUT 이면 questions 를 보여 준다. 문장 해석(PARSING)이 끝나기 전에는 조건 칸이 null 이다.")
   public ApiResponse<SearchResDTO.Progress> progress(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.progress(userId, searchId, versionNo));
@@ -85,7 +87,8 @@ public class SearchController {
   @PostMapping(VERSION_PATH + "/cancel")
   @Operation(
       summary = "검색 취소",
-      description = "진행 중인 검색을 멈춘다. 그 사이 검색이 끝났으면 SEARCH409_2 — FE 는 진행 상태를 다시 읽는다.")
+      description =
+          "진행 중이거나 답을 기다리는(NEEDS_INPUT) 검색을 멈춘다. 그 사이 검색이 끝났으면 SEARCH409_2 — FE 는 진행 상태를 다시 읽는다.")
   public ApiResponse<SearchResDTO.Canceled> cancel(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(commandService.cancel(userId, searchId, versionNo));
