@@ -69,6 +69,11 @@ def test_period_and_not_applicable_metrics():
     ('직항입니다.', True),
     ('리뷰 점수 9.4점입니다.', True),
     ('리뷰 점수 9.9점입니다.', False),
+    ('평점 9점입니다.', False),
+    ('평점 9.40점입니다.', True),
+    ('평점 9.50점입니다.', False),
+    ('10점 만점 중 9.4점입니다.', True),
+    ('평점 9점대 숙소입니다.', True),
 ])
 def test_reasons_must_match_the_candidate(text, ok):
     request = build_request(CASES['breakfast-osaka'], 'wide')
