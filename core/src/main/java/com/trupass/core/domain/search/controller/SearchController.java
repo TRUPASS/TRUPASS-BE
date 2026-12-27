@@ -139,7 +139,11 @@ public class SearchController {
               + "tags 는 화면에 그대로 쓰는 문구(\"추천\" · \"최저가\")다. 같은 호텔도 날짜가 다르면 stayOfferId · 금액이 다르니, "
               + "항공을 바꿀 때 같은 호텔을 유지하려면 hotelId 로 찾는다. 수정 요청으로 만든 버전에서는 앞 버전 추천(항공 1–3순위의 숙소 1–3순위)에 없던 호텔의 isNew 가 true 다. "
               + "isNew 는 추천 자리에서만 판단해서 더보기(moreFlights 의 숙소 · moreStays)는 null 이다. "
-              + "검색이 끝나기 전에는 flights 가 비어 있다. 금액은 모두 원 단위 정수다. "
+              + "aiPicks 는 \"취향 반영\" 탭에 쓰는 AI 추천 조합(최대 3개)이다. status 가 READY 면 combinations 에 조합과 이유가 있고, "
+              + "FAILED 면 만들지 못한 것, NO_TASTE 면 숙소 조건 · 여행 목적 · 관심사가 모두 없어 만들지 않은 것이다. "
+              + "항공은 flightOfferId 로 flights · moreFlights 에서 찾고, 숙소는 목록에 없는 곳일 수 있어 stay 에 정보를 모두 준다. "
+              + "탭만 바꾸면 선택한 조합은 그대로이고, 조합을 고르면 PUT …/combination 으로 바꾼다. budgetGap 이 음수면 예산 초과다. "
+              + "검색이 끝나기 전에는 flights 가 비어 있고 aiPicks 가 null 이다. 금액은 모두 원 단위 정수다. "
               + "출처마다 요금 성격이 달라서(Duffel · LiteAPI 는 테스트 요금이라 실제 판매가가 아니고, "
               + "Kiwi.com · 마이리얼트립은 조회 시점의 참고 가격) 결과에 들어간 출처의 안내를 dataNotice 에 준다.")
   public ApiResponse<SearchResDTO.Offers> offers(
@@ -161,7 +165,7 @@ public class SearchController {
   @Operation(
       summary = "조합 변경",
       description =
-          "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 더보기(moreFlights · moreStays)의 id 도 된다. "
+          "GET …/offers 의 flights[].flightOfferId · flights[].stays[].stayOfferId 로 조합을 바꾼다. 더보기(moreFlights · moreStays)와 AI 추천 조합(aiPicks)의 id 도 된다. "
               + "금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다). "
               + "다른 조합으로 바꾸면 이 검색의 자동 결제가 기다리고 있었을 때 멈춘다. "
               + "같은 값을 다시 보내도 결과가 같다. 이 검색의 후보가 아니면 COMBINATION400_1(항공) · COMBINATION400_2(숙소), "

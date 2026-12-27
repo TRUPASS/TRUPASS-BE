@@ -1,5 +1,6 @@
 package com.trupass.core.domain.search.entity;
 
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import jakarta.persistence.Column;
@@ -111,6 +112,11 @@ public class SearchVersion {
   /** AI가 쓴 결과 한 줄 요약. */
   @Column(columnDefinition = "TEXT")
   private String summary;
+
+  /** AI 조합 추천의 결과. 끝나지 않았거나 이 칸이 생기기 전에 끝난 버전이면 null. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "ai_pick_status", length = 16)
+  private AiPickStatus aiPickStatus;
 
   /** 항공 검색이 찾은 offer 수(후보로 저장한 수가 아니다). */
   @Column(name = "flight_offer_count")
@@ -230,9 +236,18 @@ public class SearchVersion {
     this.changeSummary = changeSummary;
   }
 
-  public void complete(String summary, Instant priceCheckedAt, Instant now) {
-    this.status = SearchStatus.COMPLETED;
+  /**
+   * AI 조합 추천의 결과를 남긴다.
+   *
+   * @param summary 조합이 없으면 null.
+   */
+  public void recordAiPicks(AiPickStatus status, String summary) {
+    this.aiPickStatus = status;
     this.summary = summary;
+  }
+
+  public void complete(Instant priceCheckedAt, Instant now) {
+    this.status = SearchStatus.COMPLETED;
     this.priceCheckedAt = priceCheckedAt;
     this.completedAt = now;
   }
@@ -361,6 +376,10 @@ public class SearchVersion {
 
   public String getSummary() {
     return summary;
+  }
+
+  public AiPickStatus getAiPickStatus() {
+    return aiPickStatus;
   }
 
   public Integer getFlightOfferCount() {
