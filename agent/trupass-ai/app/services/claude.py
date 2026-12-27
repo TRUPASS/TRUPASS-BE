@@ -56,6 +56,14 @@ class ModelOutputError(RuntimeError):
     """
 
 
+class ModelTimeoutError(RuntimeError):
+    """제한 시간 안에 응답이 오지 않아 우리 쪽에서 끊은 경우.
+
+    공급자가 준 오류와 구분해서, 폴백 체인이 짧게 준 시간 때문에 이 항목을 쉬게 하지 않도록 한다.
+    RuntimeError라 라우트에서는 기존처럼 503이 된다.
+    """
+
+
 class _ClaudeCaller:
     """Claude 호출과 응답 검사를 한곳에 모은다. 키 값은 오류 메시지에 절대 넣지 않는다."""
 
@@ -99,7 +107,8 @@ class _ClaudeCaller:
             status = getattr(exc, 'status_code', None)
             logger.warning('Claude %s call failed: %s status=%s %s',
                            self._model, type(exc).__name__, status, _api_error_detail(exc))
-            raise RuntimeError(f'Claude call failed: {type(exc).__name__} status={status}') from exc
+            error_type = ModelTimeoutError if isinstance(exc, anthropic.APITimeoutError) else RuntimeError
+            raise error_type(f'Claude call failed: {type(exc).__name__} status={status}') from exc
 
         if response.stop_reason == 'refusal':
             raise ModelOutputError('Claude refused the request')

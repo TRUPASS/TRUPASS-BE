@@ -5,6 +5,7 @@ import anthropic
 import httpx
 import pytest
 from fastapi import FastAPI
+from google.genai.errors import APIError
 
 from app.bootstrap import install_planner
 from app.core.cache import TTLCache
@@ -169,6 +170,46 @@ def test_llm_cut_short_by_the_budget_is_not_cooled_down():
     # 첫 항목만 쉰다. 10초밖에 못 받은 둘째 항목은 다음 요청에서 전체 시간을 받는다.
     assert chain.analyze(Mock()) == 'ok'
     assert seen == [15, 10, 25]
+
+
+def late_failure(clock, seen, seconds, error):
+    """제한 시간이 거의 다 됐을 때 error로 실패한다."""
+    def call(request):
+        seen.append(call_timeout(default=-1))
+        clock.now += seconds
+        raise error
+    return call
+
+
+def claude_error(error):
+    """Claude 구현이 SDK 오류를 바꿔서 올리는 실제 예외."""
+    analyzer = ClaudeAnalyzer('fake-key', 'claude-opus-5-5', TTLCache(600, 8))
+    analyzer._claude, _ = fake_client(error)
+    with pytest.raises(RuntimeError) as caught:
+        analyzer.analyze(TripInput(prompt='도쿄'))
+    return caught.value
+
+
+CLAUDE_REQUEST = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
+
+
+@pytest.mark.parametrize(('make_error', 'cooled_down'), [
+    # 공급자가 준 오류는 제한 시간이 거의 다 됐을 때 와도 쉬게 한다.
+    (lambda: APIError(503, {'error': {'message': 'overloaded', 'status': 'UNAVAILABLE'}}), True),
+    (lambda: httpx.ConnectError('down'), True),
+    (lambda: claude_error(anthropic.APIConnectionError(request=CLAUDE_REQUEST)), True),
+    # 짧게 준 시간이 끝나서 끊긴 경우만 쉬게 하지 않는다.
+    (lambda: httpx.ReadTimeout('slow'), False),
+    (lambda: APIError(504, {'error': {'message': 'deadline', 'status': 'DEADLINE_EXCEEDED'}}), False),
+    (lambda: claude_error(anthropic.APITimeoutError(request=CLAUDE_REQUEST)), False),
+])
+def test_only_a_timeout_in_a_shortened_attempt_skips_the_cooldown(make_error, cooled_down):
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), late_failure(clock, seen, 9.5, make_error()))
+    with pytest.raises(Exception):
+        chain.analyze(Mock())
+    assert seen == [15, 10]
+    assert ('llm#1' in chain._blocked_until) is cooled_down
 
 
 def test_bootstrap_builds_claude_first_then_gemini(env):

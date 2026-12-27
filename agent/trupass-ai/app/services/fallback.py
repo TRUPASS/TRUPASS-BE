@@ -17,7 +17,7 @@ from google.genai.errors import APIError
 from app.core.call_timeout import limit_call
 from app.domain.models import TripInput, TripRequirements
 from app.domain.recommend import Recommendation, RecommendRequest
-from app.services.claude import ModelOutputError
+from app.services.claude import ModelOutputError, ModelTimeoutError
 from app.services.recommender import InvalidRecommendation
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,16 @@ def _is_unavailable(exc: BaseException) -> bool:
     if isinstance(exc, (InvalidRecommendation, ValueError, ModelOutputError)):
         return False
     return isinstance(exc, (APIError, httpx.RequestError, RuntimeError))
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    """제한 시간이 끝나서 끊긴 오류인지. 공급자가 준 다른 오류(503, 연결 실패 등)는 아니다.
+
+    Gemini에는 제한 시간을 X-Server-Timeout으로도 보내므로, 서버가 먼저 끊으면 504(DEADLINE_EXCEEDED)로 온다.
+    """
+    if isinstance(exc, APIError):
+        return exc.code == 504
+    return isinstance(exc, (httpx.TimeoutException, ModelTimeoutError))
 
 
 class _FallbackChain:
@@ -81,8 +91,10 @@ class _FallbackChain:
                     result = call(target)
             except FALLBACK_ERRORS as exc:
                 last = exc
-                # 앞 항목이 시간을 써서 짧게 받은 시간을 다 쓴 경우는 이 항목이 죽었다고 볼 수 없다.
-                cut_short = limit < self._attempt and self._clock() - started >= limit * 0.9
+                # 앞 항목이 시간을 써서 짧게 받은 시간이 끝나 끊긴 경우는 이 항목이 죽었다고 볼 수 없다.
+                # 같은 때에 왔더라도 공급자가 준 오류면 쉬게 한다.
+                cut_short = (_is_timeout(exc) and limit < self._attempt
+                             and self._clock() - started >= limit * 0.9)
                 if self._cooldown and _is_unavailable(exc) and not cut_short:
                     self._blocked_until[label] = self._clock() + self._cooldown
                 logger.warning('LLM %s failed (%s), trying next', label, type(exc).__name__)
