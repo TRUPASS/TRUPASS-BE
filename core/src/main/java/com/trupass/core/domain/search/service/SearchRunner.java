@@ -11,7 +11,6 @@ import com.trupass.core.domain.search.service.ResultSearcher.SearchedResults;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
-import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
@@ -35,8 +34,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * {@code POST /searches}가 저장한 검색을 뒤에서 돌린다.
  *
  * <p>흐름: 문장 해석(AI) → 조건 저장(FLIGHT) → 항공·숙소 검색과 순위 정하기(항공이 끝나면 STAY, {@link ResultSearcher}) → AI 조합
- * 추천(SUMMARY) → 항공 1–3순위·항공별 숙소 1–3순위·추천 조합·기본 선택(1순위 항공 + 그 1순위 숙소) 저장(COMPLETED). 어느 단계에서 실패해도
- * 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
+ * 추천(SUMMARY) → 항공 1–3순위·항공별 숙소 1–3순위·추천 조합·기본 선택(1순위 항공 + 그 1순위 숙소) 저장(COMPLETED). AI 조합 추천은 실패해도
+ * 추천 조합 없이 끝까지 가고, 다른 단계에서 실패하면 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
  *
  * <p>요청 스레드를 붙잡지 않도록 가상 스레드에서 돈다. 동시에 도는 검색 수는 {@value #MAX_CONCURRENT_SEARCHES}개로 묶는다(외부 API·AI 호출
  * 한도). 사용자마다 하나만 돌 수 있고(DB 부분 유니크 인덱스), 하루 횟수는 {@link SearchRateLimiter}가 막는다.
@@ -154,21 +153,12 @@ public class SearchRunner implements DisposableBean {
 
     // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
     // 회원 성향(연령대 · 관심사)은 문장 조건을 보조하는 근거로 함께 넘긴다.
-    Candidates candidates = ranked.forAgent();
-    AgentClientResDTO.Recommend recommendation =
-        agentClient.recommend(
-            recommendationService.toRecommendRequest(
-                criteria, candidates, travelerProfile(version.getUserId())));
-    List<SearchResDTO.Option> options =
-        recommendationService.toOptions(recommendation, candidates, criteria);
-    if (options.isEmpty()) {
-      throw new GeneralException(TripErrorCode.INVALID_PACKAGE);
-    }
+    AiPicks picks = aiPicks(version, criteria, ranked.forAgent());
 
     // 4. 저장하고 끝낸다.
     proceed(
         writer.complete(
-            versionId, criteria, ranked, options, recommendation.summary(), priceCheckedAt));
+            versionId, criteria, ranked, picks.options(), picks.summary(), priceCheckedAt));
     log.info(
         "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} widened={}d options={} timings={}",
         versionId,
@@ -182,8 +172,29 @@ public class SearchRunner implements DisposableBean {
         ranked.distinctStays().size(),
         searched.stayOfferCount(),
         ranked.widenedDays(),
-        options.size(),
+        picks.options().size(),
         timings);
+  }
+
+  /** AI 조합 추천. 결과 순위와 기본 조합은 규칙으로 정하므로, 추천이 실패하거나 쓸 조합이 없으면 빈 추천으로 두고 검색은 끝까지 진행한다. */
+  private AiPicks aiPicks(SearchVersion version, SearchCriteria criteria, Candidates candidates) {
+    try {
+      AgentClientResDTO.Recommend recommendation =
+          agentClient.recommend(
+              recommendationService.toRecommendRequest(
+                  criteria, candidates, travelerProfile(version.getUserId())));
+      List<SearchResDTO.Option> options =
+          recommendationService.toOptions(recommendation, candidates, criteria);
+      if (!options.isEmpty()) {
+        return new AiPicks(options, recommendation.summary());
+      }
+      log.warn("search {} has no usable ai pick", version.getId());
+    } catch (GeneralException e) {
+      log.warn("search {} ai pick skipped: {}", version.getId(), e.getErrorCode().getCode());
+    } catch (RuntimeException e) {
+      log.error("search {} ai pick failed unexpectedly", version.getId(), e);
+    }
+    return AiPicks.NONE;
   }
 
   /**
@@ -258,6 +269,11 @@ public class SearchRunner implements DisposableBean {
   @Override
   public void destroy() {
     executor.close();
+  }
+
+  /** AI가 고른 조합과 한 줄 요약. 추천을 만들지 못했으면 {@link #NONE}이다. */
+  private record AiPicks(List<SearchResDTO.Option> options, String summary) {
+    static final AiPicks NONE = new AiPicks(List.of(), null);
   }
 
   /** 사용자가 취소해서 멈춘다. 실패가 아니다. */

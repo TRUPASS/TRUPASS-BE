@@ -146,8 +146,8 @@ public class SearchStepWriter {
    * {@code stay_rank})에 저장한다. 더보기는 태그가 없다. 조회할 때 순위로 추천과 더보기를 나눈다.
    *
    * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code options}는 {@link TripRecommendationService#toOptions}가
-   * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. 기본 조합 금액은 저장한 후보 금액으로
-   * {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
+   * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. AI 추천을 만들지 못했으면 비어
+   * 있다. 기본 조합 금액은 저장한 후보 금액으로 {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean complete(
