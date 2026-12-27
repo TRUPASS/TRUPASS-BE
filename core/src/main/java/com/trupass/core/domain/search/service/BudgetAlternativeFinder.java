@@ -108,7 +108,11 @@ public class BudgetAlternativeFinder implements DisposableBean {
   }
 
   private Optional<BudgetAlternative> search(AlternativeKind kind, SearchCriteria moved) {
-    RankedResults ranked = searcher.searchOtherDates(moved);
+    return searcher.findOnOtherDates(moved, ranked -> pick(kind, moved, ranked));
+  }
+
+  private static Optional<BudgetAlternative> pick(
+      AlternativeKind kind, SearchCriteria moved, RankedResults ranked) {
     return ranked.allFlights().stream()
         .filter(flight -> ResultRanker.inWindow(flight.candidate().offer(), moved))
         .flatMap(flight ->

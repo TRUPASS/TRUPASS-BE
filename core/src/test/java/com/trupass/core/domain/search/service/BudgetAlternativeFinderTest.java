@@ -36,6 +36,15 @@ class BudgetAlternativeFinderTest {
   private static final StayDates LATER = new StayDates(DEPARTURE.plusDays(1), RETURN.plusDays(1));
   private static final StayDates SHORTER = new StayDates(DEPARTURE, RETURN.minusDays(1));
 
+  /** 하루 늦게 밤 비행기로 떠나 다음 날 도착하는 일정. */
+  private static final StayDates OVERNIGHT = new StayDates(DEPARTURE.plusDays(2), LATER.checkout());
+
+  /** 하루 늦은 날의 밤 비행기 가격. null이면 없다. */
+  private Long overnightPrice;
+
+  /** 이 날 체크인하는 숙소 검색은 실패한다. */
+  private LocalDate failingCheckin;
+
   private final ResultRanker ranker = new ResultRanker(usd1400());
   private final List<SearchClientReqDTO.Flight> flightRequests = new CopyOnWriteArrayList<>();
   private final List<SearchClientReqDTO.Stay> stayRequests = new CopyOnWriteArrayList<>();
@@ -121,6 +130,29 @@ class BudgetAlternativeFinderTest {
     assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
   }
 
+  @Test
+  void 앞_일정에서_찾으면_다음_일정의_숙소는_조회하지_않는다() {
+    overnightPrice = 600_000L;
+    failingCheckin = OVERNIGHT.checkin();
+
+    assertThat(find(budget(), 900_000, Map.of(LATER, 500_000L)))
+        .extracting(BudgetAlternative::dates)
+        .containsExactly(LATER);
+    assertThat(stayRequests)
+        .extracting(SearchClientReqDTO.Stay::checkin)
+        .containsExactly(LATER.checkin());
+  }
+
+  @Test
+  void 한_일정의_숙소_검색이_실패하면_다음_일정에서_찾는다() {
+    overnightPrice = 600_000L;
+    failingCheckin = LATER.checkin();
+
+    assertThat(find(budget(), 900_000, Map.of(LATER, 500_000L)))
+        .extracting(BudgetAlternative::dates, BudgetAlternative::totalKrw)
+        .containsExactly(tuple(OVERNIGHT, 900_000L));
+  }
+
   private static SearchCriteria budget() {
     return criteria(BUDGET, null, null, null);
   }
@@ -149,11 +181,19 @@ class BudgetAlternativeFinderTest {
           if (price == 0) {
             sleepLong();
           }
-          return List.of(flight(request.departureDate(), request.returnDate(), price));
+          FlightOffer daytime = flight(request.departureDate(), request.returnDate(), price);
+          return overnightPrice == null
+              ? List.of(daytime)
+              : List.of(
+                  daytime,
+                  flight(request.departureDate(), request.returnDate(), overnightPrice, 23));
         };
     StaySearchClient stays =
         request -> {
           stayRequests.add(request);
+          if (request.checkin().equals(failingCheckin)) {
+            throw new IllegalStateException("supplier down");
+          }
           return List.of(stay("h1", 300_000L, 8.5, 100));
         };
     ZoneId seoul = ZoneId.of("Asia/Seoul");
@@ -183,15 +223,21 @@ class BudgetAlternativeFinderTest {
   }
 
   private static FlightOffer flight(LocalDate departure, LocalDate returning, long krw) {
+    return flight(departure, returning, krw, 9);
+  }
+
+  private static FlightOffer flight(
+      LocalDate departure, LocalDate returning, long krw, int departureHour) {
     return new FlightOffer(
         "DUFFEL_TEST",
-        "off_LJ_" + departure + returning,
+        "off_LJ_" + departure + returning + departureHour,
         "LJ",
         "LJ Airways",
         Money.krw(krw),
         null,
         List.of(
-            slice("GMP", "KIX", "LJ201", departure.atTime(9, 0), Duration.ofMinutes(110)),
+            slice(
+                "GMP", "KIX", "LJ201", departure.atTime(departureHour, 0), Duration.ofMinutes(110)),
             slice("KIX", "GMP", "LJ202", returning.atTime(10, 0), Duration.ofMinutes(115))),
         null);
   }

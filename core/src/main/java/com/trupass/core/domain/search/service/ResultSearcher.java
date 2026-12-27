@@ -17,11 +17,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,7 +54,7 @@ public class ResultSearcher {
    */
   static final int MAX_STAY_DATES = 6;
 
-  /** {@link #searchOtherDates}에서 숙소를 찾는 일정 수 상한. 밤 비행기처럼 도착일이 다른 항공까지 본다. */
+  /** {@link #findOnOtherDates}에서 숙소를 찾는 일정 수 상한. 밤 비행기처럼 도착일이 다른 항공까지 본다. */
   static final int MAX_OTHER_STAY_DATES = 2;
 
   private final FlightSearchClient flightSearchClient;
@@ -137,23 +139,40 @@ public class ResultSearcher {
   }
 
   /**
-   * 사용자가 말한 날짜가 아닌 날짜로 찾는다. 날짜를 더 넓히지 않고, 유료 공급사는 저장해 둔 결과만 쓴다. 항공이나 숙소가 없으면 {@code flights}가 빈
-   * 결과다.
+   * 사용자가 말한 날짜가 아닌 날짜에서 조합 하나를 찾는다. 날짜를 더 넓히지 않고, 유료 공급사는 저장해 둔 결과만 쓴다.
+   *
+   * <p>도착일이 다른 항공이 섞이면 숙소 일정이 여럿이다. 순위가 앞선 항공의 일정부터 하나씩 숙소를 찾고, {@code pick}이 고르면 바로 멈춘다. 다음 일정을
+   * 찾다가 실패하거나 시간이 지나 이미 찾은 조합을 잃지 않기 위해서다. 한 일정의 숙소 검색이 실패하면 그 일정만 건너뛴다.
    *
    * @param criteria 찾을 날짜를 넣은 조건.
+   * @param pick 한 일정의 결과에서 조합을 고른다. 맞는 것이 없으면 비어 있다.
    */
-  RankedResults searchOtherDates(SearchCriteria criteria) {
+  <T> Optional<T> findOnOtherDates(
+      SearchCriteria criteria, Function<RankedResults, Optional<T>> pick) {
     List<FlightPick> picks =
         ranker.rankFlights(
             searchFlights(criteria, criteria.departureDate(), criteria.returnDate(), false),
             criteria);
-    Map<StayDates, List<StayOffer>> staysByDates = new LinkedHashMap<>();
-    picks.stream()
-        .map(FlightPick::dates)
-        .distinct()
-        .limit(MAX_OTHER_STAY_DATES)
-        .forEach(dates -> staysByDates.put(dates, searchStays(criteria, dates, false)));
-    return ranker.assemble(picks, staysByDates, criteria, StayTaste.NONE);
+    List<StayDates> stayDates =
+        picks.stream().map(FlightPick::dates).distinct().limit(MAX_OTHER_STAY_DATES).toList();
+    for (StayDates dates : stayDates) {
+      List<StayOffer> stays;
+      try {
+        stays = searchStays(criteria, dates, false);
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw e;
+        }
+        log.warn("stay search {} (other dates) failed, skipping: {}", dates, e.toString());
+        continue;
+      }
+      Optional<T> found =
+          pick.apply(ranker.assemble(picks, Map.of(dates, stays), criteria, StayTaste.NONE));
+      if (found.isPresent()) {
+        return found;
+      }
+    }
+    return Optional.empty();
   }
 
   /** 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. */
