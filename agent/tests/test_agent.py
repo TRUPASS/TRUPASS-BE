@@ -86,8 +86,8 @@ def test_build_root_agent_uses_model_from_settings() -> None:
         build_root_agent(Settings(gemini_model=""))
 
 
-async def _search(transport: httpx.MockTransport) -> list[OfferRef]:
-    async with CoreClient("http://core.test", transport=transport) as client:
+async def _search(transport: httpx.MockTransport, internal_api_key: str = "") -> list[OfferRef]:
+    async with CoreClient("http://core.test", transport=transport, internal_api_key=internal_api_key) as client:
         response = await client.search_offers(
             SearchOffersRequest(
                 destination="Osaka", start_date=date(2026, 12, 1), end_date=date(2026, 12, 3), travelers=2
@@ -103,6 +103,7 @@ def test_core_client_calls_internal_search_offers() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["path"] = request.url.path
+        seen["key"] = request.headers.get("X-Internal-API-Key")
         seen["body"] = request.read().decode()
         return httpx.Response(
             200,
@@ -125,11 +126,20 @@ def test_core_client_calls_internal_search_offers() -> None:
             },
         )
 
-    offers = asyncio.run(_search(httpx.MockTransport(handler)))
+    offers = asyncio.run(_search(httpx.MockTransport(handler), internal_api_key="internal-test"))
     assert seen["path"] == "/internal/tools/search-offers"
+    assert seen["key"] == "internal-test"
     assert '"startDate":"2026-12-01"' in str(seen["body"])
     assert offers[0].offer_id == "A-1"
     assert offers[0].amount == 320000
+
+
+def test_core_client_reads_internal_key_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEY", "internal-from-env")
+    client = CoreClient.from_settings(Settings())
+    assert client._client.headers["X-Internal-API-Key"] == "internal-from-env"
+    monkeypatch.delenv("INTERNAL_API_KEY")
+    assert "X-Internal-API-Key" not in CoreClient.from_settings(Settings())._client.headers
 
 
 def test_core_client_raises_core_error_code_on_failure() -> None:

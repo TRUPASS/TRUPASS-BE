@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore")
 
     core_base_url: str = "http://localhost:8080"
+    internal_api_key: SecretStr = SecretStr("")
     gemini_model: str = ""
     google_api_key: SecretStr | None = None
     core_timeout_seconds: float = 10.0

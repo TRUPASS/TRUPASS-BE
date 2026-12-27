@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -93,6 +94,26 @@ class MailSheetTest {
     assertThat(mail.html())
         .contains("표식", "href=\"https://fe.example/a?b=1&amp;c=2\"")
         .doesNotContain("주소가 없는 버튼");
+  }
+
+  @Test
+  void 항공편은_공항마다_시각과_날짜를_함께_적는다() {
+    MailSheet sheet = new MailSheet(Tone.GOOD, "표식", "제목", "첫 문장");
+    sheet.flight(
+        new MailSheet.Flight(
+            "가는 편",
+            "대한항공 KE 703",
+            "ICN",
+            LocalDateTime.parse("2026-12-18T23:10"),
+            "NRT",
+            LocalDateTime.parse("2026-12-19T01:35")));
+
+    MailText mail = sheet.toText(false);
+
+    assertThat(mail.plain())
+        .contains("2026년 12월 18일 (금) 23:10 인천 (ICN) → 2026년 12월 19일 (토) 01:35 나리타 (NRT)");
+    assertThat(mail.html().replaceAll("<[^>]+>", " ").replaceAll("\\s+", " "))
+        .contains("23:10 인천 (ICN) 12월 18일 (금) → 01:35 나리타 (NRT) 12월 19일 (토)");
   }
 
   static Stream<Arguments> mails() {

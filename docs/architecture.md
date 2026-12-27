@@ -184,7 +184,7 @@ FE ── POST /auth/refresh {refreshToken} ──▶ 새 토큰 쌍 (refresh to
 FE ── POST /auth/logout {refreshToken} ──▶ 그 세션의 refresh token 폐기 + 그 사용자의 access token 폐기
 ```
 
-- 열린 경로: `/auth/**`, `/internal/**`(agent 전용, 운영은 Caddy가 차단), `/webhooks/**`, `/terms`, health, Swagger. 나머지는 모두 로그인이 필요하다.
+- 열린 경로: `/auth/**`, `/webhooks/**`, `/terms`, health, Swagger. `/internal/**`은 agent 전용이라 로그인 대신 `X-Internal-API-Key`를 요구한다(`InternalApiAccess`). 나머지는 모두 로그인이 필요하다.
 - controller에서 로그인 사용자는 `@LoginUserId Long userId`로 받는다. OpenAPI 스펙에는 나오지 않는다(`SwaggerConfig`).
 - 토큰이 없으면 `COMMON401`, 틀리거나 만료되거나 폐기됐으면 `COMMON401_1`.
 - 설정: `GOOGLE_OAUTH_CLIENT_IDS`(Google OAuth 클라이언트 ID), `TRUPASS_JWT_SECRET`(32바이트 이상, prod 필수), `TRUPASS_ENCRYPTION_KEY`(DB 필드 암호화 키, base64 32바이트, prod 필수), 운영은 `TRUPASS_CORS_ALLOWED_ORIGINS`(FE 주소). 패스키 재확인은 `TRUPASS_PASSKEY_RP_ID`(스킴 · 포트 · 경로 없는 호스트), `TRUPASS_PASSKEY_ALLOWED_ORIGINS`(패스키를 받을 FE origin. CORS 허용 origin에도 있어야 하고 호스트가 RP ID와 같거나 그 하위여야 한다). 없으면 탈퇴 · 결제수단 변경 · 패스키 API가 `PASSKEY503_2`다.
@@ -232,6 +232,7 @@ JWT는 서명·만료·발급자만 보므로, refresh token을 폐기해도 이
 같은 refresh token으로 `POST /auth/refresh`가 동시에 와도 한 건만 성공한다(#17).
 
 - `consume`은 토큰 행을 `SELECT ... FOR UPDATE`(`findByTokenHashForUpdate`)로 읽는다. 뒤에 온 요청은 앞 요청이 커밋할 때까지 기다렸다가 "폐기됨"을 읽고 재사용 감지 분기로 간다.
+- 재발급 · 재사용 감지 · 로그아웃은 토큰 행보다 회원 행을 먼저 잠근다(`UserService.lockUser`). 토큰 행만 잠그면 같은 회원의 다른 토큰으로 하는 재발급과 겹친다. 이미 쓴 토큰이 다시 와서 모두 폐기하는 동안 더 새 토큰으로 하던 재발급이 새 토큰을 커밋하면, 그 토큰은 폐기를 피해 살아남는다. 훔친 토큰으로 재발급을 되풀이하면 감지를 피할 수 있었다. 탈퇴도 회원 행을 먼저 잠그므로 순서가 같다.
 - 동시에 온 두 번째 요청도 재사용(탈취)으로 본다. 그 사용자의 refresh token을 모두 폐기하고 기준 시각을 남기므로, 앞 요청이 받은 새 토큰 쌍까지 막힌다. 결제를 다루는 서비스라 탈취를 놓치는 쪽보다 정상 사용자가 다시 로그인하는 쪽을 골랐다. FE는 재발급을 한 번에 하나씩 보내므로 정상 사용자가 겪을 일은 드물다.
 - 그래서 재발급(소비 → access token 생성 → refresh token 저장)은 `AuthService.refresh`의 한 트랜잭션이다. 새 refresh token이 따로 커밋되면 뒤 요청의 일괄 폐기를 피해 살아남는다. 외부 호출이 없어 규칙 6과 부딪히지 않는다. 로그인은 Google 검증 때문에 여전히 트랜잭션을 열지 않는다.
 - 기준 시각(`now`)은 락을 잡은 뒤에 읽는다. 앞 요청의 access token은 커밋 전에 만들어지므로 그 발급 시각은 늘 기준 시각 이하가 된다.
@@ -297,6 +298,8 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 3. `POST /passkeys/reset/complete`: 7일 안에 다시 로그인해 끝낸다. 결제 권한 폐기 → 카드 삭제(결제사 포함) → 패스키 삭제 순이다. 결제사가 실패하면 패스키는 남고 다시 부르면 된다.
 
 - 본인 확인은 Google 로그인뿐이다. Google 계정을 빼앗은 사람도 72시간 뒤에는 초기화할 수 있으므로, 예전 카드로 결제할 수 없게 카드와 결제 권한을 함께 없앤다. 예약 취소(환불은 원래 카드로 간다)와 탈퇴는 할 수 있게 된다.
+- 마지막 패스키를 직접 지운 뒤 새로 등록할 때도 같은 규칙이다. 패스키가 하나도 없으면 방금 한 Google 로그인만으로 첫 패스키를 만들 수 있다. 그래서 저장하기 전에 남아 있는 결제 권한과 카드를 없애고 메일로 알린다(`OldCardRemover`). 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다.
+- 같은 회원의 등록이 겹치면 하나만 된다(`PasskeyRegistrationStore`). 지울 카드를 고를 때와 저장할 때 회원 행을 잠그고 패스키 유무를 다시 본다. 결제사 호출은 잠금 밖에서 한다. 그사이 다른 등록이 끝났거나, 재확인에 쓴 패스키까지 모두 지워졌으면 `PASSKEY400_1`이다.
 - 메일이 실제로 나가지 않는 설정(`clients.mail=mock`)에서는 주인이 알 길이 없어 닫혀 있다(`PASSKEY503_3`, `available=false`). local 프로필에서만 열고 1분만 기다린다.
 - 요청 · 취소 · 완료는 `passkey_resets`(V29)에 남는다.
 
@@ -440,7 +443,7 @@ agent (tools)   ──▶  core /internal/tools/*    "이 조건으로 상품 �
 
 - agent는 **외부 API(Duffel, 토스 등)를 직접 부르지 않는다.** 항상 core를 통한다.
 - agent는 **금액을 만들거나 바꾸지 않는다.** 상품 ID를 조합하고, 금액은 core가 확정한다.
-- `/internal/**`은 agent 전용이다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
+- `/internal/**`은 agent 전용이다. core가 agent를 부를 때 쓰는 것과 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 보내야 하고, 서버에 키가 없으면 모두 거절한다. local만 키 없이 연다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
 - core 응답은 `ApiResponse` 형식이라 agent의 `CoreClient`가 `result`를 꺼내 쓰고, 실패면 `CoreApiError`(core 에러 코드 포함)를 던진다.
 - JSON 필드는 양쪽 모두 camelCase다.
 
@@ -630,7 +633,7 @@ ORDER BY d.found_at;
 - 취소하는 중에 온 결제 취소 웹훅은 진행 중인 주문과 같이 `CHECKOUT409_1`로 답해 나중에 다시 받는다.
 - 정하지 않은 것: 항공이나 숙소만 따로 취소하기, 출발한 뒤의 환불, Trupass 취소 수수료.
 
-회원이 탈퇴하면 진행 중이 아닌 주문의 여행자 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다).
+회원이 탈퇴하면 여행자의 여권 세 칸을 지운다(이름 · 금액은 거래 기록으로 남는다). 예약하거나 되돌리는 중(`IN_PROGRESS` · `COMPENSATING`)이던 주문은 판매자에게 여권 정보를 넘겨야 해서 그때는 남기고, 주문이 끝나면 `WithdrawnPassportCleaner`가 10분마다(`trupass.checkout.withdrawn-passport-purge-interval`) 찾아 지운다.
 
 ### 내 여행 (`trip`)
 

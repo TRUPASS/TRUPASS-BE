@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,7 +48,8 @@ public class UserService {
   @Transactional
   public UserResDTO.GoogleLogin loginWithGoogle(UserReqDTO.GoogleProfile profile) {
     Instant now = clock.instant();
-    Optional<User> existing = userRepository.findByGoogleSub(profile.sub());
+    // 잠그지 않으면 그사이 커밋된 탈퇴를 읽어 둔 값(모든 열)으로 덮어써, 지운 개인정보와 계정이 되살아난다.
+    Optional<User> existing = userRepository.findByGoogleSubForUpdate(profile.sub());
     if (existing.isPresent()) {
       User user = existing.get();
       user.recordGoogleLogin(profile.email(), profile.name(), profile.pictureUrl(), now);
@@ -74,7 +76,8 @@ public class UserService {
     if (request.birthYear() > Year.now(clock).getValue()) {
       throw new GeneralException(UserErrorCode.INVALID_BIRTH_YEAR);
     }
-    User user = findActiveUser(userId);
+    // 로그인과 같은 이유로 잠근다. 동시에 온 저장끼리도 한 줄로 서서 약관 동의를 두 번 넣지 않는다.
+    User user = findActiveUserForUpdate(userId);
     Instant now = clock.instant();
     List<User.AgreementChange> changes =
         user.updateProfile(
@@ -123,6 +126,15 @@ public class UserService {
   }
 
   /**
+   * 회원 행을 잠근다. 탈퇴했는지는 보지 않는다. 같은 회원의 refresh token을 바꾸는 일(재발급 · 재사용 감지 · 로그아웃)을 탈퇴와 함께 한 줄로 세울 때
+   * 쓴다. 부르는 쪽 트랜잭션 안에서만 쓸 수 있다.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockUser(Long userId) {
+    userRepository.findByIdForUpdate(userId);
+  }
+
+  /**
    * 추천(trip → AI agent)에 쓰는 회원 성향. 출생 연도 대신 연령대(10살 단위, 연 나이 기준)만 넘긴다. 회원 정보 입력 전이면 연령대는 null, 관심사는
    * 빈 목록이다.
    */
@@ -141,6 +153,12 @@ public class UserService {
   @Transactional(readOnly = true)
   public Optional<String> findMailAddress(Long userId) {
     return userRepository.findById(userId).filter(u -> !u.isWithdrawn()).map(User::getEmail);
+  }
+
+  /** 탈퇴한 회원 번호를 {@code afterId} 다음부터 번호 순으로 많아야 {@code limit}개. 탈퇴할 때 지우지 못한 것을 뒤에서 지우는 작업이 쓴다. */
+  @Transactional(readOnly = true)
+  public List<Long> withdrawnUserIds(long afterId, int limit) {
+    return userRepository.findWithdrawnIds(afterId, Limit.of(limit));
   }
 
   /** 나이를 10살 단위로 내린다. 34 → 30, 9 → 0 */

@@ -1,13 +1,10 @@
 package com.trupass.core.domain.passkey.service;
 
 import com.trupass.core.domain.document.service.AccountMailService;
-import com.trupass.core.domain.mandate.service.MandateRevokeService;
 import com.trupass.core.domain.passkey.dto.PasskeyResDTO;
 import com.trupass.core.domain.passkey.entity.PasskeyReset;
 import com.trupass.core.domain.passkey.exception.PasskeyErrorCode;
 import com.trupass.core.domain.passkey.repository.PasskeyCredentialRepository;
-import com.trupass.core.domain.payment.exception.PaymentErrorCode;
-import com.trupass.core.domain.payment.service.PaymentMethodService;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.config.PasskeyRelyingParty;
@@ -33,7 +30,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class PasskeyResetService {
   private static final Logger log = LoggerFactory.getLogger(PasskeyResetService.class);
-  private static final DateTimeFormatter SEOUL_TIME =
+  static final DateTimeFormatter SEOUL_TIME =
       DateTimeFormatter.ofPattern("yyyy년 M월 d일 HH:mm").withZone(ZoneId.of("Asia/Seoul"));
 
   private final PasskeyResetStore store;
@@ -41,8 +38,7 @@ public class PasskeyResetService {
   private final UserService userService;
   private final RecentLoginGate recentLoginGate;
   private final PasskeyChallengeStore challengeStore;
-  private final MandateRevokeService mandateRevokeService;
-  private final PaymentMethodService paymentMethodService;
+  private final OldCardRemover oldCardRemover;
   private final AccountMailService accountMailService;
   private final PasskeyRelyingParty relyingParty;
   private final Duration wait;
@@ -56,8 +52,7 @@ public class PasskeyResetService {
       UserService userService,
       RecentLoginGate recentLoginGate,
       PasskeyChallengeStore challengeStore,
-      MandateRevokeService mandateRevokeService,
-      PaymentMethodService paymentMethodService,
+      OldCardRemover oldCardRemover,
       AccountMailService accountMailService,
       PasskeyRelyingParty relyingParty,
       TrupassProperties properties,
@@ -67,8 +62,7 @@ public class PasskeyResetService {
     this.userService = userService;
     this.recentLoginGate = recentLoginGate;
     this.challengeStore = challengeStore;
-    this.mandateRevokeService = mandateRevokeService;
-    this.paymentMethodService = paymentMethodService;
+    this.oldCardRemover = oldCardRemover;
     this.accountMailService = accountMailService;
     this.relyingParty = relyingParty;
     this.wait = properties.passkey().reset().waitTime();
@@ -153,16 +147,7 @@ public class PasskeyResetService {
     requireRecentLogin(userId);
     store.requireReady(userId);
 
-    mandateRevokeService.revokeActive(userId);
-    for (Long paymentMethodId : paymentMethodService.activeCardIds(userId)) {
-      try {
-        paymentMethodService.delete(userId, paymentMethodId);
-      } catch (GeneralException e) {
-        if (e.getErrorCode() != PaymentErrorCode.PAYMENT_METHOD_NOT_FOUND) {
-          throw e;
-        }
-      }
-    }
+    oldCardRemover.remove(userId);
     int deleted = store.complete(userId);
     // 진행 중이던 등록 · 재확인은 버린다. 지운 패스키로 받아 둔 재확인 토큰은 require가 걸러 낸다.
     challengeStore.discardAll(userId);
