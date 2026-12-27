@@ -22,12 +22,12 @@ METRICS = {
 
 _AMOUNT = re.compile(r'\d[\d,.]*\s*[십백천만억]*\s*원|₩|KRW', re.IGNORECASE)
 _AGE = re.compile(r'\d0\s*대(?!\s*[의를]?\s*(?:객실|차량))|연령|나이')
-_OVER_BUDGET = re.compile(r'예산[^.]*(?:넘|초과|벗어|웃돌|부족)')
+_OVER_BUDGET = re.compile(r'예산[^.]*(?:넘|초과|벗어|웃돌|부족|(?:조합|숙소|후보)[이가은는]?\s*없)')
 _SCORE = re.compile(r'(\d{1,2}\.\d)\s*점')
 _NEGATED = r'(?!\s*(?:은|는|이|가|하지|되지)?\s*(?:아니|않|안\s|없|불가))'
 _DIRECT = re.compile('직항' + _NEGATED)
 _BREAKFAST = re.compile(r'조식(?:이|도|을)?\s*포함' + _NEGATED)
-_REFUND = re.compile(r'무료\s*취소|(?:환불|취소)(?:이|도|가)?\s*가능' + _NEGATED)
+_REFUND = re.compile(r'(?:무료\s*취소|(?:환불|취소)(?:이|도|가)?\s*가능)' + _NEGATED)
 
 
 def has_breakfast(stay: StayCandidate) -> bool:
