@@ -40,6 +40,12 @@ def test_narrow_stays_follow_the_core_rule():
     assert in_period(request.flights[0].outbound.departing_at, 'morning')
 
 
+def test_korean_carriers_come_before_cheaper_foreign_ones():
+    case = next(case for case in CASES if case['id'] == 'breakfast-osaka')
+    numbers = [f.outbound.flight_numbers[0] for f in build_request(case, 'narrow').flights]
+    assert numbers == ['RS711', '7C1302', 'BX172']
+
+
 def test_budget_cases_cover_both_possible_and_impossible():
     def cheapest_total(name):
         request = build_request(next(case for case in CASES if case['id'] == name), 'wide')

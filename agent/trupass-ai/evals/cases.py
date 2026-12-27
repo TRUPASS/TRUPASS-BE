@@ -21,6 +21,8 @@ LIMITS: dict[CandidateSet, tuple[int, int]] = {'narrow': (3, 3), 'wide': (8, 15)
 # core DeparturePeriod와 같은 뜻의 시간대. [시작, 끝)
 PERIOD_HOURS = {'morning': (6, 12), 'afternoon': (12, 18), 'evening': (18, 24)}
 KOREA_UTC_OFFSET = 9
+# core ResultRanker.KOREAN_CARRIERS와 같은 목록
+KOREAN_CARRIERS = {'KE', 'OZ', '7C', 'LJ', 'TW', 'BX', 'RS', 'ZE', 'YP', 'RF', 'WE'}
 
 Case = dict[str, Any]
 
@@ -55,6 +57,12 @@ def _leg(origin: str, to: str, day: date, clock: str, minutes: int, offset_hours
             'flight_numbers': [number]}
 
 
+def _foreign_legs(flight: dict[str, Any]) -> int:
+    """외국 항공사가 운항하는 구간 수. 가상 항공편은 편명 앞 두 글자가 운항사다."""
+    return sum(number[:2] not in KOREAN_CARRIERS
+               for leg in (flight['outbound'], flight['inbound']) for number in leg['flight_numbers'])
+
+
 def _flights(case: Case, pools: dict[str, Any], city: dict[str, Any]) -> list[dict[str, Any]]:
     out_day = date.fromisoformat(case['departure_date'])
     back_day = out_day + timedelta(days=case['nights'])
@@ -70,10 +78,10 @@ def _flights(case: Case, pools: dict[str, Any], city: dict[str, Any]) -> list[di
                             f['stops'], f['inbound_no']),
         })
     period, budget = case['trip'].get('departure_period'), case['budget_krw']
-    # core처럼 원하는 시간대 → 예산 안 → 경유 적은 순 → 싼 순. 항공사 번갈아 놓기는 항공사가 모두 달라 필요 없다.
+    # core처럼 원하는 시간대 → 예산 안 → 경유 적은 순 → 외국 항공사 구간 적은 순 → 싼 순. 항공사 번갈아 놓기는 항공사가 모두 달라 필요 없다.
     return sorted(flights, key=lambda f: (not in_period(f['outbound']['departing_at'], period),
                                           budget is not None and f['price_krw'] > budget,
-                                          f['outbound']['stops'], f['price_krw']))
+                                          f['outbound']['stops'], _foreign_legs(f), f['price_krw']))
 
 
 def _stays(case: Case, pools: dict[str, Any], city: dict[str, Any], flight_price: int) -> list[dict[str, Any]]:
