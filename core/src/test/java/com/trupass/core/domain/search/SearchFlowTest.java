@@ -8,6 +8,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -408,26 +409,27 @@ class SearchFlowTest {
             .andReturn()
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
-    assertThat(offers).contains("lp1").doesNotContain("ryokan");
+    DocumentContext result = JsonPath.parse(offers);
+    List<String> rankedHotels = result.read("$.result.flights..hotelId");
+    assertThat(rankedHotels).contains("lp1").doesNotContain("ryokan");
+    assertThat(result.read("$.result.aiPicks.combinations[0].stay.hotelName", String.class))
+        .isEqualTo("숲 온천 료칸");
     long flightId = id(offers, "$.result.flights[0].flightOfferId");
     combination(token, searchId)
         .andExpect(
             jsonPath("$.result.stay.stayOfferId")
                 .value(id(offers, "$.result.flights[0].stays[0].stayOfferId")));
 
-    Long ryokanId =
-        jdbc.queryForObject(
-            "select s.id from search_options o join search_stay_offers s on s.id = o.stay_offer_id"
-                + " join search_versions v on v.id = o.search_version_id"
-                + " where v.search_id = ? and s.hotel_name = '숲 온천 료칸'",
-            Long.class,
-            searchId);
+    long ryokanId = id(offers, "$.result.aiPicks.combinations[0].stay.stayOfferId");
     changeCombination(
             token,
             searchId,
             "{\"flightOfferId\":" + flightId + ",\"stayOfferId\":" + ryokanId + "}")
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.result.stayAmount").value(500_000));
+        .andExpect(jsonPath("$.result.stayAmount").value(500_000))
+        .andExpect(
+            jsonPath("$.result.totalAmount")
+                .value(id(offers, "$.result.aiPicks.combinations[0].totalAmount")));
   }
 
   private static SearchClientResDTO.StayOffer renamed(
@@ -949,6 +951,80 @@ class SearchFlowTest {
     assertCompletedWithoutAiPick(token, startedId(token));
   }
 
+  @Test
+  void AI_추천_조합은_이유와_합계를_주고_끝나기_전에는_없다() throws Exception {
+    // 숙소를 비싸게 해서 예산 100만 원을 넘긴다
+    willReturn(List.of(stay("lp1", 700_000, "BI", "Breakfast Included")))
+        .given(staySearchClient)
+        .search(any());
+    String token = accessToken("sub-search-ai-picks");
+    holdPlan();
+    long searchId = startedId(token);
+    offers(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.aiPicks").value(nullValue()));
+    planGate.countDown();
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String offers =
+        offers(token, searchId)
+            .andExpect(jsonPath("$.result.aiPicks.status").value("READY"))
+            .andExpect(jsonPath("$.result.aiPicks.summary").value("오사카 2박 조합입니다."))
+            .andExpect(jsonPath("$.result.aiPicks.combinations.length()").value(1))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].rank").value(1))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].title").value("가성비 조합"))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].reason").value("가장 싼 항공과 숙소입니다."))
+            .andExpect(
+                jsonPath("$.result.aiPicks.combinations[0].stay.breakfastIncluded").value(true))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].totalAmount").value(1_080_000))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].budgetGap").value(-80_000))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(id(offers, "$.result.aiPicks.combinations[0].flightOfferId"))
+        .isEqualTo(id(offers, "$.result.flights[0].flightOfferId"));
+
+    // 상태 칸이 생기기 전에 끝난 버전은 저장된 조합으로 상태를 정한다
+    jdbc.update("UPDATE search_versions SET ai_pick_status = NULL WHERE search_id = ?", searchId);
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("READY"));
+    jdbc.update(
+        "DELETE FROM search_options WHERE search_version_id IN"
+            + " (SELECT id FROM search_versions WHERE search_id = ?)",
+        searchId);
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("FAILED"));
+  }
+
+  @Test
+  void 취향_정보가_없으면_AI를_부르지_않고_나중에_관심사를_등록해도_상태가_그대로다() throws Exception {
+    given(agentClient.plan(any())).willReturn(plan(null, null, null, List.of()));
+    String token = accessToken("sub-search-no-taste");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    verify(agentClient, never()).recommend(any());
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(2))
+        .andExpect(jsonPath("$.result.notices").value(not(hasItem(containsString("AI 추천")))))
+        .andExpect(jsonPath("$.result.aiPicks.status").value("NO_TASTE"))
+        .andExpect(jsonPath("$.result.aiPicks.combinations").value(empty()));
+    combination(token, searchId).andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            put("/users/me/profile")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"nickname":"나중여행자","birthYear":1994,"interests":["RELAXATION"],
+                     "agreements":{"termsOfService":true,"privacyCollection":true}}
+                    """))
+        .andExpect(status().isOk());
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("NO_TASTE"));
+  }
+
   /** 순위와 기본 조합은 AI가 성공했을 때와 같고, AI 추천 조합과 요약만 없다. */
   private void assertCompletedWithoutAiPick(String token, long searchId) throws Exception {
     assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
@@ -958,6 +1034,9 @@ class SearchFlowTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.result.flights.length()").value(2))
             .andExpect(jsonPath("$.result.notices").value(hasItem(containsString("AI 추천을 만들지 못해"))))
+            .andExpect(jsonPath("$.result.aiPicks.status").value("FAILED"))
+            .andExpect(jsonPath("$.result.aiPicks.summary").value(nullValue()))
+            .andExpect(jsonPath("$.result.aiPicks.combinations").value(empty()))
             .andReturn()
             .getResponse()
             .getContentAsString();
@@ -1280,6 +1359,11 @@ class SearchFlowTest {
   }
 
   private static AgentClientResDTO.Plan plan() {
+    return plan("휴식", "맛집", "편하게", List.of("역 근처"));
+  }
+
+  private static AgentClientResDTO.Plan plan(
+      String purpose, String goal, String satisfaction, List<String> stayPreferences) {
     LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
     return new AgentClientResDTO.Plan(
         "prompt_1",
@@ -1290,11 +1374,11 @@ class SearchFlowTest {
             departure.plusDays(2),
             2,
             BUDGET,
-            "휴식",
-            "맛집",
-            "편하게",
+            purpose,
+            goal,
+            satisfaction,
             null,
-            List.of("역 근처"),
+            stayPreferences,
             List.of(),
             "morning",
             List.of()),
