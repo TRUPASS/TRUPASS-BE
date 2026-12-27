@@ -3,10 +3,12 @@ package com.trupass.core.domain.search.dto;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -62,6 +64,20 @@ public final class SearchReqDTO {
       return travelerIds == null || new HashSet<>(travelerIds).size() == travelerIds.size();
     }
   }
+
+  /**
+   * {@code POST …/answers}. 되묻기 질문의 답. 선택지의 값을 그대로 보내거나 직접 고른 값을 보낸다.
+   *
+   * @param destinationCityCode 지원 도시 코드(예: {@code OSA}).
+   * @param departureDate 출발일. 오늘 이후여야 한다.
+   * @param returnDate 돌아오는 날. 비우면 2박 3일로 검색한다.
+   * @param travelers 인원. 비우면 문장에서 찾은 인원, 그것도 없으면 1명으로 검색한다.
+   */
+  public record Answer(
+      @Nullable @Size(max = 10) String destinationCityCode,
+      @Nullable LocalDate departureDate,
+      @Nullable LocalDate returnDate,
+      @Nullable @Min(1) Integer travelers) {}
 
   /**
    * {@code PUT …/combination}. 검색 결과 후보 중 다른 항공·숙소로 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다).

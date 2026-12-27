@@ -140,26 +140,26 @@ public class SearchRunner implements DisposableBean {
 
     // 1. 문장 해석. 출발지는 문장에서만 찾는다(없으면 resolver가 서울로 채우고 안내를 남긴다).
     // 수정 요청으로 만든 버전이면 지금까지 반영된 수정 요청을 항공 문장 뒤에 붙인다.
-    AgentClientResDTO.Plan plan =
-        agentClient.plan(
-            new AgentClientReqDTO.Plan(
-                planPrompt(version.getFlightSentence(), revisions(version)),
-                blankToNull(version.getStaySentence()),
-                blankToNull(version.getExperienceSentence()),
-                null));
+    // 되묻기에 답한 검색이면 답을 합쳐 저장해 둔 조건을 쓰고 AI를 부르지 않는다.
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
-    if (version.isAskBack()) {
-      List<SearchQuestion> questions = questionPlanner.plan(plan.requirements(), today);
-      if (!questions.isEmpty()) {
-        proceed(writer.askBack(versionId, plan.requirements(), questions));
-        log.info(
-            "search {} asks back {}",
-            versionId,
-            questions.stream().map(SearchQuestion::kind).toList());
-        return;
+    AgentClientResDTO.Requirements requirements;
+    if (version.getAnswerText() != null) {
+      requirements = PendingInputJson.requirements(version.getPendingRequirements());
+    } else {
+      requirements = interpret(version);
+      if (version.isAskBack()) {
+        List<SearchQuestion> questions = questionPlanner.plan(requirements, today);
+        if (!questions.isEmpty()) {
+          proceed(writer.askBack(versionId, requirements, questions));
+          log.info(
+              "search {} asks back {}",
+              versionId,
+              questions.stream().map(SearchQuestion::kind).toList());
+          return;
+        }
       }
     }
-    SearchCriteria criteria = resolver.resolve(plan.requirements(), null, today);
+    SearchCriteria criteria = resolver.resolve(requirements, null, today);
     proceed(writer.saveCriteria(versionId, criteria));
 
     // 회원 성향(연령대 · 관심사)은 문장 조건을 보조하는 근거로만 쓴다. 숙소 후보를 고를 때와 AI 추천에 함께 쓴다.
@@ -198,6 +198,33 @@ public class SearchRunner implements DisposableBean {
         picks.status(),
         picks.options().size(),
         timings);
+  }
+
+  /** AI 문장 해석. 앞에서 되묻기에 답한 내용과 수정 요청을 항공 문장에 덧붙여, 다시 해석해도 답을 잃지 않게 한다. */
+  private AgentClientResDTO.Requirements interpret(SearchVersion version) {
+    List<SearchVersion> history =
+        version.getRevisionRequest() == null
+            ? List.of()
+            : versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId());
+    return agentClient
+        .plan(
+            new AgentClientReqDTO.Plan(
+                planPrompt(
+                    withFirstAnswer(version.getFlightSentence(), history),
+                    revisions(version, history)),
+                blankToNull(version.getStaySentence()),
+                blankToNull(version.getExperienceSentence()),
+                null))
+        .requirements();
+  }
+
+  /** 첫 버전의 답은 처음 문장에 빠진 조건이라, 그 버전이 실패·취소됐어도 붙인다. */
+  static String withFirstAnswer(String flightSentence, List<SearchVersion> history) {
+    return history.stream()
+        .filter(v -> v.getRevisionRequest() == null && v.getAnswerText() != null)
+        .findFirst()
+        .map(v -> flightSentence + "\n\n추가로 답한 조건(위 문장보다 우선한다): " + v.getAnswerText())
+        .orElse(flightSentence);
   }
 
   /**
@@ -245,18 +272,22 @@ public class SearchRunner implements DisposableBean {
   }
 
   /**
-   * 이 버전까지 쌓인 수정 요청. 앞의 끝난 버전들이 반영한 요청(오래된 것부터)과 이 버전의 요청이다. 실패·취소된 버전의 요청은 넣지 않는다. 첫 검색이면 빈 목록.
+   * 이 버전까지 쌓인 수정 요청. 앞의 끝난 버전들이 반영한 요청(오래된 것부터)과 이 버전의 요청이다. 실패·취소된 버전의 요청은 넣지 않는다. 요청 뒤에 되묻기로 답한
+   * 내용이 있으면 함께 적는다. 첫 검색이면 빈 목록.
    */
-  private List<String> revisions(SearchVersion version) {
+  private static List<String> revisions(SearchVersion version, List<SearchVersion> history) {
     if (version.getRevisionRequest() == null) {
       return List.of();
     }
     List<String> revisions = new ArrayList<>();
-    versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId()).stream()
+    history.stream()
         .filter(v -> v.getVersionNo() < version.getVersionNo())
         .filter(v -> v.getStatus() == SearchStatus.COMPLETED)
-        .map(SearchVersion::getRevisionRequest)
-        .filter(revision -> revision != null && !revision.isBlank())
+        .filter(v -> v.getRevisionRequest() != null && !v.getRevisionRequest().isBlank())
+        .map(v ->
+            v.getAnswerText() == null
+                ? v.getRevisionRequest()
+                : v.getRevisionRequest() + " (추가로 답한 조건: " + v.getAnswerText() + ")")
         .forEach(revisions::addFirst);
     revisions.add(version.getRevisionRequest());
     return revisions;
@@ -264,7 +295,7 @@ public class SearchRunner implements DisposableBean {
 
   /**
    * AI 문장 해석에 보낼 항공 문장. 수정 요청이 있으면 최근 {@value #MAX_REVISIONS}개를 번호를 붙여 덧붙이고, 나중 요청이 앞 요청과 처음 문장보다
-   * 우선한다고 적는다. 에이전트 입력 한도(3000자) 안에 들어가도록 개수를 자른다(문장 500자 + 요청 500자 × 4).
+   * 우선한다고 적는다. 에이전트 입력 한도(3000자) 안에 들어가도록 개수를 자른다(문장 500자 + 요청 500자 × 4 + 답변 60자 × 5).
    */
   static String planPrompt(String flightSentence, List<String> revisions) {
     if (revisions.isEmpty()) {
