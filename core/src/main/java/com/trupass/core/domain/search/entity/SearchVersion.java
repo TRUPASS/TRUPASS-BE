@@ -144,6 +144,10 @@ public class SearchVersion {
   @Column(name = "pending_questions", columnDefinition = "TEXT")
   private String pendingQuestions;
 
+  /** 되묻기에 사용자가 답한 내용. 답하지 않았으면 null. */
+  @Column(name = "answer_text", length = 200)
+  private String answerText;
+
   @Column(name = "asked_at")
   private Instant askedAt;
 
@@ -290,6 +294,17 @@ public class SearchVersion {
     this.askedAt = now;
   }
 
+  /**
+   * 답을 받아 멈춘 검색을 다시 진행한다.
+   *
+   * @param requirements 답을 합친 조건(JSON).
+   */
+  public void resume(String requirements, String answerText) {
+    this.status = SearchStatus.IN_PROGRESS;
+    this.pendingRequirements = requirements;
+    this.answerText = answerText;
+  }
+
   public boolean isInProgress() {
     return status == SearchStatus.IN_PROGRESS;
   }
@@ -308,6 +323,10 @@ public class SearchVersion {
 
   public String getPendingQuestions() {
     return pendingQuestions;
+  }
+
+  public String getAnswerText() {
+    return answerText;
   }
 
   public Instant getAskedAt() {

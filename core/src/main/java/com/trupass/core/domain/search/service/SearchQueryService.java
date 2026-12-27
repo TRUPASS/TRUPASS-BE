@@ -52,7 +52,7 @@ public class SearchQueryService {
 
   /** 최근 검색에서 다시 열 수 있는 버전의 상태. 실패 · 취소한 버전은 열 화면이 없다. */
   private static final List<SearchStatus> REOPENABLE =
-      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS);
+      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS, SearchStatus.NEEDS_INPUT);
 
   private final SearchVersionFinder finder;
   private final SearchConditionRepository conditionRepository;

@@ -65,7 +65,7 @@ public class SearchController {
       summary = "최근 검색",
       description =
           "새 검색 화면의 최근 검색. 내 검색을 최근에 한 것부터 limit 건(기본 5, 1–20) 준다. 검색마다 한 줄이고, 줄의 versionNo 는 "
-              + "다시 열 버전(COMPLETED · IN_PROGRESS 인 버전 중 가장 최신)이다. COMPLETED 면 결과 화면으로, IN_PROGRESS 면 "
+              + "다시 열 버전(COMPLETED · IN_PROGRESS · NEEDS_INPUT 인 버전 중 가장 최신)이다. COMPLETED 면 결과 화면으로, 나머지는 "
               + "검색 중 화면으로 연다. 실패 · 취소한 버전만 있는 검색은 나오지 않는다. 문장 해석이 끝나기 전에는 "
               + "destinationText · 일정 · 인원이 null 이다. limit 이 범위를 벗어나면 COMMON400_1.")
   public ApiResponse<List<SearchResDTO.RecentSearch>> recent(
@@ -82,6 +82,22 @@ public class SearchController {
   public ApiResponse<SearchResDTO.Progress> progress(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.progress(userId, searchId, versionNo));
+  }
+
+  @PostMapping(VERSION_PATH + "/answers")
+  @Operation(
+      summary = "되묻기 답변",
+      description =
+          "NEEDS_INPUT 으로 멈춘 검색의 질문에 답한다. 같은 버전이 IN_PROGRESS 로 돌아가므로 GET …/progress 를 다시 폴링한다. "
+              + "하루 검색 횟수에는 세지 않는다. 질문의 선택지 값을 그대로 보내거나 직접 고른 값을 보낸다. 돌아오는 날을 비우면 2박 3일, "
+              + "인원을 모르면 1명으로 검색한다. 답이 모자라거나 틀리면 SEARCH422_1 – 6 이고 검색은 계속 답을 기다린다. "
+              + "답을 기다리는 검색이 아니면 SEARCH409_3, 다른 검색이 진행 중이면 SEARCH409_1, 질문한 지 30분이 지났으면 SEARCH410_1.")
+  public ApiResponse<SearchResDTO.Started> answer(
+      @LoginUserId Long userId,
+      @PathVariable Long searchId,
+      @PathVariable int versionNo,
+      @Valid @RequestBody SearchReqDTO.Answer request) {
+    return ApiResponse.onSuccess(commandService.answer(userId, searchId, versionNo, request));
   }
 
   @PostMapping(VERSION_PATH + "/cancel")
