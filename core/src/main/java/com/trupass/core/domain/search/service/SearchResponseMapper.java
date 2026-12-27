@@ -11,6 +11,7 @@ import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
+import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.global.common.Money;
@@ -191,6 +192,38 @@ final class SearchResponseMapper {
         List.of());
   }
 
+  /** AI 추천 조합 하나. 합계는 저장할 때 core가 계산한 값이다. */
+  static SearchResDTO.AiPick aiPick(
+      SearchVersion version, SearchOption option, SearchStayOffer stay) {
+    return new SearchResDTO.AiPick(
+        option.getRank(),
+        option.getTitle(),
+        option.getReason(),
+        option.getFlightOfferId(),
+        new SearchResDTO.AiPickStay(
+            stay.getId(),
+            sourceName(stay.getSource()),
+            stay.getHotelId(),
+            stay.getHotelName(),
+            stay.getStars(),
+            stay.getReviewScore() == null ? null : stay.getReviewScore().doubleValue(),
+            stay.getReviewCount(),
+            stay.getAddress(),
+            stay.getLatitude(),
+            stay.getLongitude(),
+            stay.getRoomType(),
+            breakfastIncluded(stay),
+            stay.getRefundable(),
+            cancelPolicy(stay.getRefundable(), stay.getFreeCancelUntil()),
+            stay.getCheckinDate(),
+            stay.getCheckoutDate(),
+            stay.getNights(),
+            stay.getPriceKrw(),
+            stay.getPhotoUrl()),
+        option.getTotalKrw(),
+        budgetGap(version.getBudgetAmount(), option.getTotalKrw()));
+  }
+
   /**
    * 결과 화면의 데이터 안내. 결과에 실제로 들어간 요금 출처만 말한다.
    *
@@ -202,24 +235,32 @@ final class SearchResponseMapper {
    * </ul>
    *
    * @param flights 화면에 보여 주는 항공 전부(더보기 포함). 항공마다 붙은 숙소의 출처도 본다.
+   * @param aiStays AI 추천 조합의 숙소. 순위에 없는 취향 숙소의 출처도 빠지지 않게 본다.
    */
-  static String dataNotice(List<SearchResDTO.OfferFlight> flights) {
+  static String dataNotice(
+      List<SearchResDTO.OfferFlight> flights, List<SearchResDTO.AiPickStay> aiStays) {
     return dataNotice(
-        flights.stream()
-            .flatMap(flight ->
-                Stream.concat(
-                    Stream.of(flight.source()),
-                    Stream.concat(flight.stays().stream(), flight.moreStays().stream())
-                        .map(SearchResDTO.OfferStay::source))));
+        Stream.concat(
+            flights.stream()
+                .flatMap(flight ->
+                    Stream.concat(
+                        Stream.of(flight.source()),
+                        Stream.concat(flight.stays().stream(), flight.moreStays().stream())
+                            .map(SearchResDTO.OfferStay::source))),
+            aiStays.stream().map(SearchResDTO.AiPickStay::source)));
   }
 
   /**
-   * {@link #dataNotice(List)}에 더해, 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를 덧붙인다.
+   * {@link #dataNotice(List, List)}에 더해, 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를 덧붙인다.
    *
    * @param converted 화면에 보여 주는 항공·숙소 중 원화가 아닌 요금이 하나라도 있으면 true.
    */
-  static String dataNotice(List<SearchResDTO.OfferFlight> flights, boolean converted) {
-    return converted ? dataNotice(flights) + " " + FX_NOTICE : dataNotice(flights);
+  static String dataNotice(
+      List<SearchResDTO.OfferFlight> flights,
+      List<SearchResDTO.AiPickStay> aiStays,
+      boolean converted) {
+    String notice = dataNotice(flights, aiStays);
+    return converted ? notice + " " + FX_NOTICE : notice;
   }
 
   /**

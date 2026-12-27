@@ -1,6 +1,7 @@
 package com.trupass.core.domain.search.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -385,6 +386,7 @@ public final class SearchResDTO {
    * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
    * @param flights 추천 항공. 1순위부터 최대 3건.
    * @param moreFlights 더보기 항공. 4순위부터 최대 10건이고 요청 조건에 가까운 순서다. 태그가 없다. 후보가 모자라면 비어 있다.
+   * @param aiPicks "취향 반영" 탭의 AI 추천 조합. 검색이 끝나기 전이거나 실패 · 취소했으면 null.
    */
   public record Offers(
       Long searchId,
@@ -398,7 +400,61 @@ public final class SearchResDTO {
       String dataNotice,
       List<String> notices,
       List<OfferFlight> flights,
-      List<OfferFlight> moreFlights) {}
+      List<OfferFlight> moreFlights,
+      @Schema(nullable = true) @Nullable AiPicks aiPicks) {}
+
+  /**
+   * AI가 취향을 반영해 고른 조합. 기본 선택 조합과 자동 결제 대상은 바꾸지 않는다.
+   *
+   * @param status {@code READY}(조합 있음) · {@code FAILED}(만들지 못함) · {@code NO_TASTE}(숙소 조건 · 여행 목적 ·
+   *     관심사가 모두 없어 만들지 않음). 검색할 때 정한 값이라 나중에 관심사를 등록해도 바뀌지 않는다.
+   * @param summary AI가 쓴 한 줄 요약. 조합이 없으면 null.
+   * @param combinations 1순위부터 최대 3개. {@code READY}가 아니면 비어 있다.
+   */
+  public record AiPicks(
+      AiPickStatus status,
+      @Schema(nullable = true) @Nullable String summary,
+      List<AiPick> combinations) {}
+
+  /**
+   * AI 추천 조합 하나. 금액은 전체 인원 · 전체 숙박 기간(원)이다.
+   *
+   * @param title AI가 붙인 짧은 제목. 없으면 null.
+   * @param reason AI가 쓴 추천 이유. 없으면 null.
+   * @param flightOfferId 항공. 자세한 정보는 {@code flights}나 {@code moreFlights}에서 같은 id로 찾는다.
+   * @param stay 숙소. 항공의 {@code stays} · {@code moreStays}에 없는 곳일 수 있어 정보를 모두 담는다.
+   * @param budgetGap 예산 − 합계. 음수면 예산 초과. 예산이 없으면 null.
+   */
+  public record AiPick(
+      int rank,
+      @Schema(nullable = true) @Nullable String title,
+      @Schema(nullable = true) @Nullable String reason,
+      Long flightOfferId,
+      AiPickStay stay,
+      long totalAmount,
+      @Schema(nullable = true) @Nullable Long budgetGap) {}
+
+  /** AI 추천 조합의 숙소. 칸의 뜻은 {@link OfferStay}와 같고, 항공 안에서의 순위와 표식만 없다. */
+  public record AiPickStay(
+      Long stayOfferId,
+      String source,
+      String hotelId,
+      String hotelName,
+      Integer stars,
+      Double reviewScore,
+      Integer reviewCount,
+      String address,
+      @Schema(nullable = true, example = "35.6812") Double latitude,
+      @Schema(nullable = true, example = "139.7671") Double longitude,
+      String roomType,
+      boolean breakfastIncluded,
+      Boolean refundable,
+      String cancelPolicy,
+      LocalDate checkIn,
+      LocalDate checkOut,
+      int nights,
+      long priceAmount,
+      String imageUrl) {}
 
   /**
    * 결과 화면의 항공 한 줄. 금액은 전체 인원 왕복(원).

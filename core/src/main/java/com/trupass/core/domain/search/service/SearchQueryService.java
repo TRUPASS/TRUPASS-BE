@@ -6,14 +6,17 @@ import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
+import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.repository.SearchFlightStayRepository;
+import com.trupass.core.domain.search.repository.SearchOptionRepository;
 import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -57,6 +60,7 @@ public class SearchQueryService {
   private final SearchFlightOfferRepository flightOfferRepository;
   private final SearchStayOfferRepository stayOfferRepository;
   private final SearchFlightStayRepository flightStayRepository;
+  private final SearchOptionRepository optionRepository;
   private final SearchVersionRepository versionRepository;
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
@@ -71,6 +75,7 @@ public class SearchQueryService {
       SearchFlightOfferRepository flightOfferRepository,
       SearchStayOfferRepository stayOfferRepository,
       SearchFlightStayRepository flightStayRepository,
+      SearchOptionRepository optionRepository,
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
@@ -83,6 +88,7 @@ public class SearchQueryService {
     this.flightOfferRepository = flightOfferRepository;
     this.stayOfferRepository = stayOfferRepository;
     this.flightStayRepository = flightStayRepository;
+    this.optionRepository = optionRepository;
     this.versionRepository = versionRepository;
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
@@ -259,7 +265,8 @@ public class SearchQueryService {
 
   /**
    * 결과 화면 한 장. 추천 항공 1–3순위와, 항공마다 그 일정에 맞춘 추천 숙소 1–3순위. 그 뒤 순위는 더보기({@code moreFlights}, {@code
-   * moreStays})로 나눠 준다. 지금 고른 조합은 {@code GET …/combination}으로 읽는다. 끝나기 전에는 항공 목록이 비어 있다(에러가 아니다).
+   * moreStays})로 나눠 준다. AI 추천 조합은 {@code aiPicks}에 따로 준다. 지금 고른 조합은 {@code GET …/combination}으로
+   * 읽는다. 끝나기 전에는 항공 목록이 비어 있다(에러가 아니다).
    */
   public SearchResDTO.Offers offers(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
@@ -268,6 +275,7 @@ public class SearchQueryService {
             ? rankedFlights(v.getId(), previousHotelIds(searchId, versionNo))
             : RankedView.EMPTY;
     List<SearchResDTO.OfferFlight> ranked = view.flights();
+    AiPicksView ai = v.getStatus() == SearchStatus.COMPLETED ? aiPicks(v) : AiPicksView.NONE;
     return new SearchResDTO.Offers(
         searchId,
         v.getVersionNo(),
@@ -277,10 +285,49 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         CURRENCY,
         v.getPriceCheckedAt(),
-        SearchResponseMapper.dataNotice(ranked, view.converted()),
+        SearchResponseMapper.dataNotice(ranked, ai.stays(), view.converted() || ai.converted()),
         v.getNotices(),
         ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
-        ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList());
+        ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList(),
+        ai.picks());
+  }
+
+  /** 저장해 둔 AI 추천 조합. 상태 칸이 생기기 전에 끝난 버전은 조합이 있는지로 상태를 정한다. */
+  private AiPicksView aiPicks(SearchVersion v) {
+    List<SearchOption> options = optionRepository.findBySearchVersionIdOrderByRankAsc(v.getId());
+    Map<Long, SearchStayOffer> stays =
+        stayOfferRepository
+            .findAllById(options.stream().map(SearchOption::getStayOfferId).distinct().toList())
+            .stream()
+            .collect(Collectors.toMap(SearchStayOffer::getId, Function.identity()));
+    AiPickStatus status = v.getAiPickStatus();
+    if (status == null) {
+      status = options.isEmpty() ? AiPickStatus.FAILED : AiPickStatus.READY;
+    }
+    return new AiPicksView(
+        new SearchResDTO.AiPicks(
+            status,
+            v.getSummary(),
+            options.stream()
+                .map(option ->
+                    SearchResponseMapper.aiPick(v, option, stays.get(option.getStayOfferId())))
+                .toList()),
+        stays.values().stream().anyMatch(stay -> !CURRENCY.equals(stay.getPriceCurrency())));
+  }
+
+  /**
+   * AI 추천 조합과, 그 숙소 중 환율로 원화로 바꾼 요금이 있는지. 항공은 모두 순위에 있어 {@link RankedView}가 본다.
+   *
+   * @param picks 끝난 버전이 아니면 null.
+   */
+  private record AiPicksView(SearchResDTO.AiPicks picks, boolean converted) {
+    static final AiPicksView NONE = new AiPicksView(null, false);
+
+    List<SearchResDTO.AiPickStay> stays() {
+      return picks == null
+          ? List.of()
+          : picks.combinations().stream().map(SearchResDTO.AiPick::stay).toList();
+    }
   }
 
   /** 결과 화면 오른쪽 검색 기록. 최신 버전부터. */
