@@ -92,10 +92,10 @@ class SearchResponseMapperTest {
   void 외화를_원화로_바꾼_요금이_있으면_환율_문장을_덧붙인다() {
     var flights = List.of(offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), true))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), List.of(), true))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.")
         .endsWith(SearchResponseMapper.FX_NOTICE);
-    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), false))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), List.of(), false))
         .isEqualTo(TripRecommendationService.DATA_NOTICE);
   }
 

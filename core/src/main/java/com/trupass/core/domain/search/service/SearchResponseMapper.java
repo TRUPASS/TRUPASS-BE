@@ -7,6 +7,7 @@ import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.SearchAlternative;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
@@ -215,28 +216,59 @@ final class SearchResponseMapper {
         option.getTitle(),
         option.getReason(),
         option.getFlightOfferId(),
-        new SearchResDTO.AiPickStay(
-            stay.getId(),
-            sourceName(stay.getSource()),
-            stay.getHotelId(),
-            stay.getHotelName(),
-            stay.getStars(),
-            stay.getReviewScore() == null ? null : stay.getReviewScore().doubleValue(),
-            stay.getReviewCount(),
-            stay.getAddress(),
-            stay.getLatitude(),
-            stay.getLongitude(),
-            stay.getRoomType(),
-            breakfastIncluded(stay),
-            stay.getRefundable(),
-            cancelPolicy(stay.getRefundable(), stay.getFreeCancelUntil()),
-            stay.getCheckinDate(),
-            stay.getCheckoutDate(),
-            stay.getNights(),
-            stay.getPriceKrw(),
-            stay.getPhotoUrl()),
+        pickStay(stay),
         option.getTotalKrw(),
         budgetGap(version.getBudgetAmount(), option.getTotalKrw()));
+  }
+
+  private static SearchResDTO.AiPickStay pickStay(SearchStayOffer stay) {
+    return new SearchResDTO.AiPickStay(
+        stay.getId(),
+        sourceName(stay.getSource()),
+        stay.getHotelId(),
+        stay.getHotelName(),
+        stay.getStars(),
+        stay.getReviewScore() == null ? null : stay.getReviewScore().doubleValue(),
+        stay.getReviewCount(),
+        stay.getAddress(),
+        stay.getLatitude(),
+        stay.getLongitude(),
+        stay.getRoomType(),
+        breakfastIncluded(stay),
+        stay.getRefundable(),
+        cancelPolicy(stay.getRefundable(), stay.getFreeCancelUntil()),
+        stay.getCheckinDate(),
+        stay.getCheckoutDate(),
+        stay.getNights(),
+        stay.getPriceKrw(),
+        stay.getPhotoUrl());
+  }
+
+  /** 예산에 맞춰 날짜를 바꾼 대안 하나. 합계는 저장할 때 core가 계산한 값이다. */
+  static SearchResDTO.Alternative alternative(
+      SearchVersion version,
+      SearchAlternative alternative,
+      SearchFlightOffer flight,
+      SearchStayOffer stay) {
+    SearchFlightOffer.Leg inbound = flight.getInbound();
+    return new SearchResDTO.Alternative(
+        alternative.getRank(),
+        alternative.getKind(),
+        alternative.getKind().getTitle(),
+        new SearchResDTO.AlternativeFlight(
+            flight.getId(),
+            sourceName(flight.getSource()),
+            flight.getAirlineCode(),
+            flight.getAirlineName(),
+            flight.getCabinClass(),
+            flight.getPassengerCount(),
+            flight.getPriceKrw(),
+            baggage(flight.getCheckedBags()),
+            leg(flight.getOutbound()),
+            inbound == null ? null : leg(inbound)),
+        pickStay(stay),
+        alternative.getTotalKrw(),
+        Math.subtractExact(version.getBudgetAmount(), alternative.getTotalKrw()));
   }
 
   /**
@@ -254,27 +286,38 @@ final class SearchResponseMapper {
    */
   static String dataNotice(
       List<SearchResDTO.OfferFlight> flights, List<SearchResDTO.AiPickStay> aiStays) {
-    return dataNotice(
-        Stream.concat(
-            flights.stream()
-                .flatMap(flight ->
-                    Stream.concat(
-                        Stream.of(flight.source()),
-                        Stream.concat(flight.stays().stream(), flight.moreStays().stream())
-                            .map(SearchResDTO.OfferStay::source))),
-            aiStays.stream().map(SearchResDTO.AiPickStay::source)));
+    return dataNotice(sources(flights, aiStays));
+  }
+
+  private static Stream<String> sources(
+      List<SearchResDTO.OfferFlight> flights, List<SearchResDTO.AiPickStay> aiStays) {
+    return Stream.concat(
+        flights.stream()
+            .flatMap(flight ->
+                Stream.concat(
+                    Stream.of(flight.source()),
+                    Stream.concat(flight.stays().stream(), flight.moreStays().stream())
+                        .map(SearchResDTO.OfferStay::source))),
+        aiStays.stream().map(SearchResDTO.AiPickStay::source));
   }
 
   /**
-   * {@link #dataNotice(List, List)}에 더해, 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를 덧붙인다.
+   * {@link #dataNotice(List, List)}에 더해, 대안에 들어간 출처도 말하고 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를
+   * 덧붙인다.
    *
    * @param converted 화면에 보여 주는 항공·숙소 중 원화가 아닌 요금이 하나라도 있으면 true.
    */
   static String dataNotice(
       List<SearchResDTO.OfferFlight> flights,
       List<SearchResDTO.AiPickStay> aiStays,
+      List<SearchResDTO.Alternative> alternatives,
       boolean converted) {
-    String notice = dataNotice(flights, aiStays);
+    String notice =
+        dataNotice(
+            Stream.concat(
+                sources(flights, aiStays),
+                alternatives.stream()
+                    .flatMap(a -> Stream.of(a.flight().source(), a.stay().source()))));
     return converted ? notice + " " + FX_NOTICE : notice;
   }
 

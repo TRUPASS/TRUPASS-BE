@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.trupass.core.domain.search.entity.enums.AiPickStatus;
+import com.trupass.core.domain.search.entity.enums.AlternativeKind;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -406,6 +407,7 @@ public final class SearchResDTO {
    * @param flights 추천 항공. 1순위부터 최대 3건.
    * @param moreFlights 더보기 항공. 4순위부터 최대 10건이고 요청 조건에 가까운 순서다. 태그가 없다. 후보가 모자라면 비어 있다.
    * @param aiPicks "취향 반영" 탭의 AI 추천 조합. 검색이 끝나기 전이거나 실패 · 취소했으면 null.
+   * @param alternatives 예산 안 조합이 없을 때 날짜를 바꿔 찾은 대안. 싼 순서로 최대 2개. 찾을 필요가 없었거나 못 찾았으면 비어 있다.
    */
   public record Offers(
       Long searchId,
@@ -420,7 +422,42 @@ public final class SearchResDTO {
       List<String> notices,
       List<OfferFlight> flights,
       List<OfferFlight> moreFlights,
-      @Schema(nullable = true) @Nullable AiPicks aiPicks) {}
+      @Schema(nullable = true) @Nullable AiPicks aiPicks,
+      List<Alternative> alternatives) {}
+
+  /**
+   * 예산에 맞추려고 날짜를 바꿔 찾은 조합. 항상 예산 안이다. 기본 선택 조합은 바꾸지 않는다. 고르려면 {@code flight.flightOfferId}와 {@code
+   * stay.stayOfferId}로 {@code PUT …/combination}을 부른다.
+   *
+   * @param kind 바꾼 날짜. {@code DEPART_EARLIER}(하루 일찍 출발) · {@code DEPART_LATER}(하루 늦게 출발) · {@code
+   *     ONE_NIGHT_LESS}(1박 줄임).
+   * @param title 화면에 그대로 보여 줄 문구(예: "하루 늦게 떠나면 예산 안입니다.").
+   * @param flight 항공. {@code flights}와 {@code moreFlights}에는 없다.
+   * @param stay 숙소. 바꾼 날짜의 요금이다.
+   * @param totalAmount 항공 + 숙소 합계(원). 전체 인원 · 전체 숙박 기간 기준이다.
+   * @param budgetGap 예산 − 합계. 0 이상이다.
+   */
+  public record Alternative(
+      int rank,
+      AlternativeKind kind,
+      String title,
+      AlternativeFlight flight,
+      AiPickStay stay,
+      long totalAmount,
+      long budgetGap) {}
+
+  /** 대안의 항공. 칸의 뜻은 {@link OfferFlight}와 같고, 순위와 표식, 숙소 목록만 없다. */
+  public record AlternativeFlight(
+      Long flightOfferId,
+      String source,
+      String airlineCode,
+      String airlineName,
+      String cabinClass,
+      int passengerCount,
+      long priceAmount,
+      String baggage,
+      FlightLeg outbound,
+      FlightLeg inbound) {}
 
   /**
    * AI가 취향을 반영해 고른 조합. 기본 선택 조합과 자동 결제 대상은 바꾸지 않는다.
