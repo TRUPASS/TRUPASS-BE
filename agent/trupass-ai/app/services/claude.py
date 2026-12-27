@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, create_model
 
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout
 from app.domain.models import TripRequirements
 from app.domain.recommend import Recommendation
 from app.services.analyzer import SYSTEM_INSTRUCTION as EXTRACT_INSTRUCTION
@@ -71,7 +72,7 @@ class _ClaudeCaller:
             import anthropic
 
             # 재시도는 폴백 체인이 한다. SDK가 같은 키로 또 기다리면 다음 키로 넘어가는 게 늦어진다.
-            self._claude = anthropic.Anthropic(api_key=self._key, timeout=self._timeout, max_retries=0)
+            self._claude = anthropic.Anthropic(api_key=self._key, max_retries=0)
         return self._claude
 
     def _call(self, system: str, user_text: str, output_type: type, max_tokens: int) -> tuple[Any, int, int]:
@@ -84,6 +85,7 @@ class _ClaudeCaller:
             'system': system,
             'messages': [{'role': 'user', 'content': user_text}],
             'output_format': wire_type,
+            'timeout': call_timeout(self._timeout),
         }
         if self._effort:
             params['output_config'] = {'effort': self._effort}

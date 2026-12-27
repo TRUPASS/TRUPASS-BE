@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from app.bootstrap import install_planner
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout, limit_call
 from app.core.config import get_settings
 from app.domain.models import TripInput, TripRequirements
 from app.domain.recommend import Recommendation, RecommendedOption, RecommendRequest
@@ -116,6 +117,60 @@ def test_unexpected_errors_are_not_swallowed():
     second[1].analyze.assert_not_called()
 
 
+def slow(clock, seen, seconds, result=None):
+    """받은 제한 시간을 기록하고, seconds가 제한을 넘으면 제한까지만 기다린 뒤 타임아웃을 낸다."""
+    def call(request):
+        limit = call_timeout(default=-1)
+        seen.append(limit)
+        clock.now += min(seconds, limit)
+        if seconds >= limit:
+            raise httpx.ReadTimeout('slow')
+        if isinstance(result, Exception):
+            raise result
+        return result
+    return call
+
+
+def budget_chain(clock, *calls):
+    entries = [entry(f'llm#{index}', call) for index, call in enumerate(calls)]
+    return FallbackAnalyzer(entries, cooldown_seconds=60, clock=clock, total_seconds=25, attempt_seconds=15)
+
+
+def test_slow_first_llm_leaves_time_for_the_next():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), slow(clock, seen, 5, 'ok'))
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 10]
+    # 체인을 벗어나면 제한이 남지 않는다.
+    assert call_timeout(default=25) == 25
+
+
+def test_last_llm_gets_all_remaining_time_after_a_fast_failure():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 1, RuntimeError('credit')), slow(clock, seen, 20, 'ok'))
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 24]
+
+
+def test_stops_when_time_budget_is_used_up():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, *[slow(clock, seen, 99) for _ in range(4)])
+    with pytest.raises(httpx.ReadTimeout):
+        chain.analyze(Mock())
+    assert seen == [15, 10]
+    assert clock.now == 1025
+
+
+def test_llm_cut_short_by_the_budget_is_not_cooled_down():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), slow(clock, seen, 12, 'ok'))
+    with pytest.raises(httpx.ReadTimeout):
+        chain.analyze(Mock())
+    # 첫 항목만 쉰다. 10초밖에 못 받은 둘째 항목은 다음 요청에서 전체 시간을 받는다.
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 10, 25]
+
+
 def test_bootstrap_builds_claude_first_then_gemini(env):
     env.setenv('LLM_PROVIDERS', 'anthropic,gemini')
     env.setenv('ANTHROPIC_API_KEYS', 'key-a, key-b')
@@ -132,6 +187,9 @@ def test_bootstrap_builds_claude_first_then_gemini(env):
     ]
     # 이름에는 키 번호만 들어간다.
     assert not any('key-' in label or 'gem-key' in label for label in app.state.analyzer.labels)
+    for chain, limits in ((app.state.analyzer, (25, 15)), (app.state.recommender, (25, 15)),
+                          (app.state.place_selector, (17, 10))):
+        assert (chain._total, chain._attempt) == limits
     kinds = [type(target) for _, target in app.state.recommender._entries]
     assert kinds == [ClaudeRecommender] * 4 + [GeminiRecommender]
 
@@ -238,6 +296,15 @@ def test_claude_api_error_becomes_runtime_error_without_key():
 def test_claude_client_does_not_retry_by_itself():
     client = ClaudeAnalyzer('fake-key', 'claude-opus-5-5', TTLCache(600, 8), timeout=12)._get_client()
     assert client.max_retries == 0
+
+
+def test_claude_uses_the_time_given_by_the_chain():
+    analyzer = ClaudeAnalyzer('fake-key', 'claude-opus-5-5', TTLCache(600, 8), timeout=25)
+    analyzer._claude, parse = fake_client(claude_response(TripRequirements()), claude_response(TripRequirements()))
+    analyzer.analyze(TripInput(prompt='도쿄'))
+    with limit_call(10):
+        analyzer.analyze(TripInput(prompt='오사카'))
+    assert [call.kwargs['timeout'] for call in parse.call_args_list] == [25, 10]
 
 
 def test_empty_env_values_use_defaults(env):

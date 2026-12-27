@@ -2,6 +2,7 @@
 
 앞의 항목이 실패하면 다음 항목으로 넘어간다. 모두 실패하면 마지막 오류를 그대로 올려서
 라우트의 기존 상태 코드 매핑(502·503)이 바뀌지 않게 한다.
+요청 하나의 전체 시간을 정해 두고, 남은 시간 안에서만 다음 항목을 시도한다.
 로그에는 `provider:model#번호` 이름만 남기고 키 값은 남기지 않는다.
 """
 
@@ -13,12 +14,16 @@ from typing import Any
 import httpx
 from google.genai.errors import APIError
 
+from app.core.call_timeout import limit_call
 from app.domain.models import TripInput, TripRequirements
 from app.domain.recommend import Recommendation, RecommendRequest
 from app.services.claude import ModelOutputError
 from app.services.recommender import InvalidRecommendation
 
 logger = logging.getLogger(__name__)
+
+# 남은 시간이 이보다 짧으면 다음 항목을 시도하지 않는다. 답을 받을 가능성이 거의 없다.
+MIN_ATTEMPT_SECONDS = 2.0
 
 # 다음 항목으로 넘어가도 되는 오류. 그 밖의 오류(코드 버그 등)는 바로 올린다.
 FALLBACK_ERRORS: tuple[type[BaseException], ...] = (
@@ -38,12 +43,15 @@ def _is_unavailable(exc: BaseException) -> bool:
 
 class _FallbackChain:
     def __init__(self, entries: list[tuple[str, Any]], cooldown_seconds: float,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, *,
+                 total_seconds: float = 25, attempt_seconds: float = 15) -> None:
         if not entries:
             raise ValueError('at least one LLM entry is required')
         self._entries = entries
         self._cooldown = cooldown_seconds
         self._clock = clock
+        self._total = total_seconds
+        self._attempt = attempt_seconds
         self._blocked_until: dict[str, float] = {}
 
     @property
@@ -58,12 +66,24 @@ class _FallbackChain:
 
     def _run(self, call: Callable[[Any], Any]) -> Any:
         last: BaseException | None = None
-        for label, target in self._order():
+        deadline = self._clock() + self._total
+        order = self._order()
+        for index, (label, target) in enumerate(order):
+            started = self._clock()
+            remaining = deadline - started
+            if last is not None and remaining < MIN_ATTEMPT_SECONDS:
+                logger.warning('LLM time budget (%ss) is used up, skipping %d left', self._total, len(order) - index)
+                break
+            is_last = index == len(order) - 1
+            limit = remaining if is_last else min(self._attempt, remaining)
             try:
-                result = call(target)
+                with limit_call(limit):
+                    result = call(target)
             except FALLBACK_ERRORS as exc:
                 last = exc
-                if self._cooldown and _is_unavailable(exc):
+                # 앞 항목이 시간을 써서 짧게 받은 시간을 다 쓴 경우는 이 항목이 죽었다고 볼 수 없다.
+                cut_short = limit < self._attempt and self._clock() - started >= limit * 0.9
+                if self._cooldown and _is_unavailable(exc) and not cut_short:
                     self._blocked_until[label] = self._clock() + self._cooldown
                 logger.warning('LLM %s failed (%s), trying next', label, type(exc).__name__)
                 continue
