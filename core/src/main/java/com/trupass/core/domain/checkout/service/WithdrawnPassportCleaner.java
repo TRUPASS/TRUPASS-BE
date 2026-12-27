@@ -14,15 +14,13 @@ import org.springframework.stereotype.Component;
  * 정보를 넘겨야 해서 남겨 두므로, 주문이 끝난 뒤에 여기서 지운다. 주문을 끝낼 때 지우면 탈퇴와 겹친 순간에 둘 다 상대가 지울 것으로 보고 넘어갈 수 있어, 커밋된 상태만
  * 보고 다시 찾는다.
  *
- * <p>주기는 {@code trupass.checkout.withdrawn-passport-purge-interval}(기본 10분)이다. 조건으로만 지우므로 여러 인스턴스가
- * 함께 돌아도 결과가 같다.
+ * <p>서버가 뜨고 {@code trupass.checkout.withdrawn-passport-purge-initial-delay}(기본 1분) 뒤에 처음 돌고, {@code
+ * trupass.checkout.withdrawn-passport-purge-interval}(기본 10분)마다 돈다. 조건으로만 지우므로 여러 인스턴스가 함께 돌아도 결과가
+ * 같다.
  */
 @Component
 class WithdrawnPassportCleaner {
   private static final Logger log = LoggerFactory.getLogger(WithdrawnPassportCleaner.class);
-
-  /** 서버가 뜬 뒤 처음 돌기까지의 시간. 자주 다시 떠도 정리가 돌게 주기와 따로 짧게 둔다. */
-  private static final String INITIAL_DELAY = "1m";
 
   /** 한 트랜잭션에서 보는 탈퇴한 회원 수. */
   static final int BATCH = 200;
@@ -35,8 +33,9 @@ class WithdrawnPassportCleaner {
     this.store = store;
   }
 
+  // 서버가 자주 다시 떠도 정리가 돌게, 처음 도는 시각은 주기와 따로 짧게 둔다.
   @Scheduled(
-      initialDelayString = INITIAL_DELAY,
+      initialDelayString = "${trupass.checkout.withdrawn-passport-purge-initial-delay:1m}",
       fixedRateString = "${trupass.checkout.withdrawn-passport-purge-interval:10m}")
   void purge() {
     int cleared = 0;

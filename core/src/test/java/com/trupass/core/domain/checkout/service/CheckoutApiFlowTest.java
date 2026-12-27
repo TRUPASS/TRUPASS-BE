@@ -67,7 +67,12 @@ import org.testcontainers.utility.DockerImageName;
  * 주문 공개 API: 조합 → 초안(판매자 견적 · 결제 권한 · 여행자) → 승인(재확인) → 진행 → 완료. 검색 결과는 가짜 조합, 판매자는 {@link
  * FakeMerchant}, 결제는 Mock PG, DB는 실제다.
  */
-@SpringBootTest(properties = "trupass.checkout.resume-enabled=false")
+@SpringBootTest(
+    properties = {
+      "trupass.checkout.resume-enabled=false",
+      // 여권 정리는 테스트가 직접 부른다
+      "trupass.checkout.withdrawn-passport-purge-initial-delay=1d"
+    })
 @AutoConfigureMockMvc
 @Testcontainers
 @Import({
