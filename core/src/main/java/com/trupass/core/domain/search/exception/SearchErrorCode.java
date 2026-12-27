@@ -10,6 +10,8 @@ public enum SearchErrorCode implements BaseErrorCode {
   SEARCH_IN_PROGRESS(
       HttpStatus.CONFLICT, "SEARCH409_1", "이미 진행 중인 검색이 있습니다. 끝나거나 취소한 뒤 다시 시작해 주세요."),
   SEARCH_ALREADY_FINISHED(HttpStatus.CONFLICT, "SEARCH409_2", "이미 끝난 검색입니다."),
+  ANSWER_NOT_NEEDED(HttpStatus.CONFLICT, "SEARCH409_3", "답을 기다리는 검색이 아닙니다. 검색 상태를 다시 확인해 주세요."),
+  ANSWER_EXPIRED(HttpStatus.GONE, "SEARCH410_1", "답변을 기다리는 시간이 지났습니다. 다시 검색해 주세요."),
   SEARCH_RATE_LIMITED(
       HttpStatus.TOO_MANY_REQUESTS, "SEARCH429_1", "오늘 검색할 수 있는 횟수를 모두 썼습니다. 내일 다시 시도해 주세요."),
   SEARCH_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "SEARCH500_1", "검색 중 문제가 생겼습니다. 다시 시도해 주세요."),
