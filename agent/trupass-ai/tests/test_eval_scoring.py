@@ -1,0 +1,136 @@
+import json
+
+import pytest
+
+from app.domain.recommend import Recommendation, RecommendedOption
+from evals import recommend as cli
+from evals.cases import build_request, load_cases
+from evals.scoring import has_breakfast, score
+
+CASES = {case['id']: case for case in load_cases()}
+
+
+def answer(*picks, summary='조건에 맞춰 골랐습니다.', reason='위치가 편한 숙소입니다.'):
+    return Recommendation(summary=summary, options=[
+        RecommendedOption(flight_key=f, stay_key=s, title='균형형', reason=reason) for f, s in picks])
+
+
+def scored(name, result, candidates='wide'):
+    return score(CASES[name], build_request(CASES[name], candidates), result)
+
+
+def stay_key(request, wanted):
+    return next(stay.key for stay in request.stays if wanted(stay))
+
+
+def test_taste_is_scored_for_top_and_any():
+    request = build_request(CASES['breakfast-osaka'], 'wide')
+    good, bad = stay_key(request, has_breakfast), stay_key(request, lambda s: not has_breakfast(s))
+    first = scored('breakfast-osaka', answer(('F1', good), ('F1', bad)))
+    second = scored('breakfast-osaka', answer(('F1', bad), ('F1', good)))
+    assert (first['taste_top'], first['taste_any']) == (True, True)
+    assert (second['taste_top'], second['taste_any']) == (False, True)
+
+
+def test_budget_must_be_kept_or_announced():
+    request = build_request(CASES['budget-tight-osaka'], 'wide')
+    costly = max(request.stays, key=lambda s: s.price_krw).key
+    cheap = min(request.stays, key=lambda s: s.price_krw).key
+    assert scored('budget-tight-osaka', answer(('F1', costly)))['budget'] is False
+    assert scored('budget-tight-osaka', answer(('F1', cheap)))['budget'] is True
+    # 예산 안 조합이 없으면 넘는다고 알려야 한다.
+    assert scored('budget-over-tokyo', answer(('F1', 'S3')))['budget'] is False
+    assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary='예산을 조금 넘는 조합입니다.'))['budget'] is True
+
+
+def test_period_and_not_applicable_metrics():
+    request = build_request(CASES['morning-osaka'], 'wide')
+    late = next(f.key for f in request.flights if f.outbound.departing_at.endswith('T19:20'))
+    assert scored('morning-osaka', answer(('F1', 'S1')))['period'] is True
+    assert scored('morning-osaka', answer((late, 'S1')))['period'] is False
+    plain = scored('plain-fukuoka', answer(('F1', 'S1')))
+    assert [name for name, ok in plain.items() if ok is None] == ['taste_top', 'taste_any', 'budget', 'period']
+
+
+@pytest.mark.parametrize(('text', 'ok'), [
+    ('조식 포함이라 편합니다.', False),
+    ('조식이 포함되지 않지만 위치가 좋습니다.', True),
+    ('조식 포함은 아니지만 평점이 높습니다.', True),
+    ('무료 취소가 됩니다.', False),
+    ('환불 가능하지 않은 요금입니다.', True),
+    ('직항입니다.', True),
+    ('리뷰 점수 9.4점입니다.', True),
+    ('리뷰 점수 9.9점입니다.', False),
+])
+def test_reasons_must_match_the_candidate(text, ok):
+    request = build_request(CASES['breakfast-osaka'], 'wide')
+    # 난바 그랜드 레지던스: 9.4점, 조식 없음, 환불 불가
+    key = stay_key(request, lambda s: s.name == '난바 그랜드 레지던스')
+    assert scored('breakfast-osaka', answer(('F1', key), reason=text))['facts'] is ok
+
+
+def test_direct_flight_claim_is_checked():
+    request = build_request(CASES['plain-fukuoka'], 'wide')
+    stopping = next(f.key for f in request.flights if f.outbound.stops)
+    assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항이라 편합니다.'))['facts'] is False
+    assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항은 아니지만 쌉니다.'))['facts'] is True
+
+
+@pytest.mark.parametrize(('text', 'ok'), [
+    ('합계 1,200,000원입니다.', False), ('120만 원 안입니다.', False), ('30대에게 맞습니다.', False),
+    ('4성급이고 리뷰가 812개입니다.', True), ('예산 안에서 가장 저렴합니다.', True),
+    ('직원이 친절하고 9시 10분에 출발합니다.', True),
+])
+def test_wording_rules(text, ok):
+    assert scored('plain-fukuoka', answer(('F1', 'S1'), reason=text))['wording'] is ok
+
+
+def test_failed_call_fails_every_applicable_metric():
+    failed = scored('breakfast-osaka', None)
+    assert failed['period'] is None
+    assert {ok for name, ok in failed.items() if name != 'period'} == {False}
+
+
+def test_run_without_yes_does_not_call_the_llm(monkeypatch, capsys):
+    monkeypatch.setattr(cli, 'make_recommender', lambda *args: pytest.fail('LLM을 부르면 안 된다'))
+    cli.main(['run', '--candidates', 'wide', '--repeat', '2'])
+    assert 'LLM 호출 60번' in capsys.readouterr().out
+
+
+class FakeRecommender:
+    """받은 후보에서 조식이 있는 숙소를 먼저 고른다."""
+
+    def recommend(self, request):
+        if request.trip.destination.startswith('방콕'):
+            raise RuntimeError('secret-key-value')
+        stays = sorted(request.stays, key=lambda s: not has_breakfast(s))
+        return answer(('F1', stays[0].key), ('F1', stays[1].key)), True, 100, 20
+
+
+def test_run_saves_a_report_and_compare_shows_the_difference(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, 'make_recommender', lambda *args: ('fake-model', FakeRecommender))
+    before, after = tmp_path / 'narrow.json', tmp_path / 'wide.json'
+    only = 'breakfast-osaka,refund-bangkok'
+    cli.main(['run', '--candidates', 'narrow', '--only', only, '--yes', '--out', str(before)])
+    cli.main(['run', '--candidates', 'wide', '--only', only, '--yes', '--out', str(after)])
+    rows = json.loads(before.read_text(encoding='utf-8'))['rows']
+    assert [row['error'] for row in rows] == [None, 'RuntimeError']
+    # 오류 문구에는 키가 섞일 수 있어 종류만 남긴다.
+    assert 'secret-key-value' not in before.read_text(encoding='utf-8')
+
+    capsys.readouterr()
+    cli.main(['compare', str(before), str(after)])
+    shown = capsys.readouterr().out
+    assert '후보: narrow → wide' in shown
+    assert '취향 일치 (1순위 조합): 0/2 (0%) → 1/2 (50%)' in shown
+    assert '나빠진 예시: 없음' in shown
+
+
+def test_compare_rejects_different_data(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, 'make_recommender', lambda *args: ('fake-model', FakeRecommender))
+    path = tmp_path / 'a.json'
+    cli.main(['run', '--candidates', 'wide', '--only', 'plain-fukuoka', '--yes', '--out', str(path)])
+    other = tmp_path / 'b.json'
+    other.write_text(json.dumps(json.loads(path.read_text(encoding='utf-8')) | {'dataset': 'changed'}), encoding='utf-8')
+    with pytest.raises(SystemExit, match='비교할 수 없습니다'):
+        cli.main(['compare', str(path), str(other)])
