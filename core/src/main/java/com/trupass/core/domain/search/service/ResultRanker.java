@@ -333,7 +333,8 @@ public class ResultRanker {
     };
   }
 
-  private static boolean inWindow(FlightOffer offer, SearchCriteria criteria) {
+  /** 원하는 출발 시간대 안인지. 시간대를 말하지 않았으면 true. */
+  static boolean inWindow(FlightOffer offer, SearchCriteria criteria) {
     return criteria.departureTimeFrom() == null
         || CandidateSelector.departsWithin(
             offer, criteria.departureTimeFrom(), criteria.departureTimeTo());
@@ -670,6 +671,8 @@ public class ResultRanker {
    *
    * <p>더보기는 추천 3곳을 뺀 나머지 최대 {@value #MORE_STAYS}곳이다. 먼저 볼 곳은 평점 순, 나머지는 싼 순이다.
    *
+   * <p>예산을 말했는데 예산 안인 곳이 하나도 없으면 평점 자리 없이 추천과 더보기를 모두 싼 순서로 채운다({@link #overBudget}).
+   *
    * @param notes 조건을 풀었으면 그 이유를 넣는다.
    * @return 숙소가 하나도 없으면 둘 다 빈 결과.
    */
@@ -717,7 +720,11 @@ public class ResultRanker {
       return new StayRanking(List.of(), List.of(), List.of());
     }
 
-    List<StayChoice> preferred = preferred(pool, flightKrw, budgetKrw, notes);
+    List<StayChoice> preferred = preferred(pool, flightKrw, budgetKrw);
+    if (preferred.isEmpty()) {
+      notes.add("항공과 합쳐 예산 안에 드는 숙소가 없어 예산을 넘는 숙소를 싼 순서로 골랐습니다.");
+      return overBudget(pool);
+    }
     Set<String> preferredHotels = hotelIds(preferred);
     List<StayChoice> rest =
         pool.stream().filter(c -> !preferredHotels.contains(c.offer().hotelId())).toList();
@@ -753,21 +760,27 @@ public class ResultRanker {
     return new StayRanking(List.copyOf(top), more, others);
   }
 
+  /** 모두 예산을 넘을 때. 예산에 가까운 곳이 먼저 보이도록 추천과 더보기를 모두 싼 순서로 채운다. 앞 항공과 겹쳐도 된다. */
+  private static StayRanking overBudget(List<StayChoice> pool) {
+    List<StayChoice> byPrice = pool.stream().sorted(BY_PRICE).toList();
+    int shown = STAY_RANKS + MORE_STAYS;
+    return new StayRanking(
+        byPrice.stream().limit(STAY_RANKS).toList(),
+        byPrice.stream().skip(STAY_RANKS).limit(MORE_STAYS).toList(),
+        byPrice.stream().skip(shown).sorted(BY_RATING).toList());
+  }
+
   /**
-   * 먼저 볼 숙소. 예산을 말했으면 항공과 합쳐 예산 안인 곳이고, 그런 곳이 없으면 전부다(안내를 남긴다). 예산을 말하지 않았으면 가격이 중앙값의 {@value
+   * 먼저 볼 숙소. 예산을 말했으면 항공과 합쳐 예산 안인 곳이고, 그런 곳이 없으면 비어 있다. 예산을 말하지 않았으면 가격이 중앙값의 {@value
    * #NO_BUDGET_PRICE_FACTOR}배 이하인 곳이라, 평점만 보고 지나치게 비싼 곳을 추천하지 않는다.
    */
   private static List<StayChoice> preferred(
-      List<StayChoice> pool, Money flightKrw, Long budgetKrw, Set<String> notes) {
+      List<StayChoice> pool, Money flightKrw, Long budgetKrw) {
     if (budgetKrw != null) {
       long budget = budgetKrw;
-      List<StayChoice> within =
-          pool.stream().filter(c -> flightKrw.amount() + c.priceKrw().amount() <= budget).toList();
-      if (within.isEmpty()) {
-        notes.add("항공과 합쳐 예산 안에 드는 숙소가 없어 예산을 넘는 숙소도 골랐습니다.");
-        return pool;
-      }
-      return within;
+      return pool.stream()
+          .filter(c -> flightKrw.amount() + c.priceKrw().amount() <= budget)
+          .toList();
     }
     long limit = NO_BUDGET_PRICE_FACTOR * medianPrice(pool);
     List<StayChoice> affordable =

@@ -32,4 +32,24 @@ public record SearchCriteria(
   public int nights() {
     return (int) ChronoUnit.DAYS.between(departureDate, returnDate);
   }
+
+  /** 여행 날짜만 바꾼 조건. */
+  SearchCriteria withDates(LocalDate departure, LocalDate returning) {
+    return new SearchCriteria(
+        origin,
+        destination,
+        departure,
+        returning,
+        adults,
+        budgetKrw,
+        minReviewScore,
+        departurePeriod,
+        departureTimeFrom,
+        departureTimeTo,
+        purpose,
+        coreTravelGoal,
+        desiredSatisfaction,
+        accommodationPreferences,
+        assumptions);
+  }
 }

@@ -6,6 +6,7 @@ import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSegmen
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.FlightSlice;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO.StayOffer;
 import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.SearchAlternative;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
@@ -17,6 +18,7 @@ import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
+import com.trupass.core.domain.search.repository.SearchAlternativeRepository;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
@@ -67,6 +69,7 @@ public class SearchStepWriter {
   private final SearchStayOfferRepository stayOfferRepository;
   private final SearchFlightStayRepository flightStayRepository;
   private final SearchOptionRepository optionRepository;
+  private final SearchAlternativeRepository alternativeRepository;
   private final SearchCombinationRepository combinationRepository;
   private final ApplicationEventPublisher events;
   private final Clock clock;
@@ -78,6 +81,7 @@ public class SearchStepWriter {
       SearchStayOfferRepository stayOfferRepository,
       SearchFlightStayRepository flightStayRepository,
       SearchOptionRepository optionRepository,
+      SearchAlternativeRepository alternativeRepository,
       SearchCombinationRepository combinationRepository,
       ApplicationEventPublisher events,
       Clock clock) {
@@ -87,6 +91,7 @@ public class SearchStepWriter {
     this.stayOfferRepository = stayOfferRepository;
     this.flightStayRepository = flightStayRepository;
     this.optionRepository = optionRepository;
+    this.alternativeRepository = alternativeRepository;
     this.combinationRepository = combinationRepository;
     this.events = events;
     this.clock = clock;
@@ -166,6 +171,8 @@ public class SearchStepWriter {
    * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code picks}의 조합은 {@link TripRecommendationService#toOptions}가
    * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. AI 추천이 없으면 비어 있고 상태만
    * 저장한다. 기본 조합 금액은 저장한 후보 금액으로 {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
+   *
+   * <p>{@code alternatives}의 항공·숙소는 순위 없이 저장한다. 결과 목록에는 나오지 않고 조합 변경으로 고를 수 있다.
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean complete(
@@ -173,6 +180,7 @@ public class SearchStepWriter {
       SearchCriteria criteria,
       RankedResults ranked,
       AiPicks picks,
+      List<BudgetAlternative> alternatives,
       Instant priceCheckedAt) {
     SearchVersion version = lockInProgress(versionId);
     if (version == null) {
@@ -228,6 +236,8 @@ public class SearchStepWriter {
               now));
     }
 
+    saveAlternatives(versionId, criteria, alternatives, priceCheckedAt, now);
+
     RankedFlight top = ranked.flights().getFirst();
     combinationRepository.save(
         new SearchCombination(
@@ -253,9 +263,40 @@ public class SearchStepWriter {
       version.addNotices(List.of(NO_AI_PICK_NOTICE));
     }
     version.recordAiPicks(picks.status(), picks.summary());
-    version.complete(oldestFetch(ranked, options, priceCheckedAt), now);
+    version.complete(oldestFetch(ranked, options, alternatives, priceCheckedAt), now);
     publishFinished(version);
     return true;
+  }
+
+  /** 대안 후보의 key는 바꾼 날짜마다 F1, S1부터 다시 시작하므로, 순위 후보와 겹치지 않게 AF1, AS1로 바꿔 저장한다. */
+  private void saveAlternatives(
+      Long versionId,
+      SearchCriteria criteria,
+      List<BudgetAlternative> alternatives,
+      Instant priceCheckedAt,
+      Instant now) {
+    int rank = 0;
+    for (BudgetAlternative alternative : alternatives) {
+      rank++;
+      FlightCandidate flight =
+          new FlightCandidate(
+              "AF" + rank, alternative.flight().offer(), alternative.flight().priceKrw());
+      StayCandidate stay =
+          new StayCandidate("AS" + rank, alternative.stay().offer(), alternative.stay().priceKrw());
+      alternativeRepository.save(
+          new SearchAlternative(
+              versionId,
+              rank,
+              alternative.kind(),
+              flightOfferRepository
+                  .save(toFlightOffer(versionId, flight, criteria, priceCheckedAt))
+                  .getId(),
+              stayOfferRepository
+                  .save(toStayOffer(versionId, stay, alternative.dates(), priceCheckedAt))
+                  .getId(),
+              alternative.totalKrw(),
+              now));
+    }
   }
 
   /** 검색을 실패로 끝낸다. 이미 끝났거나 취소됐으면 그대로 둔다. */
@@ -304,7 +345,10 @@ public class SearchStepWriter {
 
   /** 저장한 후보 중 가장 오래된 요금 조회 시각. 캐시에서 꺼낸 요금이 섞이면 그 시각이 된다. */
   private static Instant oldestFetch(
-      RankedResults ranked, List<SearchResDTO.Option> options, Instant fallback) {
+      RankedResults ranked,
+      List<SearchResDTO.Option> options,
+      List<BudgetAlternative> alternatives,
+      Instant fallback) {
     Instant oldest = null;
     for (RankedFlight flight : ranked.allFlights()) {
       oldest = earlier(oldest, flight.candidate().offer().fetchedAt());
@@ -316,6 +360,10 @@ public class SearchStepWriter {
     }
     for (StayCandidate stay : pickedTasteStays(ranked, options)) {
       oldest = earlier(oldest, stay.offer().fetchedAt());
+    }
+    for (BudgetAlternative alternative : alternatives) {
+      oldest = earlier(oldest, alternative.flight().offer().fetchedAt());
+      oldest = earlier(oldest, alternative.stay().offer().fetchedAt());
     }
     return oldest == null ? fallback : oldest;
   }
