@@ -314,6 +314,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - `UserService.getTravelPreference(userId)`는 연령대(10살 단위, 연 나이 기준)와 여행 관심사만 준다. 출생 연도는 넘기지 않는다. 회원 정보 입력 전이면 비어 있다.
 - 검색 조합 추천(`SearchRunner` → agent `POST /api/v1/trips/recommend`의 `trip.traveler_profile`)과 AI 장소 선정(`PlaceRecommendationService` → agent `POST /api/v1/places/select`의 `traveler_profile`)에 싣는다. 관심사는 enum 이름이 아니라 화면 문구(`TravelInterest.getLabel()`, 예: "건축 · 도시 산책")로 넘겨 AI가 코드표 없이 읽는다.
 - 회원 정보 입력 전(연령대도 관심사도 없음)이면 필드를 빼고 보낸다. 읽지 못하면(검색 도중 탈퇴 등) 성향 없이 추천하고 검색 · 장소 추천을 실패시키지 않는다. 로컬 확인용 추천(`/internal/dev/*`)은 회원이 없어 싣지 않는다.
+- AI 조합 추천이 실패하거나 쓸 조합이 없어도 검색은 `COMPLETED`로 끝난다. 순위와 기본 조합은 core 규칙으로 정하고, `notices`에 AI 추천을 만들지 못했다는 안내를 넣는다. 자동 결제도 기본 조합으로 이어진다. 문장 해석(`/trips/plan`)이 실패하면 검색도 실패한다.
 - 프롬프트 규칙: 문장 조건(체험 문장 · 수정 요청 · 숙소 선호 · 예산)과 부딪히면 문장 조건이 먼저다. 연령대는 이동 부담 · 숙소 성격을 가늠하는 데만 쓰고 추천 문구에 나이 · 연령대를 쓰지 않는다. 장소 선정의 `phrases`에는 관심사를 넣지 않는다(요청에 쓰인 말만).
 - agent 모델은 모르는 칸을 422로 거절하므로(`extra='forbid'`), 필드를 바꿀 때는 core와 agent를 함께 배포한다.
 
