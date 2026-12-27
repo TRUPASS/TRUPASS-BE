@@ -106,6 +106,11 @@ public class CityCatalog {
         .map(Map.Entry::getValue);
   }
 
+  /** 지원 도시 전체. 목록에 적은 순서다. */
+  public List<City> all() {
+    return ENTRIES.stream().map(Entry::city).toList();
+  }
+
   /** 지원 도시 코드 목록(오류 메시지·문서용). */
   public Set<String> codes() {
     return Set.copyOf(byCode.keySet());

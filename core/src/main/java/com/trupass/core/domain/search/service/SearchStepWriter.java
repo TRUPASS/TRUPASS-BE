@@ -30,6 +30,7 @@ import com.trupass.core.domain.search.service.ResultRanker.RankedFlight;
 import com.trupass.core.domain.search.service.ResultRanker.RankedResults;
 import com.trupass.core.domain.search.service.ResultRanker.RankedStay;
 import com.trupass.core.domain.search.service.ResultRanker.StayDates;
+import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -116,6 +117,19 @@ public class SearchStepWriter {
         criteria.assumptions());
     conditionRepository.saveAll(SearchConditionBuilder.build(versionId, criteria));
     version.moveTo(ProgressStep.FLIGHT);
+    return true;
+  }
+
+  /** 조건이 부족해 검색을 멈추고 답을 기다린다. 검색이 끝난 것은 아니라서 끝났다고 알리지 않는다. */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public boolean askBack(
+      Long versionId, AgentClientResDTO.Requirements requirements, List<SearchQuestion> questions) {
+    SearchVersion version = lockInProgress(versionId);
+    if (version == null) {
+      return false;
+    }
+    version.askBack(
+        PendingInputJson.write(requirements), PendingInputJson.write(questions), clock.instant());
     return true;
   }
 

@@ -39,6 +39,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * 추천(SUMMARY) → 항공 1–3순위·항공별 숙소 1–3순위·추천 조합·기본 선택(1순위 항공 + 그 1순위 숙소) 저장(COMPLETED). AI 조합 추천은 실패해도
  * 추천 조합 없이 끝까지 가고, 다른 단계에서 실패하면 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
  *
+ * <p>되묻기를 켠 검색은 목적지나 여행 날짜를 알 수 없으면 문장 해석 뒤에 NEEDS_INPUT으로 멈추고 질문을 남긴다({@link
+ * SearchQuestionPlanner}).
+ *
  * <p>요청 스레드를 붙잡지 않도록 가상 스레드에서 돈다. 동시에 도는 검색 수는 {@value #MAX_CONCURRENT_SEARCHES}개로 묶는다(외부 API·AI 호출
  * 한도). 사용자마다 하나만 돌 수 있고(DB 부분 유니크 인덱스), 하루 횟수는 {@link SearchRateLimiter}가 막는다.
  *
@@ -57,6 +60,7 @@ public class SearchRunner implements DisposableBean {
   private final TripRecommendationService recommendationService;
   private final AgentClient agentClient;
   private final SearchCriteriaResolver resolver;
+  private final SearchQuestionPlanner questionPlanner;
   private final ResultSearcher resultSearcher;
   private final UserService userService;
   private final Clock clock;
@@ -68,6 +72,7 @@ public class SearchRunner implements DisposableBean {
       TripRecommendationService recommendationService,
       AgentClient agentClient,
       SearchCriteriaResolver resolver,
+      SearchQuestionPlanner questionPlanner,
       ResultSearcher resultSearcher,
       UserService userService,
       Clock clock) {
@@ -76,6 +81,7 @@ public class SearchRunner implements DisposableBean {
     this.recommendationService = recommendationService;
     this.agentClient = agentClient;
     this.resolver = resolver;
+    this.questionPlanner = questionPlanner;
     this.resultSearcher = resultSearcher;
     this.userService = userService;
     this.clock = clock;
@@ -142,6 +148,17 @@ public class SearchRunner implements DisposableBean {
                 blankToNull(version.getExperienceSentence()),
                 null));
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
+    if (version.isAskBack()) {
+      List<SearchQuestion> questions = questionPlanner.plan(plan.requirements(), today);
+      if (!questions.isEmpty()) {
+        proceed(writer.askBack(versionId, plan.requirements(), questions));
+        log.info(
+            "search {} asks back {}",
+            versionId,
+            questions.stream().map(SearchQuestion::kind).toList());
+        return;
+      }
+    }
     SearchCriteria criteria = resolver.resolve(plan.requirements(), null, today);
     proceed(writer.saveCriteria(versionId, criteria));
 
