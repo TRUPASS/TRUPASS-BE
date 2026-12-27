@@ -64,3 +64,19 @@ uv run --locked python -m evals.recommend compare trupass-ai/evals/results/이�
 - `cases.json`: 예시 요청 30개. `request`는 사람이 읽는 설명이고, AI에게는 조건 추출이 끝난 `trip`을 보낸다. 문장에서 조건을 뽑는 정확도는 재지 않는다.
 - `pools.json`: 도시 5곳의 항공편과 숙소. **모두 지어낸 데이터**라 점수가 실제 검색 결과의 품질을 뜻하지는 않는다.
 - `cases.py`: 후보를 고르는 규칙. core `ResultRanker`를 간단히 옮긴 것이라, core의 순위 규칙이나 AI에게 넘기는 개수를 바꾸면 함께 고친다. core가 취향 숙소를 고르는 규칙(`StayTaste`)은 옮기지 않았다. `wide`는 도시의 숙소 15곳을 모두 넘기므로, 취향 숙소를 제대로 골랐는지는 core 테스트로 확인한다.
+
+## 바꿀 조건 고르기 평가
+
+`/api/v1/trips/next-actions`가 여행자의 말을 지켜 고르는지 예시 16개(`next_actions.json`)로 잰다.
+
+```bash
+uv run --locked python -m evals.next_actions                          # 호출 수만 보여 준다
+uv run --locked --env-file ../.env python -m evals.next_actions --yes # 실제로 부른다(비용 발생)
+```
+
+| 항목 | 통과 기준 |
+|---|---|
+| 쓸 수 있는 답을 받음 | 호출이 성공함 |
+| 못 바꾼다고 한 것을 고르지 않음 | `must_not`에 있는 행동이 없음 |
+| 바꿔도 되는 것을 빠뜨리지 않음 | `must`에 있는 행동이 모두 있음 |
+| 먼저 해 볼 것이 맞음 | `first`가 있는 예시에서 첫 행동이 그 안에 있음 |
