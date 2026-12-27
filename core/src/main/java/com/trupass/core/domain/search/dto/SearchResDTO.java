@@ -134,6 +134,7 @@ public final class SearchResDTO {
    * @param failureCode FAILED일 때 에러 코드(예: {@code SEARCH422_1}).
    * @param failureReason FAILED일 때 사용자에게 보여 줄 한국어 문장.
    * @param departTimeFrom 출발 시간대 시작, {@code "HH:mm"}(예: {@code "06:00"}). 시간대를 말하지 않으면 null.
+   * @param questions NEEDS_INPUT일 때 답해야 할 질문. 다른 상태면 빈 배열.
    */
   public record Progress(
       Long searchId,
@@ -165,7 +166,25 @@ public final class SearchResDTO {
       String failureCode,
       String failureReason,
       Instant startedAt,
-      Instant completedAt) {}
+      Instant completedAt,
+      List<Question> questions) {}
+
+  /**
+   * 검색을 이어 가려고 묻는 질문.
+   *
+   * @param kind DESTINATION · DATES · TRAVELERS.
+   * @param text 화면에 그대로 보여 줄 문장.
+   */
+  public record Question(String kind, String text, List<QuestionChoice> choices) {}
+
+  /** 질문의 선택지. 질문 종류에 맞는 값만 있고 나머지는 null이다. */
+  public record QuestionChoice(
+      String label,
+      @Schema(description = "DESTINATION일 때 도시 코드", example = "OSA", nullable = true)
+          @Nullable String destinationCityCode,
+      @Schema(description = "DATES일 때 출발일", nullable = true) @Nullable LocalDate departureDate,
+      @Schema(description = "DATES일 때 돌아오는 날", nullable = true) @Nullable LocalDate returnDate,
+      @Schema(description = "TRAVELERS일 때 인원", nullable = true) @Nullable Integer travelers) {}
 
   /** {@code POST …/cancel}. */
   public record Canceled(Long searchId, int versionNo, String status) {}

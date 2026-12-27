@@ -22,8 +22,8 @@ import java.util.List;
 /**
  * 검색 버전 하나. 사용자가 적은 문장 3개, 진행 상태, 문장에서 확정한 조건, 결과 요약을 갖는다.
  *
- * <p>상태는 {@code IN_PROGRESS}에서 한 번만 {@code COMPLETED}·{@code FAILED}·{@code CANCELED}로 바뀐다. 끝난 버전은
- * 다시 바꾸지 않는다. 조건 칸은 문장 해석(PARSING)이 끝나야 채워진다.
+ * <p>상태는 {@code IN_PROGRESS}에서 {@code COMPLETED}·{@code FAILED}·{@code CANCELED}로 바뀐다. 끝난 버전은 다시
+ * 바꾸지 않는다. 되묻기를 켠 검색은 조건이 부족하면 {@code NEEDS_INPUT}에서 답을 기다린다. 조건 칸은 문장 해석(PARSING)이 끝나야 채워진다.
  */
 @Entity
 @Table(name = "search_versions")
@@ -132,6 +132,21 @@ public class SearchVersion {
   @Column(name = "failure_reason", length = 500)
   private String failureReason;
 
+  /** 조건이 부족할 때 실패로 끝내지 않고 되물을지. */
+  @Column(name = "ask_back", nullable = false)
+  private boolean askBack;
+
+  /** 답을 기다리는 동안 보관하는, AI가 해석한 조건(JSON). */
+  @Column(name = "pending_requirements", columnDefinition = "TEXT")
+  private String pendingRequirements;
+
+  /** 사용자에게 보여 줄 질문(JSON 배열). */
+  @Column(name = "pending_questions", columnDefinition = "TEXT")
+  private String pendingQuestions;
+
+  @Column(name = "asked_at")
+  private Instant askedAt;
+
   @Column(name = "started_at", nullable = false)
   private Instant startedAt;
 
@@ -151,6 +166,7 @@ public class SearchVersion {
       String flightSentence,
       String staySentence,
       String experienceSentence,
+      boolean askBack,
       Instant now) {
     this.searchId = searchId;
     this.userId = userId;
@@ -158,6 +174,7 @@ public class SearchVersion {
     this.flightSentence = flightSentence;
     this.staySentence = staySentence;
     this.experienceSentence = experienceSentence;
+    this.askBack = askBack;
     this.status = SearchStatus.IN_PROGRESS;
     this.progressStep = ProgressStep.PARSING;
     this.startedAt = now;
@@ -174,6 +191,7 @@ public class SearchVersion {
             base.flightSentence,
             base.staySentence,
             base.experienceSentence,
+            base.askBack,
             now);
     next.revisionRequest = revisionRequest;
     return next;
@@ -264,8 +282,36 @@ public class SearchVersion {
     this.completedAt = now;
   }
 
+  /** 조건이 부족해 멈추고 답을 기다린다. */
+  public void askBack(String requirements, String questions, Instant now) {
+    this.status = SearchStatus.NEEDS_INPUT;
+    this.pendingRequirements = requirements;
+    this.pendingQuestions = questions;
+    this.askedAt = now;
+  }
+
   public boolean isInProgress() {
     return status == SearchStatus.IN_PROGRESS;
+  }
+
+  public boolean needsInput() {
+    return status == SearchStatus.NEEDS_INPUT;
+  }
+
+  public boolean isAskBack() {
+    return askBack;
+  }
+
+  public String getPendingRequirements() {
+    return pendingRequirements;
+  }
+
+  public String getPendingQuestions() {
+    return pendingQuestions;
+  }
+
+  public Instant getAskedAt() {
+    return askedAt;
   }
 
   private static String joinNotices(List<String> notices) {

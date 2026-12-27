@@ -75,6 +75,25 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
   }
 
   @Test
+  void 자동_결제를_켠_검색은_되묻지_않는다() throws Exception {
+    autoMandate();
+    long searchId =
+        searchId(
+            startRaw(
+                    "{\"travelerIds\":"
+                        + travelers(2)
+                        + ",\"personalInfoAgreed\":true},\"askBack\":true")
+                .andExpect(status().isOk()));
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT ask_back FROM search_versions WHERE search_id = ?",
+                Boolean.class,
+                searchId))
+        .isFalse();
+  }
+
+  @Test
   void 켜고_시작하면_준비_중이고_검색이_끝나면_견적을_받아_확정_금액과_카드를_적는다() throws Exception {
     autoMandate();
     merchant.quotePrice("B", 212_000);

@@ -132,7 +132,16 @@ public class SearchQueryService {
         v.getFailureCode(),
         v.getFailureReason(),
         v.getStartedAt(),
-        v.getCompletedAt());
+        v.getCompletedAt(),
+        questions(v));
+  }
+
+  private static List<SearchResDTO.Question> questions(SearchVersion v) {
+    return v.needsInput()
+        ? PendingInputJson.questions(v.getPendingQuestions()).stream()
+            .map(SearchResponseMapper::question)
+            .toList()
+        : List.of();
   }
 
   /** 결과 화면의 요청 표. */

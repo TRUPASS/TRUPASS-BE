@@ -52,6 +52,8 @@ public class SearchCommandService {
    * 검색을 저장하고 바로 돌려준다. 한 사람이 동시에 하나만 돌릴 수 있다(먼저 확인하고, 동시에 두 요청이 와도 DB 부분 유니크 인덱스가 막는다). 하루 횟수를 넘으면
    * {@code SEARCH429_1}.
    *
+   * <p>자동 결제를 켠 검색은 {@code askBack}을 보내도 되묻지 않는다. 답을 기다리는 동안 결제가 멈춰 있지 않게 한다.
+   *
    * <p>자동 결제를 켜고 시작하는데 켤 수 없으면 검색도 시작하지 않는다({@link SearchAutoPayment}).
    */
   @Transactional
@@ -77,6 +79,7 @@ public class SearchCommandService {
                   request.flightSentence().strip(),
                   request.staySentence().strip(),
                   request.experienceSentence().strip(),
+                  Boolean.TRUE.equals(request.askBack()) && request.autoPayment() == null,
                   now));
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
@@ -100,6 +103,8 @@ public class SearchCommandService {
    * 수정 요청으로 새 버전을 만들고 바로 돌려준다. 최신 버전의 문장 3개를 그대로 옮기고 수정 요청만 붙인다. 최신 버전이 실패·취소였어도 받는다(결과 비교는 앞의 끝난
    * 버전과 한다). 진행 중인 검색이 있으면 {@code SEARCH409_1}, 하루 횟수를 넘으면 {@code SEARCH429_1}.
    *
+   * <p>최신 버전이 답을 기다리고 있었으면 취소한다. 새 버전이 그 질문을 대신한다.
+   *
    * <p>이 검색의 자동 결제가 기다리고 있었으면 멈춘다({@link SearchChangedEvent}).
    */
   @Transactional
@@ -113,8 +118,11 @@ public class SearchCommandService {
     Instant now = clock.instant();
     SearchVersion latest =
         versionRepository
-            .findBySearchIdAndVersionNo(searchId, search.getLatestVersionNo())
+            .findBySearchIdAndVersionNoForUpdate(searchId, search.getLatestVersionNo())
             .orElseThrow(() -> new GeneralException(SearchErrorCode.VERSION_NOT_FOUND));
+    if (latest.needsInput()) {
+      latest.cancel(now);
+    }
     int next = search.nextVersion(now);
     SearchVersion version;
     try {
@@ -135,11 +143,11 @@ public class SearchCommandService {
         null);
   }
 
-  /** 진행 중인 검색을 멈춘다. 이미 끝났으면 {@code SEARCH409_2}. 뒤에서 돌던 검색은 다음 단계 저장에서 멈춘다. */
+  /** 진행 중이거나 답을 기다리는 검색을 멈춘다. 이미 끝났으면 {@code SEARCH409_2}. 뒤에서 돌던 검색은 다음 단계 저장에서 멈춘다. */
   @Transactional
   public SearchResDTO.Canceled cancel(Long userId, Long searchId, int versionNo) {
     SearchVersion version = finder.versionForUpdate(userId, searchId, versionNo).version();
-    if (!version.isInProgress()) {
+    if (version.getStatus().isFinished()) {
       throw new GeneralException(SearchErrorCode.SEARCH_ALREADY_FINISHED);
     }
     version.cancel(clock.instant());

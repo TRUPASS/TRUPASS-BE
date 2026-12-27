@@ -208,7 +208,8 @@ class AutoPaymentStore {
       }
       case CANCELED -> stop(payment, AutoPaymentReason.SEARCH_CANCELED);
       case FAILED -> skip(payment, AutoPaymentReason.SEARCH_FAILED, now);
-      case IN_PROGRESS -> throw new IllegalArgumentException("search is not finished: " + event);
+      case IN_PROGRESS, NEEDS_INPUT ->
+          throw new IllegalArgumentException("search is not finished: " + event);
     }
   }
 

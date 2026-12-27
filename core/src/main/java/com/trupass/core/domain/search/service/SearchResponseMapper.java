@@ -54,6 +54,21 @@ final class SearchResponseMapper {
 
   private SearchResponseMapper() {}
 
+  static SearchResDTO.Question question(SearchQuestion question) {
+    return new SearchResDTO.Question(
+        question.kind().name(),
+        question.text(),
+        question.choices().stream()
+            .map(c ->
+                new SearchResDTO.QuestionChoice(
+                    c.label(),
+                    c.destinationCityCode(),
+                    c.departureDate(),
+                    c.returnDate(),
+                    c.travelers()))
+            .toList());
+  }
+
   static SearchResDTO.Condition condition(SearchCondition condition) {
     return new SearchResDTO.Condition(
         condition.getId(),
