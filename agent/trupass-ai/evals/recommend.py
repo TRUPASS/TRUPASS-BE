@@ -120,7 +120,7 @@ def print_report(report: Report) -> None:
 
 def compare(before: Report, after: Report) -> None:
     if before['dataset'] != after['dataset']:
-        raise SystemExit('예시나 후보 데이터가 달라 비교할 수 없습니다. 같은 데이터로 다시 실행하세요.')
+        raise SystemExit('예시, 후보 데이터, 채점 규칙 중 하나가 달라 비교할 수 없습니다. 같은 조건으로 다시 실행하세요.')
     if {r['case'] for r in before['rows']} != {r['case'] for r in after['rows']}:
         raise SystemExit('실행한 예시가 달라 비교할 수 없습니다.')
     for field, label in (('model', '모델'), ('candidates', '후보'), ('prompt', '프롬프트'), ('repeat', '반복')):

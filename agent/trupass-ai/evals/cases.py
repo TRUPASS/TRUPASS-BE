@@ -36,8 +36,9 @@ def load_pools() -> dict[str, Any]:
 
 
 def dataset_digest() -> str:
-    """결과끼리 비교할 때 같은 예시로 쟀는지 확인하는 값."""
-    data = b''.join((HERE / name).read_bytes() for name in ('cases.json', 'pools.json', 'cases.py'))
+    """결과끼리 비교할 때 같은 예시와 채점 규칙으로 쟀는지 확인하는 값."""
+    names = ('cases.json', 'pools.json', 'cases.py', 'scoring.py')
+    data = b''.join((HERE / name).read_bytes() for name in names)
     return hashlib.sha256(data).hexdigest()[:12]
 
 

@@ -42,7 +42,7 @@ uv run --locked --env-file ../.env python -m evals.recommend run --candidates na
 uv run --locked python -m evals.recommend compare trupass-ai/evals/results/이전.json trupass-ai/evals/results/이후.json
 ```
 
-항목별 통과율과 나아진 예시, 나빠진 예시를 보여 준다. 예시 데이터가 다르면 비교하지 않는다.
+항목별 통과율과 나아진 예시, 나빠진 예시를 보여 준다. 예시 데이터나 채점 규칙(`scoring.py`)이 다르면 비교하지 않는다.
 
 ## 채점 항목
 

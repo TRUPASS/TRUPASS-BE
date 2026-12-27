@@ -1,6 +1,7 @@
 import pytest
 
-from evals.cases import CANDIDATE_SETS, build_request, load_cases
+from evals import cases as eval_cases
+from evals.cases import CANDIDATE_SETS, build_request, dataset_digest, load_cases
 from evals.scoring import in_period, reachable
 
 CASES = load_cases()
@@ -10,6 +11,16 @@ IDS = [case['id'] for case in CASES]
 def test_there_are_30_distinct_cases():
     assert len(CASES) == 30
     assert len(set(IDS)) == 30
+
+
+@pytest.mark.parametrize('changed', ['cases.json', 'pools.json', 'cases.py', 'scoring.py'])
+def test_digest_changes_with_data_and_scoring_rules(monkeypatch, tmp_path, changed):
+    before = dataset_digest()
+    for name in ('cases.json', 'pools.json', 'cases.py', 'scoring.py'):
+        data = (eval_cases.HERE / name).read_bytes()
+        (tmp_path / name).write_bytes(data + b' ' if name == changed else data)
+    monkeypatch.setattr(eval_cases, 'HERE', tmp_path)
+    assert dataset_digest() != before
 
 
 @pytest.mark.parametrize('case', CASES, ids=IDS)
