@@ -76,8 +76,8 @@ public class MandateController {
           "내 결제 권한(권한 증명서) 한 건을 조회한다. 결제 확인 화면의 [권한 보기]와 결제 완료 화면의 승인 기록에서 쓴다. "
               + "폐기 · 만료된 권한도 조회된다(지난 주문의 승인 근거 확인용). status 는 조회 시점 기준이라 유효기간(KST 마지막 날까지)이 "
               + "지났으면 EXPIRED, 폐기했으면 REVOKED 이고 revokedAt 이 있다. 결제 권한 등록 응답과 같은 필드에 signedPayload"
-              + "(서명한 원문)와 passkeyDeviceName 이 더해진다. 서명 값은 내려 주지 않는다. passkeyDeviceName 은 "
-              + "서명에 쓴 패스키를 등록한 기기 이름이고 모르면 null 이다. 없거나 남의 권한이면 MANDATE404_1, 로그인하지 않았으면 401.")
+              + "(서명한 원문)와 passkeyDeviceName 이 더해진다. 서명 값은 내려 주지 않는다. 패스키에 기기 이름을 저장하지 않아 "
+              + "passkeyDeviceName 은 지금 항상 null 이다. 없거나 남의 권한이면 MANDATE404_1, 로그인하지 않았으면 401.")
   public ApiResponse<MandateResDTO.Certificate> certificate(
       @LoginUserId Long userId, @PathVariable Long mandateId) {
     return ApiResponse.onSuccess(mandateQueryService.certificate(userId, mandateId));

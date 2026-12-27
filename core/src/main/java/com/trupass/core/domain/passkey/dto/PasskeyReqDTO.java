@@ -31,7 +31,9 @@ public final class PasskeyReqDTO {
               example = "Mac · Chrome",
               nullable = true)
           @Size(max = 100, message = "기기 이름은 {max}자까지 쓸 수 있습니다.")
-          @Pattern(regexp = "[^\\x00-\\x1F\\x7F]*", message = "기기 이름에 줄바꿈 같은 제어 문자는 쓸 수 없습니다.")
+          @Pattern(
+              regexp = "[^\\x00-\\x1F\\x7F-\\x9F]*",
+              message = "기기 이름에 줄바꿈 같은 제어 문자는 쓸 수 없습니다.")
           @Nullable String deviceName) {
 
     public RegistrationVerify {
