@@ -43,6 +43,21 @@ uv run --locked --python 3.14 uvicorn trupass_agent.main:app --env-file "$env:US
 
 `POST /api/v1/places/select`(내부 키)는 core가 장소 DB에서 추린 묶음별 후보(`P1`, `P2` …)와 웹 근거 안에서 장소를 고르고 한국어 이름 · 종류 · 한 줄 이유 · 맞는 요청 구절 · 근거 번호를 낸다([프롬프트](trupass-ai/app/prompts/select_places.md)). 후보에 없는 key나 받지 않은 근거 번호는 버리고, 남는 장소가 없으면 502, LLM 키가 없거나 호출이 실패하면 503이다. LLM 순서 · 키 · 캐시는 검색 추천과 같다. 요청 · 응답 예시는 core와 같이 쓰는 `core/src/test/resources/fixtures/place/agent_place_select_*.json`이다.
 
+## LLM 제한 시간
+
+core가 먼저 요청을 끊지 않도록 요청 하나에 LLM이 쓰는 전체 시간을 정해 두고, 그 안에서 `LLM_PROVIDERS` 순서대로 시도한다.
+
+| 호출 | core가 기다리는 시간 | 전체 시간 | 호출 한 번의 최대 시간 |
+|---|---|---|---|
+| 조건 추출, 조합 추천 | 30초 (`agent-read-timeout`) | 25초 (`LLM_TIMEOUT_SECONDS`) | 15초 (`LLM_ATTEMPT_TIMEOUT_SECONDS`) |
+| 장소 선정 | 20초 (`selection-timeout`) | 17초 (`PLACE_LLM_TIMEOUT_SECONDS`) | 10초 (`PLACE_LLM_ATTEMPT_TIMEOUT_SECONDS`) |
+
+- 호출 한 번의 최대 시간은 뒤에 시도할 LLM이 남아 있을 때만 적용한다. 마지막 LLM은 남은 시간을 모두 쓴다.
+- 남은 시간이 2초보다 짧으면 더 시도하지 않고 마지막 오류를 돌려준다. 앞의 두 LLM이 모두 느리면 셋째부터는 시도하지 못할 수 있다.
+- core의 대기 시간을 바꾸면 전체 시간도 함께 바꾼다.
+
+## 테스트
+
 ```powershell
 # agent에서 실행
 uv run --locked --python 3.14 pytest -q tests trupass-ai/tests
