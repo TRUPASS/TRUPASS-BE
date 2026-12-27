@@ -304,6 +304,14 @@ def test_haiku_has_no_server_fallback():
     assert 'betas' not in parse.call_args.kwargs
 
 
+def test_server_fallback_can_be_turned_off():
+    recommender = ClaudeRecommender('fake-key', 'claude-opus-5-5', TTLCache(600, 8), server_fallback=False)
+    recommender._claude, parse = fake_client(claude_response(Recommendation(summary='요약', options=[])))
+    recommender._generate('{}')
+    assert 'fallbacks' not in parse.call_args.kwargs
+    assert 'betas' not in parse.call_args.kwargs
+
+
 def test_claude_recommender_runs_the_same_validation():
     recommender = ClaudeRecommender('fake-key', 'claude-opus-5-5', TTLCache(600, 8))
     recommendation = Recommendation(summary='요약', options=[

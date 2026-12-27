@@ -54,7 +54,8 @@ def make_recommender(provider: str, model: str | None, settings: Settings) -> tu
         # 반복 호출이 캐시된 답을 다시 받지 않도록 매번 새로 만든다.
         cache, timeout = TTLCache(1, 1), settings.llm_timeout_seconds
         if provider == 'anthropic':
-            return ClaudeRecommender(keys[0], name, cache, effort=settings.anthropic_effort, timeout=timeout)
+            return ClaudeRecommender(keys[0], name, cache, effort=settings.anthropic_effort, timeout=timeout,
+                                     server_fallback=False)
         return GeminiRecommender(keys[0], name, cache, timeout)
 
     return name, build
