@@ -52,6 +52,16 @@ public class HttpAgentClient implements AgentClient {
     return response;
   }
 
+  @Override
+  public AgentClientResDTO.NextActions nextActions(AgentClientReqDTO.NextActions request) {
+    AgentClientResDTO.NextActions response =
+        post("/api/v1/trips/next-actions", request, AgentClientResDTO.NextActions.class);
+    if (response.actions() == null) {
+      throw new GeneralException(TripErrorCode.INVALID_PACKAGE);
+    }
+    return response;
+  }
+
   private <T> T post(String path, Object body, Class<T> type) {
     try {
       T response = restClient.post().uri(path).body(body).retrieve().body(type);

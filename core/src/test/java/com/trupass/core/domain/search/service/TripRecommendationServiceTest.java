@@ -84,6 +84,11 @@ class TripRecommendationServiceTest {
     int recommendCalls;
 
     @Override
+    public AgentClientResDTO.NextActions nextActions(AgentClientReqDTO.NextActions request) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
     public AgentClientResDTO.Plan plan(AgentClientReqDTO.Plan request) {
       return new AgentClientResDTO.Plan("prompt_1", requirements, true, 100, 20);
     }

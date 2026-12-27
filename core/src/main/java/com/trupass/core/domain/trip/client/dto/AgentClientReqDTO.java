@@ -16,6 +16,26 @@ public final class AgentClientReqDTO {
       @JsonProperty("purpose_prompt") String purposePrompt,
       @JsonProperty("origin_hint") String originHint) {}
 
+  /** 바꿀 조건 고르기 요청. 문장 3개는 {@link Plan}과 같고, 날짜는 {@code YYYY-MM-DD}다. */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record NextActions(
+      String prompt,
+      @JsonProperty("accommodation_prompt") String accommodationPrompt,
+      @JsonProperty("purpose_prompt") String purposePrompt,
+      @JsonProperty("departure_date") String departureDate,
+      @JsonProperty("return_date") String returnDate,
+      List<ActionOption> options) {}
+
+  /**
+   * 고를 수 있는 행동 하나와, 그렇게 바꿨을 때의 일정.
+   *
+   * @param action {@code AlternativeKind}의 이름.
+   */
+  public record ActionOption(
+      String action,
+      @JsonProperty("departure_date") String departureDate,
+      @JsonProperty("return_date") String returnDate) {}
+
   /**
    * 조합 추천 요청. 후보의 {@code key}(F1, S1 …)로 고르게 하고, 금액 합계는 core가 다시 계산한다.
    *
