@@ -3,14 +3,17 @@ package com.trupass.core.domain.search;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -38,6 +41,7 @@ import com.trupass.core.domain.search.service.StaleSearchCleaner;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
+import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
@@ -380,6 +384,7 @@ class SearchFlowTest {
     String results =
         offers(token, searchId)
             .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.notices").value(not(hasItem(containsString("AI 추천")))))
             .andExpect(jsonPath("$.result.status").value("COMPLETED"))
             .andExpect(jsonPath("$.result.adultCount").value(2))
             .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
@@ -807,6 +812,72 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.flights").value(empty()));
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
+  }
+
+  @Test
+  void AI_조합_추천이_실패해도_기본_추천으로_검색을_끝내고_안내한다() throws Exception {
+    willThrow(new GeneralException(TripErrorCode.AGENT_TIMEOUT))
+        .given(agentClient)
+        .recommend(any());
+    String token = accessToken("sub-search-no-ai-pick");
+    holdPlan();
+    long searchId = startedId(token);
+    long autoPaymentId = autoPayment(searchId);
+    planGate.countDown();
+
+    assertCompletedWithoutAiPick(token, searchId);
+    // 자동 결제에도 실패가 아니라 완료로 알린다(이 서버는 기능을 꺼 두어 견적 없이 끝난다).
+    assertThat(awaitAutoPayment(autoPaymentId)).isEqualTo("SKIPPED FEATURE_OFF true");
+  }
+
+  @Test
+  void AI가_후보에_없는_조합만_고르거나_예상_못한_오류가_나도_검색을_끝낸다() throws Exception {
+    String token = accessToken("sub-search-bad-ai-pick");
+    willReturn(
+            new AgentClientResDTO.Recommend(
+                "없는 조합입니다.",
+                List.of(new AgentClientResDTO.Option("F99", "S99", "없는 조합", "-")),
+                true,
+                100,
+                20))
+        .given(agentClient)
+        .recommend(any());
+    assertCompletedWithoutAiPick(token, startedId(token));
+
+    willThrow(new IllegalStateException("bug")).given(agentClient).recommend(any());
+    assertCompletedWithoutAiPick(token, startedId(token));
+  }
+
+  /** 순위와 기본 조합은 AI가 성공했을 때와 같고, AI 추천 조합과 요약만 없다. */
+  private void assertCompletedWithoutAiPick(String token, long searchId) throws Exception {
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights.length()").value(2))
+            .andExpect(jsonPath("$.result.notices").value(hasItem(containsString("AI 추천을 만들지 못해"))))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    combination(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.result.flight.flightOfferId")
+                .value(id(offers, "$.result.flights[0].flightOfferId")))
+        .andExpect(
+            jsonPath("$.result.stay.stayOfferId")
+                .value(id(offers, "$.result.flights[0].stays[0].stayOfferId")));
+    assertThat(
+            jdbc.queryForObject(
+                """
+                SELECT (SELECT count(*) FROM search_options o WHERE o.search_version_id = v.id)
+                       || ' ' || (v.summary IS NULL)::text
+                FROM search_versions v WHERE v.search_id = ?
+                """,
+                String.class,
+                searchId))
+        .isEqualTo("0 true");
   }
 
   @Test
