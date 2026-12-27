@@ -18,7 +18,9 @@ from app.services.recommender import GeminiRecommender, InvalidRecommendation
 from tests.test_recommend import PAYLOAD
 
 LLM_ENV = ('LLM_PROVIDERS', 'ANTHROPIC_API_KEYS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODELS', 'GEMINI_API_KEYS',
-           'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_MODELS', 'LLM_COOLDOWN_SECONDS')
+           'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_MODELS', 'LLM_COOLDOWN_SECONDS',
+           'LLM_TIMEOUT_SECONDS', 'LLM_ATTEMPT_TIMEOUT_SECONDS', 'PLACE_LLM_TIMEOUT_SECONDS',
+           'PLACE_LLM_ATTEMPT_TIMEOUT_SECONDS')
 RESULT = (TripRequirements(destination='오사카'), True, 10, 5)
 
 
@@ -241,7 +243,8 @@ def test_claude_client_does_not_retry_by_itself():
 def test_empty_env_values_use_defaults(env):
     # 루트 .env.example처럼 `KEY=`로 비워 둔 값이 compose로 넘어와도 기본값을 쓴다.
     for name in ('LLM_PROVIDERS', 'ANTHROPIC_MODELS', 'ANTHROPIC_EFFORT', 'GEMINI_MODEL', 'GEMINI_API_KEY',
-                 'LLM_TIMEOUT_SECONDS', 'LLM_COOLDOWN_SECONDS'):
+                 'LLM_TIMEOUT_SECONDS', 'LLM_ATTEMPT_TIMEOUT_SECONDS', 'PLACE_LLM_TIMEOUT_SECONDS',
+                 'PLACE_LLM_ATTEMPT_TIMEOUT_SECONDS', 'LLM_COOLDOWN_SECONDS'):
         env.setenv(name, '')
     env.setenv('GOOGLE_API_KEY', 'gem-key')
     settings = get_settings()
@@ -250,4 +253,5 @@ def test_empty_env_values_use_defaults(env):
     assert settings.anthropic_effort == 'low'
     assert settings.models_for('gemini') == ['gemini-2.5-flash-lite']
     assert settings.keys_for('gemini') == ['gem-key']
-    assert settings.llm_timeout_seconds == 25
+    assert (settings.llm_timeout_seconds, settings.llm_attempt_timeout_seconds) == (25, 15)
+    assert (settings.place_llm_timeout_seconds, settings.place_llm_attempt_timeout_seconds) == (17, 10)
