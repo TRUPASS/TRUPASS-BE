@@ -184,6 +184,7 @@ class MandateQueryServiceTest {
                 "{\"type\":\"trupass.mandate.v1\"}",
                 "{\"id\":\"cred-1\"}",
                 11L,
+                null,
                 "file:///audit/mandates.jsonl#1",
                 "a".repeat(64),
                 SIGNED_AT));

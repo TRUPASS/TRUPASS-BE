@@ -122,6 +122,28 @@ class MandateCertificateFlowTest {
   }
 
   @Test
+  void 서명에_쓴_패스키의_기기_이름이_나오고_패스키를_지워도_남는다() throws Exception {
+    Session session = stepUp.verifiedLogin("mandate-cert-device");
+    PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+    String options =
+        stepUp.registrationOptions(session, null).andReturn().getResponse().getContentAsString();
+    stepUp
+        .registrationVerify(session, device.register(options), "Mac · Chrome")
+        .andExpect(status().isCreated());
+    long mandateId =
+        idOf(registerMandate(session, device, registerCard(session.userId(), "bln_cert_device")));
+
+    certificate(session, mandateId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.passkeyDeviceName").value("Mac · Chrome"));
+
+    jdbc.update("DELETE FROM passkey_credentials WHERE user_id = ?", session.userId());
+    certificate(session, mandateId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.passkeyDeviceName").value("Mac · Chrome"));
+  }
+
+  @Test
   void 다시_등록하면_이전_권한은_REVOKED와_폐기_시각으로_조회된다() throws Exception {
     Session session = stepUp.verifiedLogin("mandate-cert-replace");
     PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();

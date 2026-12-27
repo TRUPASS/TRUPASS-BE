@@ -46,7 +46,7 @@ public class PasskeyController {
       summary = "내 패스키 목록",
       description =
           "등록한 패스키를 등록 순으로 준다. 없으면 빈 배열이다. createdAt 은 등록 시각, lastUsedAt 은 마지막으로 본인 재확인에 쓴 시각이고 쓴 적이 "
-              + "없으면 null 이다. 낯선 패스키를 알아볼 수 있게 FE 는 두 값을 날짜 · 시각까지 보여 준다. backedUp 은 다른 기기와 동기화되는 "
+              + "없으면 null 이다. deviceName 은 등록한 기기 이름이고 모르면 null 이다. 낯선 패스키를 알아볼 수 있게 FE 는 두 시각을 날짜 · 시각까지 보여 준다. backedUp 은 다른 기기와 동기화되는 "
               + "패스키인지다. 공개키와 credential id 는 주지 않는다. 서버에 패스키 설정이 없어도(PASSKEY503_2 상태) 이 조회는 된다.")
   public ApiResponse<PasskeyResDTO.Passkeys> list(@LoginUserId Long userId) {
     return ApiResponse.onSuccess(passkeyService.list(userId));
@@ -73,7 +73,8 @@ public class PasskeyController {
   @Operation(
       summary = "패스키 등록 완료",
       description =
-          "startRegistration() 이 돌려준 값을 credential 에 그대로 담아 보낸다. 검증에 성공하면 패스키를 저장하고 목록 항목과 같은 모양으로 "
+          "startRegistration() 이 돌려준 값을 credential 에 그대로 담아 보낸다. deviceName 에는 목록과 권한 증명서에 보여 줄 기기 이름을 "
+              + "담는다(선택, 100자 이하. 넘거나 제어 문자가 있으면 COMMON400_1 이고 challenge 는 쓰지 않는다). 검증에 성공하면 패스키를 저장하고 목록 항목과 같은 모양으로 "
               + "돌려준다. 등록 시작에서 받은 challenge 는 한 번만 쓸 수 있다. 실패하면 등록 시작부터 다시 한다. challenge 가 없거나 "
               + "만료됐거나 다른 로그인 세션의 것이거나 그사이 패스키가 바뀌었으면 PASSKEY400_1, 검증에 실패하면(서명 · origin · 사용자 확인 없음 · "
               + "형식 오류 · 필드 누락) PASSKEY400_2, 이미 등록한 패스키면 PASSKEY409_1, 10개를 넘으면 PASSKEY409_2 다. 본인 확인 저장소를 쓸 수 "
@@ -84,7 +85,7 @@ public class PasskeyController {
       @LoginUserId Long userId, @Valid @RequestBody PasskeyReqDTO.RegistrationVerify request) {
     return ApiResponse.of(
         GeneralSuccessCode.CREATED,
-        passkeyService.verifyRegistration(userId, request.credential()));
+        passkeyService.verifyRegistration(userId, request.credential(), request.deviceName()));
   }
 
   @DeleteMapping("/{passkeyId}")

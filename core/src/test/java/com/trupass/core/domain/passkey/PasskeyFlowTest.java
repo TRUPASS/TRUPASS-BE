@@ -1,6 +1,7 @@
 package com.trupass.core.domain.passkey;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -127,6 +128,65 @@ class PasskeyFlowTest {
         .andExpect(jsonPath("$.result.passkeys[0].credentialId").doesNotExist())
         .andExpect(jsonPath("$.result.passkeys[0].attestedCredentialData").doesNotExist())
         .andExpect(jsonPath("$.result.passkeys[0].userHandle").doesNotExist());
+  }
+
+  @Test
+  void 등록할_때_보낸_기기_이름은_앞뒤_공백을_지워_저장하고_목록에_준다() throws Exception {
+    Session session = stepUp.verifiedLogin("pk-name");
+    PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+    String options = content(stepUp.registrationOptions(session, null));
+
+    stepUp
+        .registrationVerify(session, device.register(options), "  Mac · Chrome ")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.result.deviceName").value("Mac · Chrome"));
+    list(session).andExpect(jsonPath("$.result.passkeys[0].deviceName").value("Mac · Chrome"));
+  }
+
+  @Test
+  void 기기_이름을_보내지_않거나_비우면_null로_등록된다() throws Exception {
+    Session without = stepUp.verifiedLogin("pk-name-none");
+    stepUp.registerPasskey(without, new PasskeyTestAuthenticator(), null);
+    Session blank = stepUp.verifiedLogin("pk-name-blank");
+    PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+    String options = content(stepUp.registrationOptions(blank, null));
+    stepUp
+        .registrationVerify(blank, device.register(options), "   ")
+        .andExpect(status().isCreated());
+
+    for (Session session : List.of(without, blank)) {
+      list(session)
+          .andExpect(jsonPath("$.result.passkeys.length()").value(1))
+          .andExpect(jsonPath("$.result.passkeys[0].deviceName").value(nullValue()));
+    }
+  }
+
+  @Test
+  void 기기_이름이_100자를_넘거나_제어_문자가_있으면_거절하고_challenge는_소모하지_않는다() throws Exception {
+    Session session = stepUp.verifiedLogin("pk-name-invalid");
+    PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
+    String credential = device.register(content(stepUp.registrationOptions(session, null)));
+
+    for (String invalid :
+        List.of(
+            "가".repeat(101),
+            "Mac\\nChrome",
+            "Mac\\u0085Chrome",
+            "Mac\\n",
+            "\\tMac",
+            "\\n",
+            " \\t ")) {
+      stepUp
+          .registrationVerify(session, credential, invalid)
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("COMMON400_1"))
+          .andExpect(jsonPath("$.result.deviceName").isNotEmpty());
+    }
+
+    stepUp
+        .registrationVerify(session, credential, "가".repeat(100))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.result.deviceName").value("가".repeat(100)));
   }
 
   @Test

@@ -12,6 +12,8 @@ public final class PasskeyResDTO {
   /** 패스키 한 건. 공개키와 credential id는 넣지 않는다. */
   public record Item(
       Long passkeyId,
+      @Schema(description = "패스키를 등록한 기기 이름. 등록할 때 보내지 않았으면 null", nullable = true)
+          @Nullable String deviceName,
       @Schema(description = "등록 시각") Instant createdAt,
       @Schema(description = "마지막으로 본인 재확인에 쓴 시각. 쓴 적이 없으면 null(키는 항상 있다)", nullable = true)
           @Nullable Instant lastUsedAt,
@@ -22,6 +24,7 @@ public final class PasskeyResDTO {
     public static Item of(PasskeyCredential passkey) {
       return new Item(
           passkey.getId(),
+          passkey.getDeviceName(),
           passkey.getCreatedAt(),
           passkey.getLastUsedAt(),
           passkey.getTransports(),

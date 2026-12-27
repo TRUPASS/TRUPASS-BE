@@ -49,8 +49,13 @@ public class PasskeyAssertionService {
    * @param assertionJson 검증한 credential JSON(필요한 필드만 다시 만든 것). 서명 값을 보관할 때 쓴다
    * @param attestedCredentialData 서명을 확인한 공개키 자료(aaguid + credential id + COSE 공개키). 비밀값이 아니다. 패스키를
    *     지운 뒤에도 서명을 다시 검증할 수 있게 서명 값과 함께 보관할 때 쓴다
+   * @param deviceName 패스키를 등록한 기기 이름(표시용). 모르면 null
    */
-  public record Verified(long passkeyId, String assertionJson, String attestedCredentialData) {}
+  public record Verified(
+      long passkeyId,
+      String assertionJson,
+      String attestedCredentialData,
+      @Nullable String deviceName) {}
 
   /** 브라우저가 보낸 credential 의 형식을 확인하고 검증에 필요한 필드만 담은 JSON 으로 다시 만든다. 형식이 틀리면 PASSKEY400_2. */
   public String assertionJson(@Nullable JsonNode credential) {
@@ -108,6 +113,10 @@ public class PasskeyAssertionService {
     if (passkeyResetRepository.cancelOpen(userId, "PASSKEY_USED", clock.instant()) > 0) {
       log.warn("패스키를 사용해 초기화 요청을 취소했다. userId={}, passkeyId={}", userId, passkey.getId());
     }
-    return new Verified(passkey.getId(), assertionJson, passkey.getAttestedCredentialData());
+    return new Verified(
+        passkey.getId(),
+        assertionJson,
+        passkey.getAttestedCredentialData(),
+        passkey.getDeviceName());
   }
 }
