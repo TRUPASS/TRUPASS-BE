@@ -9,7 +9,7 @@ from app.core.cache import TTLCache
 from app.core.config import get_settings
 from app.domain.recommend import Recommendation, RecommendedOption, RecommendRequest
 from app.main import create_app
-from app.services.recommender import SYSTEM_INSTRUCTION, GeminiRecommender, InvalidRecommendation
+from app.services.recommender import SYSTEM_INSTRUCTION, GeminiRecommender, InvalidRecommendation, price_facts
 
 # core(Java) AgentClientReqDTO.Recommend가 보내는 모양 그대로.
 PAYLOAD = {
@@ -107,6 +107,16 @@ def test_keep_valid_drops_unknown_and_duplicate_pairs_and_caps():
     assert [(o.flight_key, o.stay_key) for o in kept.options] == [('F1', 'S1'), ('F2', 'S2')]
 
 
+def test_candidate_keys_in_sentences_become_names():
+    request = RecommendRequest.model_validate(PAYLOAD)
+    picked = RecommendedOption(flight_key='F1', stay_key='S2', title='F1 균형형', reason='항공편 F1과 숙소 S2, 없는 S9, OZ112편.')
+    kept = GeminiRecommender.keep_valid(Recommendation(summary='S2를 추천합니다.', options=[picked]), request)
+    assert kept.summary == 'Hotel B를 추천합니다.'
+    assert (kept.options[0].title, kept.options[0].reason) == (
+        'Asiana 균형형', '항공편 Asiana과 숙소 Hotel B, 없는 S9, OZ112편.')
+    assert (kept.options[0].flight_key, kept.options[0].stay_key) == ('F1', 'S2')
+
+
 def test_recommend_calls_gemini_once_and_caches():
     recommender = GeminiRecommender('fake-key', 'model', TTLCache(600, 8))
     generate = Mock(return_value=(Recommendation(summary='s', options=[option('F1', 'S1')]), 10, 5))
@@ -174,6 +184,32 @@ def test_prompt_documents_output_fields_and_forbids_amounts():
     assert 'max_options' in SYSTEM_INSTRUCTION
 
 
-def test_prompt_limits_cheapest_claims_and_puts_price_first_over_budget():
-    assert '`price_krw`가 가장 낮은 항공과 가장 낮은 숙소' in SYSTEM_INSTRUCTION
-    assert '사실일 때만 쓴다' in SYSTEM_INSTRUCTION
+def test_prices_are_compared_before_the_llm_call():
+    payload = deepcopy(PAYLOAD)
+    # 경유편이 가장 싸고, 숙소 두 곳은 값이 같다.
+    transfer = deepcopy(payload['flights'][1]) | {'key': 'F3', 'price_krw': 250000}
+    transfer['outbound']['stops'] = 1
+    payload['flights'].append(transfer)
+    payload['stays'][1]['price_krw'] = 260000
+    payload['trip']['budget_krw'] = 510000
+    facts = price_facts(RecommendRequest.model_validate(payload))
+    assert facts == {'cheapest_flight_keys': ['F3'], 'cheapest_direct_flight_keys': ['F2'],
+                     'cheapest_stay_keys': ['S1', 'S2'], 'within_budget_possible': True}
+
+    payload['trip']['budget_krw'] = 509999
+    assert price_facts(RecommendRequest.model_validate(payload))['within_budget_possible'] is False
+    payload['trip']['budget_krw'] = None
+    payload['flights'] = [transfer]
+    facts = price_facts(RecommendRequest.model_validate(payload))
+    assert facts['cheapest_direct_flight_keys'] == [] and 'within_budget_possible' not in facts
+
+
+def test_price_facts_reach_the_prompt_payload_and_are_documented():
+    recommender = GeminiRecommender('fake-key', 'model', TTLCache(600, 8))
+    generate = Mock(return_value=(Recommendation(summary='s', options=[option('F1', 'S1')]), 10, 5))
+    recommender._generate = generate
+    request = RecommendRequest.model_validate(PAYLOAD)
+    recommender.recommend(request)
+    assert '"price_facts":{"cheapest_flight_keys":["F2"]' in generate.call_args.args[0]
+    for field in price_facts(request):
+        assert f'| price_facts.{field} |' in SYSTEM_INSTRUCTION

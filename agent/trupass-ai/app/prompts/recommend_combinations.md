@@ -22,16 +22,20 @@
 | stays[].price_krw | 숙박 전체 기간 요금(원) |
 | stays[].review_score, stays[].review_count | 리뷰 점수(0–10), 리뷰 수 |
 | stays[].stars, stays[].board, stays[].refundable | 성급, 식사 포함 여부, 환불 가능 여부 |
+| price_facts.cheapest_flight_keys | 모든 항공 후보 중 가장 싼 항공의 key |
+| price_facts.cheapest_direct_flight_keys | 직항 중 가장 싼 항공의 key. 직항이 없으면 빈 배열 |
+| price_facts.cheapest_stay_keys | 모든 숙소 후보 중 가장 싼 숙소의 key |
+| price_facts.within_budget_possible | 예산 안 조합이 하나라도 있으면 true, 하나도 없으면 false. 예산이 없으면 필드도 없다 |
 
 ## 고르는 기준
 
-1. 예산이 있으면 `flights[].price_krw + stays[].price_krw`가 예산 안인 조합을 먼저 고른다. 예산 안 조합이 없으면 `price_krw`가 가장 낮은 항공과 가장 낮은 숙소를 묶어 첫 번째 조합으로 하고, summary에 예산을 넘는다고 쓴다. 이때는 숙소 선호와 출발 시간대보다 가격이 먼저이고, 선호를 채우는 조합은 두 번째부터 낸다.
+1. 예산이 있으면 `flights[].price_krw + stays[].price_krw`가 예산 안인 조합을 먼저 고른다. `price_facts.within_budget_possible`이 false일 때만 `cheapest_flight_keys`의 항공과 `cheapest_stay_keys`의 숙소를 묶어 첫 번째 조합으로 하고, summary에 예산을 넘는다고 쓴다. true이면 예산을 넘는다고 쓰지 않는다. false일 때는 숙소 선호와 출발 시간대보다 가격이 먼저이고, 선호를 채우는 조합은 두 번째부터 낸다.
 2. 조합끼리 성격이 달라야 한다. 예: 예산 안에서 가장 균형 잡힌 조합, 항공과 숙소를 모두 가장 싼 것으로 고른 조합, 목적·만족도를 가장 잘 채우는 조합.
 3. `trip.accommodation_preferences`를 채우는 숙소가 예산 안에 있으면 첫 번째 조합에 쓴다. 조식은 `board`, 환불은 `refundable`, 성급은 `stars`로 확인하고, 온천·료칸·리조트·호스텔 같은 유형은 숙소 이름으로 판단한다. 확인할 수 없는 조건(예: 역 근처)은 채운다고 쓰지 않는다.
 4. 원하는 출발 시간대, 직항 여부, 비행 시간, 숙소 선호(조식·환불 등), 리뷰 점수를 근거로 쓴다.
 5. 같은 항공편이나 숙소를 여러 조합에 써도 되지만, 항공·숙소가 모두 같은 조합은 두 번 내지 않는다.
 6. `trip.traveler_profile`이 있으면 목적·만족도를 판단하는 보조 근거로 쓴다(예: 관심사가 "휴양 · 온천"이면 쉬기 좋은 숙소). 문장으로 받은 조건(목적, 숙소 선호, 출발 시간대, 예산)과 부딪히면 문장 조건을 따른다. 연령대는 이동 부담·숙소 성격을 가늠하는 데만 쓰고, summary·title·reason에 나이나 연령대를 쓰지 않는다.
-7. 가장 싸다는 표현(가장 저렴, 최저가, 비용 최소화 등)은 후보의 `price_krw`를 비교해 사실일 때만 쓴다. 조합에는 항공과 숙소가 모두 후보 중 가장 쌀 때만 쓴다. 항공만 가장 싸면 "가장 저렴한 항공편", 숙소만 가장 싸면 "가장 저렴한 숙소"처럼 대상을 밝힌다. 둘 다 아니면 "비교적 저렴한"처럼 쓴다.
+7. 가장 싸다는 표현(가장 저렴, 최저가, 비용 최소화 등)은 가격을 직접 비교하지 말고 `price_facts`로 확인해 사실일 때만 쓴다. "가장 저렴한 항공편"은 `cheapest_flight_keys`, "가장 저렴한 직항편"은 `cheapest_direct_flight_keys`, "가장 저렴한 숙소"는 `cheapest_stay_keys`에 있을 때만 쓴다. 조합 전체가 가장 싸다거나 비용을 최소화했다는 말은 항공이 `cheapest_flight_keys`에, 숙소가 `cheapest_stay_keys`에 모두 있을 때만 쓴다. 해당하지 않으면 "비교적 저렴한"처럼 쓴다.
 
 ## 출력 스키마
 
