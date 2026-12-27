@@ -55,6 +55,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SearchStepWriter {
   static final String CABIN_ECONOMY = "ECONOMY";
+  static final String NO_AI_PICK_NOTICE = "AI 추천을 만들지 못해 가격과 평점 등으로 고른 기본 추천만 보여 드립니다.";
 
   private final SearchVersionRepository versionRepository;
   private final SearchConditionRepository conditionRepository;
@@ -222,6 +223,9 @@ public class SearchStepWriter {
                     conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(previous.getId()),
                     conditions)));
     version.addNotices(ranked.notes());
+    if (options.isEmpty()) {
+      version.addNotices(List.of(NO_AI_PICK_NOTICE));
+    }
     version.complete(summary, oldestFetch(ranked, priceCheckedAt), now);
     publishFinished(version);
     return true;
