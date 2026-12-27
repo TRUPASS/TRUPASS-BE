@@ -28,7 +28,13 @@ class Settings(BaseSettings):
     anthropic_api_keys: str = Field(default='', validation_alias=AliasChoices('ANTHROPIC_API_KEYS', 'ANTHROPIC_API_KEY'))
     anthropic_models: str = 'claude-opus-5-5'
     anthropic_effort: str = 'low'
+    # 요청 하나에 LLM이 쓰는 전체 시간(초). core가 기다리는 시간(agent-read-timeout 30초)보다 짧아야 한다.
     llm_timeout_seconds: float = Field(default=25, gt=0)
+    # 뒤에 시도할 LLM이 남아 있을 때 호출 한 번에 쓰는 최대 시간(초). 마지막 LLM은 남은 시간을 모두 쓴다.
+    llm_attempt_timeout_seconds: float = Field(default=15, gt=0)
+    # 장소 선정은 core가 20초(selection-timeout)만 기다려서 따로 둔다.
+    place_llm_timeout_seconds: float = Field(default=17, gt=0)
+    place_llm_attempt_timeout_seconds: float = Field(default=10, gt=0)
     llm_cooldown_seconds: int = Field(default=60, ge=0)
 
     def provider_order(self) -> list[str]:

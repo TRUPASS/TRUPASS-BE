@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout
 from app.domain.recommend import Recommendation, RecommendRequest
+from app.services.gemini_http import http_options
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / 'prompts' / 'recommend_combinations.md'
 SYSTEM_INSTRUCTION = PROMPT_PATH.read_text(encoding='utf-8')
@@ -15,10 +17,11 @@ class InvalidRecommendation(Exception):
 
 
 class GeminiRecommender:
-    def __init__(self, api_key: str, model: str, cache: TTLCache):
+    def __init__(self, api_key: str, model: str, cache: TTLCache, timeout: float = 25):
         self._key = api_key
         self._model = model
         self._cache = cache
+        self._timeout = timeout
         self._client = None
 
     def _get_client(self):
@@ -68,6 +71,7 @@ class GeminiRecommender:
             model=self._model,
             contents=user_text,
             config=types.GenerateContentConfig(
+                http_options=http_options(call_timeout(self._timeout)),
                 system_instruction=SYSTEM_INSTRUCTION,
                 response_mime_type='application/json',
                 response_schema=Recommendation,

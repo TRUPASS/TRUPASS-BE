@@ -1,9 +1,14 @@
+import asyncio
+import time
 from collections.abc import AsyncGenerator
 from datetime import date
 
 import httpx
 import pytest
+from app.core.cache import TTLCache
+from app.core.call_timeout import limit_call
 from app.core.config import get_settings as planner_settings
+from app.domain.models import TripInput
 from fastapi.testclient import TestClient
 from google.adk.models.google_llm import Gemini
 from google.adk.models.llm_request import LlmRequest
@@ -11,7 +16,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import ValidationError
 
-from trupass_agent.agent import AGENT_NAME, build_root_agent
+from trupass_agent.agent import AGENT_NAME, AdkTripAnalyzer, build_root_agent
 from trupass_agent.config import Settings
 from trupass_agent.main import app
 from trupass_agent.schemas import OfferCategory, OfferRef, PackageOption, TravelPackage
@@ -56,6 +61,24 @@ def test_plan_runs_adk_and_caches_extraction(monkeypatch: pytest.MonkeyPatch) ->
             assert response.json()["requirements"] == {"destination": "도쿄"}
             assert response.json()["gemini_called"] is expected_call
     assert len(calls) == 1
+
+
+def test_adk_extraction_stops_at_the_given_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = []
+
+    async def hang(_model: Gemini, llm_request: LlmRequest, stream: bool = False) -> AsyncGenerator[LlmResponse]:
+        sent.append(llm_request.config.http_options)
+        await asyncio.sleep(30)
+        yield LlmResponse()
+
+    monkeypatch.setattr(Gemini, "generate_content_async", hang)
+    analyzer = AdkTripAnalyzer("test", "gemini-test-model", TTLCache(600, 8), timeout=25)
+    started = time.monotonic()
+    with limit_call(0.2), pytest.raises(RuntimeError, match="제한 시간"):
+        analyzer.analyze(TripInput(prompt="도쿄"))
+    assert time.monotonic() - started < 5
+    assert sent[0].timeout == 200
+    assert sent[0].headers["X-Server-Timeout"] == "10"
 
 
 def test_package_total_is_derived_from_offers_and_serialized_camel_case() -> None:
