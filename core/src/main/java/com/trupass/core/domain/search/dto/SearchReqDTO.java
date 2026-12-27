@@ -35,12 +35,15 @@ public final class SearchReqDTO {
    * @param staySentence 숙소 문장. 빈 문자열은 되지만 null은 안 된다.
    * @param experienceSentence 체험 문장. 빈 문자열은 되지만 null은 안 된다. 체험 검색은 아직 하지 않고 추천 이유에만 쓴다.
    * @param autoPayment 자동 결제. 켜지 않으면 보내지 않는다.
+   * @param askBack true면 목적지나 여행 날짜를 알 수 없을 때 실패로 끝내지 않고 질문을 준다. 보내지 않으면 false다. 자동 결제를 켜면 적용하지
+   *     않는다.
    */
   public record Start(
       @NotBlank @Size(max = 500) String flightSentence,
       @NotNull @Size(max = 500) String staySentence,
       @NotNull @Size(max = 500) String experienceSentence,
-      @Valid @Nullable AutoPayment autoPayment) {}
+      @Valid @Nullable AutoPayment autoPayment,
+      @Nullable Boolean askBack) {}
 
   /**
    * 검색이 끝나면 1순위 조합을 메일로 알리고 3분 뒤 자동으로 결제한다.
