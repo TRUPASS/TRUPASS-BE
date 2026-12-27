@@ -90,6 +90,7 @@ class PasskeyServiceTest {
         mock(WebAuthnVerifier.class),
         mock(PasskeyChallengeStore.class),
         mock(RecentLoginGate.class),
+        mock(PasskeyRegistrationStore.class),
         mock(OldCardRemover.class),
         mock(AccountMailService.class),
         PasskeyRelyingParty.resolve(passkey, List.of(PasskeyTestAuthenticator.ORIGIN)),

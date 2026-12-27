@@ -17,7 +17,6 @@ import com.trupass.core.global.config.PasskeyRelyingParty;
 import com.trupass.core.global.config.TrupassProperties;
 import com.trupass.core.global.security.LoginSessions;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -59,6 +58,7 @@ public class PasskeyService {
   private final WebAuthnVerifier webAuthnVerifier;
   private final PasskeyChallengeStore challengeStore;
   private final RecentLoginGate recentLoginGate;
+  private final PasskeyRegistrationStore registrationStore;
   private final OldCardRemover oldCardRemover;
   private final AccountMailService accountMailService;
   private final PasskeyRelyingParty relyingParty;
@@ -72,6 +72,7 @@ public class PasskeyService {
       WebAuthnVerifier webAuthnVerifier,
       PasskeyChallengeStore challengeStore,
       RecentLoginGate recentLoginGate,
+      PasskeyRegistrationStore registrationStore,
       OldCardRemover oldCardRemover,
       AccountMailService accountMailService,
       PasskeyRelyingParty relyingParty,
@@ -83,6 +84,7 @@ public class PasskeyService {
     this.webAuthnVerifier = webAuthnVerifier;
     this.challengeStore = challengeStore;
     this.recentLoginGate = recentLoginGate;
+    this.registrationStore = registrationStore;
     this.oldCardRemover = oldCardRemover;
     this.accountMailService = accountMailService;
     this.relyingParty = relyingParty;
@@ -170,7 +172,7 @@ public class PasskeyService {
    * 등록 완료. 브라우저의 응답을 검증하고 패스키를 저장한다. challenge는 성공하든 실패하든 한 번만 쓴다.
    *
    * <p>첫 패스키인데 예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 저장하기 전에 카드와 결제 권한을 없애고({@link OldCardRemover}) 메일로
-   * 알린다. 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다.
+   * 알린다. 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다. 같은 회원의 등록이 겹치면 하나만 저장한다({@link PasskeyRegistrationStore}).
    */
   public PasskeyResDTO.Item verifyRegistration(Long userId, JsonNode credential) {
     requireConfigured();
@@ -194,14 +196,6 @@ public class PasskeyService {
       throw e;
     }
 
-    long count = passkeyCredentialRepository.countByUserId(userId);
-    if (count >= maxPerUser) {
-      throw new GeneralException(PasskeyErrorCode.LIMIT_EXCEEDED);
-    }
-    // 검증된 최근 로그인으로 받은 challenge로는 첫 패스키만 만들 수 있다.
-    if (challenge.gate() == PasskeyChallengeStore.Gate.RECENT_LOGIN && count != 0) {
-      throw new GeneralException(PasskeyErrorCode.CHALLENGE_NOT_FOUND);
-    }
     if (registered.credentialId().length() > CREDENTIAL_ID_MAX
         || registered.attestedCredentialData().length() > ATTESTED_CREDENTIAL_DATA_MAX) {
       log.warn("패스키 등록 실패: credential 이 저장할 수 있는 길이를 넘는다. userId={}", userId);
@@ -212,12 +206,12 @@ public class PasskeyService {
     }
     int removedCards =
         challenge.gate() == PasskeyChallengeStore.Gate.RECENT_LOGIN
-            ? oldCardRemover.remove(userId)
+            ? oldCardRemover.removeCards(userId, registrationStore.closeOldMandate(userId))
             : 0;
     PasskeyCredential saved;
     try {
       saved =
-          passkeyCredentialRepository.saveAndFlush(
+          registrationStore.save(
               new PasskeyCredential(
                   userId,
                   registered.credentialId(),
@@ -228,34 +222,36 @@ public class PasskeyService {
                   registered.backupEligible(),
                   registered.backedUp(),
                   registered.transports(),
-                  clock.instant()));
+                  clock.instant()),
+              challenge.gate());
     } catch (DataIntegrityViolationException e) {
       // 같은 credential 을 동시에 두 번 등록했다(credential_id unique).
       throw new GeneralException(PasskeyErrorCode.ALREADY_REGISTERED, e);
+    } finally {
+      // 저장하지 못했어도 카드는 이미 지웠다.
+      if (removedCards > 0) {
+        log.info("첫 패스키를 등록하며 예전 카드를 지움 userId={}, cards={}", userId, removedCards);
+        mailCardsRemoved(userId);
+      }
     }
     log.info("패스키 등록 userId={}, passkeyId={}, gate={}", userId, saved.getId(), challenge.gate());
-    if (removedCards > 0) {
-      log.info("첫 패스키를 등록해 예전 카드를 지움 userId={}, cards={}", userId, removedCards);
-      mailCardsRemoved(userId, saved.getCreatedAt());
-    }
     return PasskeyResDTO.Item.of(saved);
   }
 
-  private void mailCardsRemoved(Long userId, Instant registeredAt) {
+  private void mailCardsRemoved(Long userId) {
     try {
       accountMailService.send(
           userId,
           new AccountMailService.Notice(
-              "새 패스키를 등록했습니다",
-              "등록한 패스키가 하나도 없는 상태에서 새로 등록해, 안전을 위해 예전 카드를 지우고 결제 권한을 폐기했습니다. 다시 결제하려면 카드를 새로 등록해"
-                  + " 주세요.",
+              "예전 카드를 지웠습니다",
+              "패스키가 하나도 없는 계정에 새 패스키를 등록하면, 안전을 위해 예전 카드를 지우고 결제 권한을 폐기합니다. 다시 결제하려면 카드를 새로 등록해 주세요.",
               List.of(
                   new AccountMailService.Fact(
-                      "등록한 시각", PasskeyResetService.SEOUL_TIME.format(registeredAt))),
+                      "지운 시각", PasskeyResetService.SEOUL_TIME.format(clock.instant()))),
               "직접 한 일이 아니라면 Google 계정의 비밀번호를 바꿔 주세요."));
     } catch (GeneralException e) {
-      // 등록은 이미 끝났다. 카드가 지워진 것은 화면에서도 보인다.
-      log.warn("새 패스키 등록 메일을 보내지 못했다. userId={}", userId, e);
+      // 등록 결과는 바꾸지 않는다. 카드가 지워진 것은 화면에서도 보인다.
+      log.warn("예전 카드를 지운 메일을 보내지 못했다. userId={}", userId, e);
     }
   }
 

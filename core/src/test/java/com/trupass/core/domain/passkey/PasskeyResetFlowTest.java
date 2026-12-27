@@ -2,7 +2,9 @@ package com.trupass.core.domain.passkey;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -20,6 +22,8 @@ import com.trupass.core.domain.document.client.MailClient;
 import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
 import com.trupass.core.domain.document.client.dto.MailClientResDTO;
 import com.trupass.core.domain.document.exception.DocumentErrorCode;
+import com.trupass.core.domain.mandate.service.MandateRevokeService;
+import com.trupass.core.domain.passkey.client.WebAuthnVerifier;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.payment.client.PaymentClient;
 import com.trupass.core.domain.payment.dto.PaymentMethodReqDTO;
@@ -39,6 +43,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -104,6 +114,8 @@ class PasskeyResetFlowTest {
   @MockitoBean GoogleAuthClient googleAuthClient;
   @MockitoBean MailClient mailClient;
   @MockitoSpyBean PaymentClient paymentClient;
+  @MockitoSpyBean MandateRevokeService mandateRevokeService;
+  @MockitoSpyBean WebAuthnVerifier webAuthnVerifier;
 
   private final PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
   private String sub;
@@ -297,9 +309,9 @@ class PasskeyResetFlowTest {
         ArgumentCaptor.forClass(MailClientReqDTO.Mail.class);
     verify(mailClient).send(mail.capture());
     assertThat(mail.getValue().to()).isEqualTo(sub + "@example.com");
-    assertThat(mail.getValue().subject()).isEqualTo("[Trupass] 새 패스키를 등록했습니다");
+    assertThat(mail.getValue().subject()).isEqualTo("[Trupass] 예전 카드를 지웠습니다");
     assertThat(mail.getValue().text())
-        .contains("예전 카드를 지우고 결제 권한을 폐기했습니다", "2026년 12월 1일 09:00", "비밀번호를 바꿔 주세요");
+        .contains("새 패스키를 등록하면", "결제 권한을 폐기합니다", "2026년 12월 1일 09:00", "비밀번호를 바꿔 주세요");
   }
 
   @Test
@@ -323,6 +335,94 @@ class PasskeyResetFlowTest {
     stepUp.registerPasskey(session, phone, null);
     assertThat(passkeys()).isEqualTo(1);
     assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+  }
+
+  @Test
+  void 카드를_지우는_사이_다른_등록이_끝나면_거절하고_카드를_지운_것은_메일로_알린다() throws Exception {
+    registerCard("bln_last_late");
+    deleteEveryPasskey();
+    session = stepUp.verifiedLogin(sub);
+    willAnswer(
+            invocation -> {
+              stepUp.seedPasskey(session.userId());
+              return invocation.callRealMethod();
+            })
+        .given(paymentClient)
+        .revokeBillingKey(any());
+
+    String options =
+        stepUp.registrationOptions(session, null).andReturn().getResponse().getContentAsString();
+    expectError(
+        stepUp.registrationVerify(session, new PasskeyTestAuthenticator().register(options)),
+        400,
+        "PASSKEY400_1");
+
+    assertThat(passkeys()).as("최근 로그인으로는 첫 패스키만 만든다").isEqualTo(1);
+    assertThat(paymentMethodService.activeCardIds(session.userId())).isEmpty();
+    ArgumentCaptor<MailClientReqDTO.Mail> mail =
+        ArgumentCaptor.forClass(MailClientReqDTO.Mail.class);
+    verify(mailClient).send(mail.capture());
+    assertThat(mail.getValue().subject()).isEqualTo("[Trupass] 예전 카드를 지웠습니다");
+  }
+
+  @Test
+  void 먼저_끝난_등록_뒤에_새로_등록한_카드는_늦은_등록이_지우지_않는다() throws Exception {
+    registerCard("bln_last_old");
+    deleteEveryPasskey();
+    session = stepUp.verifiedLogin(sub);
+    String options =
+        stepUp.registrationOptions(session, null).andReturn().getResponse().getContentAsString();
+
+    AtomicReference<Future<List<Long>>> faster = new AtomicReference<>();
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      // 늦은 등록이 지울 카드를 고르기 직전에, 다른 탭에서 등록을 마치고 새 카드까지 등록한다.
+      willAnswer(
+              invocation -> {
+                if (faster.get() == null) {
+                  faster.set(pool.submit(() -> registerPasskeyAndCard("bln_last_new")));
+                  waitBriefly(faster.get());
+                }
+                return invocation.callRealMethod();
+              })
+          .given(mandateRevokeService)
+          .revokeActive(anyLong());
+
+      stepUp.registrationVerify(session, new PasskeyTestAuthenticator().register(options));
+
+      List<Long> newCards = faster.get().get(10, TimeUnit.SECONDS);
+      assertThat(passkeys()).as("둘 중 하나만 등록된다").isEqualTo(1);
+      assertThat(paymentMethodService.activeCardIds(session.userId()))
+          .as("새 패스키로 등록한 카드만 남는다")
+          .isEqualTo(newCards);
+    }
+  }
+
+  @Test
+  void 재확인한_뒤에_패스키가_모두_지워지면_새_패스키를_만들지_않는다() throws Exception {
+    long cardId = registerCard("bln_step_up");
+    String options =
+        stepUp
+            .registrationOptions(
+                session, stepUp.tokenFor(session, StepUpAction.PASSKEY_REGISTER, null))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    // 저장해 둔 challenge는 패스키를 지울 때 버린다. 이미 꺼낸 뒤에 지워진 경우다.
+    willAnswer(
+            invocation -> {
+              jdbc.update("DELETE FROM passkey_credentials WHERE user_id = ?", session.userId());
+              return invocation.callRealMethod();
+            })
+        .given(webAuthnVerifier)
+        .verifyRegistration(any(), any());
+
+    expectError(
+        stepUp.registrationVerify(session, new PasskeyTestAuthenticator().register(options)),
+        400,
+        "PASSKEY400_1");
+
+    assertThat(passkeys()).isZero();
+    assertThat(paymentMethodService.activeCardIds(session.userId())).containsExactly(cardId);
   }
 
   @Test
@@ -356,6 +456,28 @@ class PasskeyResetFlowTest {
     assertThat(paymentMethodService.activeCardIds(session.userId())).containsExactly(cardId);
     verify(paymentClient, never()).revokeBillingKey(any());
     verify(mailClient, never()).send(any());
+  }
+
+  /** 첫 패스키를 등록하고, 되면 새 카드도 등록한다. 등록한 카드를 돌려준다. */
+  private List<Long> registerPasskeyAndCard(String authKey) throws Exception {
+    String options =
+        stepUp.registrationOptions(session, null).andReturn().getResponse().getContentAsString();
+    int result =
+        stepUp
+            .registrationVerify(session, new PasskeyTestAuthenticator().register(options))
+            .andReturn()
+            .getResponse()
+            .getStatus();
+    return result == 201 ? List.of(registerCard(authKey)) : List.of();
+  }
+
+  /** 끝나기를 잠깐만 기다린다. 앞선 요청의 잠금에 막혀 있으면 그대로 두고 넘어간다. */
+  private static void waitBriefly(Future<?> future) throws Exception {
+    try {
+      future.get(1, TimeUnit.SECONDS);
+    } catch (TimeoutException e) {
+      // 잠금에 막혔다.
+    }
   }
 
   private void deleteEveryPasskey() throws Exception {

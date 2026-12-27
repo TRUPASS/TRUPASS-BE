@@ -75,10 +75,10 @@ public class PasskeyController {
       description =
           "startRegistration() 이 돌려준 값을 credential 에 그대로 담아 보낸다. 검증에 성공하면 패스키를 저장하고 목록 항목과 같은 모양으로 "
               + "돌려준다. 등록 시작에서 받은 challenge 는 한 번만 쓸 수 있다. 실패하면 등록 시작부터 다시 한다. challenge 가 없거나 "
-              + "만료됐거나 다른 로그인 세션의 것이면 PASSKEY400_1, 검증에 실패하면(서명 · origin · 사용자 확인 없음 · 형식 오류 · 필드 누락) "
-              + "PASSKEY400_2, 이미 등록한 패스키면 PASSKEY409_1, 10개를 넘으면 PASSKEY409_2 다. 본인 확인 저장소를 쓸 수 없으면 "
-              + "PASSKEY503_1, 서버에 패스키 설정이 없으면 PASSKEY503_2 다. 이 요청에는 X-Step-Up-Token 이 필요 없다. 패스키가 하나도 없는데 "
-              + "예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 카드와 결제 권한을 지운 뒤 등록하고 메일로 알린다. 결제사가 카드를 지우지 못하면 "
+              + "만료됐거나 다른 로그인 세션의 것이거나 그사이 패스키가 바뀌었으면 PASSKEY400_1, 검증에 실패하면(서명 · origin · 사용자 확인 없음 · "
+              + "형식 오류 · 필드 누락) PASSKEY400_2, 이미 등록한 패스키면 PASSKEY409_1, 10개를 넘으면 PASSKEY409_2 다. 본인 확인 저장소를 쓸 수 "
+              + "없으면 PASSKEY503_1, 서버에 패스키 설정이 없으면 PASSKEY503_2 다. 이 요청에는 X-Step-Up-Token 이 필요 없다. 패스키가 하나도 "
+              + "없는데 예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 카드와 결제 권한을 지운 뒤 등록하고 메일로 알린다. 결제사가 카드를 지우지 못하면 "
               + "PAYMENT502_1 · PAYMENT504_1 이고 등록되지 않는다. 등록 시작부터 다시 한다.")
   public ApiResponse<PasskeyResDTO.Item> verifyRegistration(
       @LoginUserId Long userId, @Valid @RequestBody PasskeyReqDTO.RegistrationVerify request) {
