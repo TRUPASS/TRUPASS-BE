@@ -41,6 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class SearchQueryService {
   private static final String CURRENCY = "KRW";
 
+  /** 요청한 날짜의 조합 아래, 대안 위에 보여 줄 안내. */
+  private static final String ALTERNATIVES_NOTICE =
+      "요청한 날짜에는 예산 안 조합이 없습니다. 날짜를 조정하면 예산에 맞출 수 있습니다.";
+
   /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. 해외 나라는 여행 정보 조회 표에도 넣는다. */
   static final Map<String, String> COUNTRY_NAMES =
       Map.of(
@@ -310,7 +314,8 @@ public class SearchQueryService {
         ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
         ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList(),
         ai.picks(),
-        alternatives.alternatives());
+        alternatives.alternatives(),
+        alternatives.alternatives().isEmpty() ? null : ALTERNATIVES_NOTICE);
   }
 
   private AlternativesView alternatives(SearchVersion v) {

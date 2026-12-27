@@ -163,7 +163,7 @@ public class SearchController {
               + "항공은 flightOfferId 로 flights · moreFlights 에서 찾고, 숙소는 목록에 없는 곳일 수 있어 stay 에 정보를 모두 준다. "
               + "탭만 바꾸면 선택한 조합은 그대로이고, 조합을 고르면 PUT …/combination 으로 바꾼다. budgetGap 이 음수면 예산 초과다. "
               + "alternatives 는 예산 안 조합이 하나도 없을 때 날짜를 바꿔 찾은 대안(최대 2개)이다. 하루 일찍 · 늦게 떠나기를 먼저 찾고, 없으면 1박을 줄여 찾는다. "
-              + "모두 예산 안이고 title 은 화면에 그대로 쓰는 문구다. 기본 선택은 바뀌지 않으며, 고르면 flight.flightOfferId 와 stay.stayOfferId 로 PUT …/combination 을 부른다. "
+              + "요청한 날짜의 조합(flights)을 위에 두고, alternativesNotice 를 보여 준 뒤 그 아래에 놓는다. 모두 예산 안이고 title 은 화면에 그대로 쓰는 문구다. 기본 선택은 바뀌지 않으며, 고르면 flight.flightOfferId 와 stay.stayOfferId 로 PUT …/combination 을 부른다. "
               + "예산을 말하지 않았거나 예산 안 조합이 있거나 자동 결제를 켠 검색이면 비어 있다. "
               + "검색이 끝나기 전에는 flights 가 비어 있고 aiPicks 가 null 이다. 금액은 모두 원 단위 정수다. "
               + "출처마다 요금 성격이 달라서(Duffel · LiteAPI 는 테스트 요금이라 실제 판매가가 아니고, "

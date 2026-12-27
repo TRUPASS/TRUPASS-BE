@@ -1068,6 +1068,9 @@ class SearchFlowTest {
             .andExpect(jsonPath("$.result.flights.length()").value(3))
             .andExpect(jsonPath("$.result.moreFlights").value(empty()))
             .andExpect(jsonPath("$.result.alternatives.length()").value(1))
+            .andExpect(jsonPath("$.result.alternativesNotice").value(containsString("날짜를 조정하면")))
+            // 모두 예산을 넘으면 가장 싼 숙소가 1순위다
+            .andExpect(jsonPath("$.result.flights[0].stays[0].hotelId").value("lp2"))
             .andExpect(jsonPath("$.result.alternatives[0].rank").value(1))
             .andExpect(jsonPath("$.result.alternatives[0].kind").value("DEPART_LATER"))
             .andExpect(jsonPath("$.result.alternatives[0].title").value("하루 늦게 떠나면 예산 안입니다."))
@@ -1116,7 +1119,8 @@ class SearchFlowTest {
 
     offers(token, searchId)
         .andExpect(jsonPath("$.result.flights.length()").value(3))
-        .andExpect(jsonPath("$.result.alternatives").value(empty()));
+        .andExpect(jsonPath("$.result.alternatives").value(empty()))
+        .andExpect(jsonPath("$.result.alternativesNotice").value(nullValue()));
   }
 
   /** 순위와 기본 조합은 AI가 성공했을 때와 같고, AI 추천 조합과 요약만 없다. */

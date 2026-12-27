@@ -342,6 +342,8 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - 순서는 하루 앞뒤로 옮기기(동시에 두 날짜) → 1박 줄이기다. 앞 차례에서 찾으면 멈춘다. 모두 합쳐 20초까지만 찾고, AI 조합 추천과 동시에 돈다. 오늘이나 지난 날 떠나는 일정과 숙박이 없어지는 일정은 뺀다.
 - 원하는 출발 시간대와 숙소 평점 하한은 그대로 지킨다. 유료 공급사(Ignav, SerpApi)는 저장해 둔 결과만 쓴다(`requestedDates=false`).
 - 실패하거나 시간이 지나면 그때까지 찾은 것만 준다. 대안을 못 찾아도 검색은 `COMPLETED`다.
+- 요청한 날짜의 조합은 예산을 넘어도 `flights`로 그대로 준다. 항공과 합쳐 예산 안인 숙소가 하나도 없으면 평점 대신 싼 순서로 추천한다. 기본 조합과 자동 결제 대상도 이 순서를 따른다.
+- 화면은 `flights` → `alternativesNotice` → `alternatives` 순서로 보여 준다. 대안이 없으면 `alternativesNotice`는 null이다.
 - 대안은 `GET …/offers`의 `alternatives`로 싼 순서로 최대 2개 준다. 기본 조합은 바꾸지 않고, 사용자가 고르면 `PUT …/combination`으로 바꾼다. 하루 검색 횟수에 세지 않는다.
 - `search_alternatives`에 저장한다. 항공과 숙소는 `search_flight_offers`(`result_rank` 없음)와 `search_stay_offers`에 key `AF1` · `AS1`부터 넣고, 순위 목록에는 넣지 않는다.
 - 자동 결제를 켜고 시작한 검색은 찾지 않는다. 기본 조합으로 바로 결제를 준비하기 때문이다.

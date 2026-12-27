@@ -408,6 +408,7 @@ public final class SearchResDTO {
    * @param moreFlights 더보기 항공. 4순위부터 최대 10건이고 요청 조건에 가까운 순서다. 태그가 없다. 후보가 모자라면 비어 있다.
    * @param aiPicks "취향 반영" 탭의 AI 추천 조합. 검색이 끝나기 전이거나 실패 · 취소했으면 null.
    * @param alternatives 예산 안 조합이 없을 때 날짜를 바꿔 찾은 대안. 싼 순서로 최대 2개. 찾을 필요가 없었거나 못 찾았으면 비어 있다.
+   * @param alternativesNotice 요청한 날짜의 조합과 대안 사이에 그대로 보여 줄 안내. 대안이 없으면 null.
    */
   public record Offers(
       Long searchId,
@@ -423,7 +424,8 @@ public final class SearchResDTO {
       List<OfferFlight> flights,
       List<OfferFlight> moreFlights,
       @Schema(nullable = true) @Nullable AiPicks aiPicks,
-      List<Alternative> alternatives) {}
+      List<Alternative> alternatives,
+      @Schema(nullable = true) @Nullable String alternativesNotice) {}
 
   /**
    * 예산에 맞추려고 날짜를 바꿔 찾은 조합. 항상 예산 안이다. 기본 선택 조합은 바꾸지 않는다. 고르려면 {@code flight.flightOfferId}와 {@code
