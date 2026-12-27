@@ -66,6 +66,8 @@ def test_period_and_not_applicable_metrics():
     ('무료 취소가 됩니다.', False),
     ('환불 가능하지 않은 요금입니다.', True),
     ('무료 취소는 불가하지만 평점이 높습니다.', True),
+    ('무료 취소 아님.', True),
+    ('조식 포함이 아닌 요금입니다.', True),
     ('직항입니다.', True),
     ('리뷰 점수 9.4점입니다.', True),
     ('리뷰 점수 9.9점입니다.', False),
@@ -87,6 +89,7 @@ def test_direct_flight_claim_is_checked():
     stopping = next(f.key for f in request.flights if f.outbound.stops)
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항이라 편합니다.'))['facts'] is False
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항은 아니지만 쌉니다.'))['facts'] is True
+    assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='직항 아님.'))['facts'] is True
 
 
 @pytest.mark.parametrize(('text', 'ok'), [
