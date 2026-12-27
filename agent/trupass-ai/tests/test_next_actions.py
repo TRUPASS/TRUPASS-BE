@@ -95,11 +95,13 @@ def test_drops_actions_that_were_not_offered_and_repeats():
         keep(chosen('ONE_NIGHT_LESS'), request)
 
 
-def test_weekdays_are_computed_before_the_llm_call():
+def test_dates_are_computed_before_the_llm_call():
     payload = to_payload(NextActionsRequest.model_validate(PAYLOAD))
     assert (payload['departure_date'], payload['return_date']) == ('2027-01-08(금)', '2027-01-10(일)')
     assert payload['options'][1] == {
-        'action': 'DEPART_LATER', 'departure_date': '2027-01-09(토)', 'return_date': '2027-01-11(월)'}
+        'action': 'DEPART_LATER', 'departure_date': '2027-01-09(토)', 'return_date': '2027-01-11(월)',
+        'days': ['2027-01-09(토)', '2027-01-10(일)', '2027-01-11(월)']}
+    assert payload['days'] == ['2027-01-08(금)', '2027-01-09(토)', '2027-01-10(일)']
 
 
 def test_same_request_is_cached_and_result_is_a_copy():

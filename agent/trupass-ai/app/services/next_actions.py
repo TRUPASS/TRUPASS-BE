@@ -1,7 +1,7 @@
 """여행자가 쓴 문장을 보고, 예산을 넘을 때 바꿔도 되는 조건을 LLM 한 번으로 고른다."""
 import hashlib
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,11 +27,13 @@ def _with_weekday(day: date) -> str:
 
 
 def to_payload(request: NextActionsRequest) -> dict[str, Any]:
-    """AI가 요일을 틀리지 않도록 미리 계산해 날짜 옆에 적는다."""
+    """AI가 날짜를 직접 따지다 틀리지 않도록 요일과 일정에 들어가는 날을 미리 계산해 적는다."""
     payload = request.model_dump(mode='json', exclude_none=True)
     for item, source in [(payload, request), *zip(payload['options'], request.options, strict=True)]:
         item['departure_date'] = _with_weekday(source.departure_date)
         item['return_date'] = _with_weekday(source.return_date)
+        nights = (source.return_date - source.departure_date).days
+        item['days'] = [_with_weekday(source.departure_date + timedelta(days=n)) for n in range(nights + 1)]
     return payload
 
 
