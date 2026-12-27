@@ -13,6 +13,7 @@ import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
@@ -148,22 +149,22 @@ public class SearchStepWriter {
    * <p>순위는 추천 항공 1–3순위와 더보기 항공 4순위 이후, 항공마다 추천 숙소 1–3순위와 더보기 숙소 4순위 이후를 같은 칸({@code result_rank},
    * {@code stay_rank})에 저장한다. 더보기는 태그가 없다. 조회할 때 순위로 추천과 더보기를 나눈다.
    *
-   * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code options}는 {@link TripRecommendationService#toOptions}가
-   * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. AI 추천을 만들지 못했으면 비어
-   * 있다. 기본 조합 금액은 저장한 후보 금액으로 {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
+   * <p>기본 선택은 1순위 항공 + 그 1순위 숙소다. {@code picks}의 조합은 {@link TripRecommendationService#toOptions}가
+   * {@link RankedResults#forAgent()} 후보 key로 다시 찾아 만든 것이라 key가 모두 저장한 후보에 있다. AI 추천이 없으면 비어 있고 상태만
+   * 저장한다. 기본 조합 금액은 저장한 후보 금액으로 {@link SearchCombination}이 다시 계산한다(돈 코드, 리뷰어 2명).
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean complete(
       Long versionId,
       SearchCriteria criteria,
       RankedResults ranked,
-      List<SearchResDTO.Option> options,
-      String summary,
+      AiPicks picks,
       Instant priceCheckedAt) {
     SearchVersion version = lockInProgress(versionId);
     if (version == null) {
       return false;
     }
+    List<SearchResDTO.Option> options = picks.options();
     Instant now = clock.instant();
 
     Map<String, SearchFlightOffer> flights = new HashMap<>();
@@ -234,10 +235,11 @@ public class SearchStepWriter {
                     conditionRepository.findBySearchVersionIdOrderBySortOrderAsc(previous.getId()),
                     conditions)));
     version.addNotices(ranked.notes());
-    if (options.isEmpty()) {
+    if (picks.status() == AiPickStatus.FAILED) {
       version.addNotices(List.of(NO_AI_PICK_NOTICE));
     }
-    version.complete(summary, oldestFetch(ranked, options, priceCheckedAt), now);
+    version.recordAiPicks(picks.status(), picks.summary());
+    version.complete(oldestFetch(ranked, options, priceCheckedAt), now);
     publishFinished(version);
     return true;
   }

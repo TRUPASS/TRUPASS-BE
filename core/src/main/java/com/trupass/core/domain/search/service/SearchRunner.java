@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -162,11 +163,9 @@ public class SearchRunner implements DisposableBean {
     AiPicks picks = aiPicks(version, criteria, ranked.forAgent(), preference);
 
     // 4. 저장하고 끝낸다.
-    proceed(
-        writer.complete(
-            versionId, criteria, ranked, picks.options(), picks.summary(), priceCheckedAt));
+    proceed(writer.complete(versionId, criteria, ranked, picks, priceCheckedAt));
     log.info(
-        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} taste={} widened={}d options={} timings={}",
+        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} taste={} widened={}d ai={} options={} timings={}",
         versionId,
         criteria.origin().code(),
         criteria.destination().code(),
@@ -179,16 +178,23 @@ public class SearchRunner implements DisposableBean {
         searched.stayOfferCount(),
         ranked.tasteStays().size(),
         ranked.widenedDays(),
+        picks.status(),
         picks.options().size(),
         timings);
   }
 
-  /** AI 조합 추천. 결과 순위와 기본 조합은 규칙으로 정하므로, 추천이 실패하거나 쓸 조합이 없으면 빈 추천으로 두고 검색은 끝까지 진행한다. */
+  /**
+   * AI 조합 추천. 결과 순위와 기본 조합은 규칙으로 정하므로, 추천이 실패하거나 쓸 조합이 없으면 빈 추천으로 두고 검색은 끝까지 진행한다. 반영할 취향이 없으면 기본
+   * 추천과 다를 이유가 없어 AI를 부르지 않는다.
+   */
   private AiPicks aiPicks(
       SearchVersion version,
       SearchCriteria criteria,
       Candidates candidates,
       UserResDTO.TravelPreference preference) {
+    if (!hasTaste(criteria, preference)) {
+      return AiPicks.NO_TASTE;
+    }
     try {
       AgentClientResDTO.Recommend recommendation =
           agentClient.recommend(
@@ -197,7 +203,7 @@ public class SearchRunner implements DisposableBean {
       List<SearchResDTO.Option> options =
           recommendationService.toOptions(recommendation, candidates, criteria);
       if (!options.isEmpty()) {
-        return new AiPicks(options, recommendation.summary());
+        return AiPicks.ready(options, recommendation.summary());
       }
       log.warn("search {} has no usable ai pick", version.getId());
     } catch (GeneralException e) {
@@ -205,7 +211,20 @@ public class SearchRunner implements DisposableBean {
     } catch (RuntimeException e) {
       log.error("search {} ai pick failed unexpectedly", version.getId(), e);
     }
-    return AiPicks.NONE;
+    return AiPicks.FAILED;
+  }
+
+  /** 이번 요청의 숙소 조건 · 여행 목적이나 회원 관심사가 하나라도 있는지. 연령대만으로는 취향을 알 수 없다. */
+  static boolean hasTaste(SearchCriteria criteria, UserResDTO.TravelPreference preference) {
+    boolean stated =
+        !criteria.accommodationPreferences().isEmpty()
+            || Stream.of(
+                    criteria.purpose(), criteria.coreTravelGoal(), criteria.desiredSatisfaction())
+                .anyMatch(text -> text != null && !text.isBlank());
+    return stated
+        || (preference != null
+            && preference.interests() != null
+            && !preference.interests().isEmpty());
   }
 
   /**
@@ -283,11 +302,6 @@ public class SearchRunner implements DisposableBean {
   @Override
   public void destroy() {
     executor.close();
-  }
-
-  /** AI가 고른 조합과 한 줄 요약. 추천을 만들지 못했으면 {@link #NONE}이다. */
-  private record AiPicks(List<SearchResDTO.Option> options, String summary) {
-    static final AiPicks NONE = new AiPicks(List.of(), null);
   }
 
   /** 사용자가 취소해서 멈춘다. 실패가 아니다. */
