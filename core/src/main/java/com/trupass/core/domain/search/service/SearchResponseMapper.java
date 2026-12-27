@@ -339,11 +339,14 @@ final class SearchResponseMapper {
   }
 
   static boolean breakfastIncluded(SearchStayOffer stay) {
-    String boardType = stay.getBoardType();
+    return breakfastIncluded(stay.getBoardType(), stay.getBoardName());
+  }
+
+  /** 식사 코드로 먼저 보고, 모르는 코드면 식사 이름으로 본다. */
+  static boolean breakfastIncluded(String boardType, String boardName) {
     if (boardType != null && BREAKFAST_BOARDS.contains(boardType.toUpperCase(Locale.ROOT))) {
       return true;
     }
-    String boardName = stay.getBoardName();
     if (boardName == null) {
       return false;
     }

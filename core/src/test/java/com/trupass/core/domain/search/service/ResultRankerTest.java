@@ -20,6 +20,7 @@ import com.trupass.core.domain.search.service.ResultRanker.RankedStay;
 import com.trupass.core.domain.search.service.ResultRanker.StayChoice;
 import com.trupass.core.domain.search.service.ResultRanker.StayDates;
 import com.trupass.core.domain.search.service.ResultRanker.StayRanking;
+import com.trupass.core.domain.user.entity.enums.TravelInterest;
 import com.trupass.core.global.common.Money;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class ResultRankerTest {
@@ -466,7 +468,7 @@ class ResultRankerTest {
             NEXT_DAY,
             List.of(stay("H1", 320_000, 9.0, 100), stay("H7", 90_000, 8.0, 40)));
 
-    RankedResults results = ranker.assemble(picks, staysByDates, criteria());
+    RankedResults results = ranker.assemble(picks, staysByDates, criteria(), StayTaste.NONE);
 
     List<RankedFlight> flights = results.flights();
     // 한국 출발이라 대한항공이 더 비싸도 같은 묶음의 전일본공수보다 앞이다.
@@ -525,7 +527,10 @@ class ResultRankerTest {
 
     RankedResults results =
         ranker.assemble(
-            ranker.rankFlights(offers, criteria()), Map.of(REQUESTED, stays), criteria());
+            ranker.rankFlights(offers, criteria()),
+            Map.of(REQUESTED, stays),
+            criteria(),
+            StayTaste.NONE);
 
     assertThat(results.flights()).extracting(RankedFlight::key).containsExactly("F1", "F2", "F3");
     assertThat(results.flights())
@@ -573,6 +578,103 @@ class ResultRankerTest {
   }
 
   @Test
+  void AI에게는_일정이_같은_항공_8건과_추천_더보기_취향_숙소를_넘기고_화면_순위는_그대로다() {
+    List<FlightOffer> offers = new ArrayList<>();
+    for (int i = 0; i < 15; i++) {
+      offers.add(
+          roundTrip(
+              "KE" + (701 + 2 * i),
+              String.valueOf(300 + 10 * i),
+              DEPARTURE.atTime(6, 0).plusMinutes(40L * i),
+              RETURN));
+    }
+    // 온천 료칸은 평점이 낮아 추천 · 더보기에 들지 못한다. 하나는 예산을 넘는다.
+    List<StayOffer> stays = new ArrayList<>();
+    for (int i = 1; i <= 60; i++) {
+      stays.add(stay("H" + i, 200_000 + 1_000L * i, 8.0 + 0.01 * i, 100));
+    }
+    stays.add(named(stay("R1", 300_000, 7.5, 100), "숲 온천 료칸"));
+    stays.add(named(stay("R2", 5_000_000, 7.6, 100), "궁전 온천 료칸"));
+    SearchCriteria criteria = criteria(2_000_000L, null, null, null);
+    StayTaste taste = StayTaste.of(criteria, List.of(TravelInterest.RELAXATION));
+    List<FlightPick> picks = ranker.rankFlights(offers, criteria);
+
+    RankedResults plain =
+        ranker.assemble(picks, Map.of(REQUESTED, stays), criteria, StayTaste.NONE);
+    RankedResults results = ranker.assemble(picks, Map.of(REQUESTED, stays), criteria, taste);
+
+    assertThat(results.tasteStays()).extracting(s -> s.offer().hotelId()).containsExactly("R1");
+    CandidateSelector.Candidates forAgent = results.forAgent();
+    assertThat(forAgent.flights()).hasSize(ResultRanker.AGENT_FLIGHTS);
+    RankedFlight top = results.flights().getFirst();
+    List<String> shown =
+        Stream.concat(top.stays().stream(), top.moreStays().stream()).map(RankedStay::key).toList();
+    assertThat(shown).hasSize(10);
+    assertThat(forAgent.stays()).hasSize(11);
+    assertThat(forAgent.stays().subList(0, 10)).extracting(s -> s.key()).isEqualTo(shown);
+    assertThat(forAgent.stays().getLast()).isEqualTo(results.tasteStays().getFirst());
+    // agent는 두 자리 key까지만 받는다.
+    assertThat(forAgent.stays()).allMatch(s -> s.key().matches("S[0-9]{1,2}"));
+
+    assertThat(hotels(results)).isEqualTo(hotels(plain));
+    assertThat(results.distinctStays())
+        .noneMatch(s -> s.candidate().offer().hotelId().startsWith("R"));
+  }
+
+  @Test
+  void 예산을_말하지_않으면_비싼_숙소도_취향_후보가_된다() {
+    List<StayOffer> stays = new ArrayList<>();
+    for (int i = 1; i <= 12; i++) {
+      stays.add(stay("H" + i, 100_000 + 1_000L * i, 8.0, 100));
+    }
+    stays.add(named(stay("R1", 900_000, 9.5, 100), "궁전 온천 료칸"));
+    List<FlightPick> picks =
+        ranker.rankFlights(
+            List.of(roundTrip("KE1", "300", DEPARTURE.atTime(9, 0), RETURN)), criteria());
+
+    RankedResults results =
+        ranker.assemble(
+            picks,
+            Map.of(REQUESTED, stays),
+            criteria(),
+            StayTaste.of(criteria(), List.of(TravelInterest.RELAXATION)));
+
+    assertThat(results.tasteStays()).extracting(s -> s.offer().hotelId()).containsExactly("R1");
+  }
+
+  /** 항공마다 보이는 숙소를 순서대로. */
+  private static List<List<String>> hotels(RankedResults results) {
+    return results.allFlights().stream()
+        .map(f ->
+            Stream.concat(f.stays().stream(), f.moreStays().stream())
+                .map(s -> s.candidate().offer().hotelId())
+                .toList())
+        .toList();
+  }
+
+  private static StayOffer named(StayOffer offer, String name) {
+    return new StayOffer(
+        offer.source(),
+        offer.hotelId(),
+        offer.offerId(),
+        name,
+        offer.stars(),
+        offer.reviewScore(),
+        offer.reviewCount(),
+        offer.address(),
+        offer.latitude(),
+        offer.longitude(),
+        offer.roomName(),
+        offer.boardType(),
+        offer.boardName(),
+        offer.refundable(),
+        offer.taxesIncluded(),
+        offer.price(),
+        null,
+        null);
+  }
+
+  @Test
   void 일정에_맞는_숙소가_없는_항공은_빼고_순위를_다시_매긴다() {
     List<FlightPick> picks =
         ranker.rankFlights(
@@ -584,14 +686,17 @@ class ResultRankerTest {
 
     RankedResults results =
         ranker.assemble(
-            picks, Map.of(REQUESTED, List.of(stay("H1", 300_000, 9.0, 100))), criteria());
+            picks,
+            Map.of(REQUESTED, List.of(stay("H1", 300_000, 9.0, 100))),
+            criteria(),
+            StayTaste.NONE);
 
     assertThat(results.flights()).extracting(RankedFlight::key).containsExactly("F1", "F2");
     assertThat(results.flights()).extracting(RankedFlight::rank).containsExactly(1, 2);
     assertThat(results.widenedDays()).isZero();
     assertThat(results.notes()).containsExactly("일정에 맞는 숙소가 없는 항공편은 뺐습니다.");
 
-    assertThat(ranker.assemble(picks, Map.of(), criteria()).flights()).isEmpty();
+    assertThat(ranker.assemble(picks, Map.of(), criteria(), StayTaste.NONE).flights()).isEmpty();
   }
 
   @Test

@@ -38,6 +38,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -177,6 +179,15 @@ public class SearchStepWriter {
           toStayOffer(versionId, stay.candidate(), stay.dates(), priceCheckedAt);
       stays.put(stay.key(), stayOfferRepository.save(entity));
     }
+    // 취향 숙소는 AI가 고른 곳만 저장한다. 결과 화면 순위에는 넣지 않는다.
+    StayDates topDates = ranked.flights().getFirst().dates();
+    for (StayCandidate candidate : pickedTasteStays(ranked, options)) {
+      if (!stays.containsKey(candidate.key())) {
+        stays.put(
+            candidate.key(),
+            stayOfferRepository.save(toStayOffer(versionId, candidate, topDates, priceCheckedAt)));
+      }
+    }
     for (RankedFlight flight : ranked.allFlights()) {
       Long flightId = flights.get(flight.key()).getId();
       for (List<RankedStay> group : List.of(flight.stays(), flight.moreStays())) {
@@ -226,7 +237,7 @@ public class SearchStepWriter {
     if (options.isEmpty()) {
       version.addNotices(List.of(NO_AI_PICK_NOTICE));
     }
-    version.complete(summary, oldestFetch(ranked, priceCheckedAt), now);
+    version.complete(summary, oldestFetch(ranked, options, priceCheckedAt), now);
     publishFinished(version);
     return true;
   }
@@ -267,8 +278,17 @@ public class SearchStepWriter {
         .orElse(null);
   }
 
-  /** 순위에 오른 후보 중 가장 오래된 요금 조회 시각. 캐시에서 꺼낸 요금이 섞이면 그 시각이 된다. */
-  private static Instant oldestFetch(RankedResults ranked, Instant fallback) {
+  /** AI가 조합에 쓴 취향 숙소. */
+  private static List<StayCandidate> pickedTasteStays(
+      RankedResults ranked, List<SearchResDTO.Option> options) {
+    Set<String> picked =
+        options.stream().map(option -> option.stay().key()).collect(Collectors.toSet());
+    return ranked.tasteStays().stream().filter(stay -> picked.contains(stay.key())).toList();
+  }
+
+  /** 저장한 후보 중 가장 오래된 요금 조회 시각. 캐시에서 꺼낸 요금이 섞이면 그 시각이 된다. */
+  private static Instant oldestFetch(
+      RankedResults ranked, List<SearchResDTO.Option> options, Instant fallback) {
     Instant oldest = null;
     for (RankedFlight flight : ranked.allFlights()) {
       oldest = earlier(oldest, flight.candidate().offer().fetchedAt());
@@ -277,6 +297,9 @@ public class SearchStepWriter {
           oldest = earlier(oldest, stay.candidate().offer().fetchedAt());
         }
       }
+    }
+    for (StayCandidate stay : pickedTasteStays(ranked, options)) {
+      oldest = earlier(oldest, stay.offer().fetchedAt());
     }
     return oldest == null ? fallback : oldest;
   }

@@ -51,6 +51,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -350,6 +351,106 @@ class SearchFlowTest {
     assertThat(profile).isNotNull();
     assertThat(profile.ageGroup()).isNotNull();
     assertThat(profile.interests()).containsExactly("문화 · 예술", "건축 · 도시 산책");
+  }
+
+  @Test
+  void AI가_고른_취향_숙소는_저장하고_조합으로_고를_수_있지만_화면_순위에는_넣지_않는다() throws Exception {
+    // 온천 료칸은 평점도 가격도 뒤라서 추천 · 더보기 10곳에 들지 못한다. 관심사가 휴양이라 취향 후보로만 넘어간다.
+    List<SearchClientResDTO.StayOffer> stays = new ArrayList<>();
+    for (int i = 1; i <= 40; i++) {
+      stays.add(stay("lp" + i, 200_000 + 1_000L * i, "RO", "Room Only"));
+    }
+    stays.add(renamed(stay("ryokan", 500_000, "HB", "Half Board"), "숲 온천 료칸"));
+    willReturn(stays).given(staySearchClient).search(any());
+    willAnswer(
+            invocation -> {
+              AgentClientReqDTO.Recommend request = invocation.getArgument(0);
+              return new AgentClientResDTO.Recommend(
+                  "쉬기 좋은 조합입니다.",
+                  List.of(
+                      new AgentClientResDTO.Option(
+                          request.flights().getFirst().key(),
+                          request.stays().getLast().key(),
+                          "온천형",
+                          "온천에서 쉬기 좋습니다.")),
+                  true,
+                  100,
+                  20);
+            })
+        .given(agentClient)
+        .recommend(any());
+    String token = accessToken("sub-search-taste");
+    mockMvc
+        .perform(
+            put("/users/me/profile")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"nickname":"온천여행자","birthYear":1994,"interests":["RELAXATION"],
+                     "agreements":{"termsOfService":true,"privacyCollection":true}}
+                    """))
+        .andExpect(status().isOk());
+
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    ArgumentCaptor<AgentClientReqDTO.Recommend> sent =
+        ArgumentCaptor.forClass(AgentClientReqDTO.Recommend.class);
+    verify(agentClient, atLeastOnce()).recommend(sent.capture());
+    assertThat(sent.getValue().stays()).hasSize(11);
+    assertThat(sent.getValue().stays().getLast().name()).isEqualTo("숲 온천 료칸");
+
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(offers).contains("lp1").doesNotContain("ryokan");
+    long flightId = id(offers, "$.result.flights[0].flightOfferId");
+    combination(token, searchId)
+        .andExpect(
+            jsonPath("$.result.stay.stayOfferId")
+                .value(id(offers, "$.result.flights[0].stays[0].stayOfferId")));
+
+    Long ryokanId =
+        jdbc.queryForObject(
+            "select s.id from search_options o join search_stay_offers s on s.id = o.stay_offer_id"
+                + " join search_versions v on v.id = o.search_version_id"
+                + " where v.search_id = ? and s.hotel_name = '숲 온천 료칸'",
+            Long.class,
+            searchId);
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":" + flightId + ",\"stayOfferId\":" + ryokanId + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.stayAmount").value(500_000));
+  }
+
+  private static SearchClientResDTO.StayOffer renamed(
+      SearchClientResDTO.StayOffer offer, String name) {
+    return new SearchClientResDTO.StayOffer(
+        offer.source(),
+        offer.hotelId(),
+        offer.offerId(),
+        name,
+        offer.stars(),
+        offer.reviewScore(),
+        offer.reviewCount(),
+        offer.address(),
+        offer.latitude(),
+        offer.longitude(),
+        offer.roomName(),
+        offer.boardType(),
+        offer.boardName(),
+        offer.refundable(),
+        offer.taxesIncluded(),
+        offer.price(),
+        offer.photoUrl(),
+        null);
   }
 
   @Test

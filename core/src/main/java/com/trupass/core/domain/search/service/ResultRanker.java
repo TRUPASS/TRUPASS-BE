@@ -59,6 +59,13 @@ public class ResultRanker {
   static final int STAY_RANKS = 3;
   static final int MORE_STAYS = 7;
   static final int MAX_DAY_SHIFT = 3;
+
+  /** AI에게 넘길 항공 최대 수. 1순위와 일정이 같은 항공만 넘긴다. */
+  static final int AGENT_FLIGHTS = 8;
+
+  /** AI에게 추천 · 더보기 숙소에 더해 넘길 취향 숙소 최대 수. */
+  static final int TASTE_STAYS = 5;
+
   static final int MIN_REVIEW_COUNT = CandidateSelector.MIN_REVIEW_COUNT;
 
   /** 고를 항공 후보 수. 숙소가 없어 빠지는 항공을 감안해 보여 줄 수(추천 + 더보기)의 두 배를 고른다. */
@@ -154,23 +161,34 @@ public class ResultRanker {
    * @param flights 추천 항공 1순위부터(최대 {@value #FLIGHT_RANKS}건). 비어 있지 않다.
    * @param moreFlights 더보기 항공(최대 {@value #MORE_FLIGHTS}건). 없으면 빈 목록.
    * @param notes 조건을 풀었거나 날짜를 넓혔으면 그 이유. 사용자에게 보여 준다.
+   * @param tasteStays 1순위 항공 일정의 숙소 중 추천 · 더보기에 없지만 취향에 맞는 곳(최대 {@value #TASTE_STAYS}곳). AI에게만 넘기고
+   *     결과 화면 순위에는 없다. 없으면 빈 목록.
    * @param widenedDays 결과(더보기 포함)에 요청일과 다른 날짜 항공이 들어갔으면 그중 가장 먼 날짜 차이(일). 아니면 0.
    */
   public record RankedResults(
       List<RankedFlight> flights,
       List<RankedFlight> moreFlights,
+      List<StayCandidate> tasteStays,
       List<String> notes,
       int widenedDays) {
 
-    /** AI에게 넘길 후보. 1순위 항공과 일정이 같은 추천 항공들 + 1순위 항공의 추천 숙소들이라 AI가 어떤 조합을 골라도 날짜가 맞는다. 순위 순서대로 넘긴다. */
+    /**
+     * AI에게 넘길 후보. 1순위 항공과 일정이 같은 항공(추천 · 더보기, 최대 {@value #AGENT_FLIGHTS}건)과 1순위 항공의 추천 · 더보기 숙소, 취향
+     * 숙소다. 일정이 같아 AI가 어떤 조합을 골라도 날짜가 맞는다. 순위 순서대로 넘기고 취향 숙소가 마지막이다.
+     */
     Candidates forAgent() {
       RankedFlight top = flights.getFirst();
       return new Candidates(
-          flights.stream()
+          allFlights().stream()
               .filter(f -> f.dates().equals(top.dates()))
+              .limit(AGENT_FLIGHTS)
               .map(RankedFlight::candidate)
               .toList(),
-          top.stays().stream().map(RankedStay::candidate).toList(),
+          Stream.concat(
+                  Stream.concat(top.stays().stream(), top.moreStays().stream())
+                      .map(RankedStay::candidate),
+                  tasteStays.stream())
+              .toList(),
           notes);
     }
 
@@ -510,12 +528,14 @@ public class ResultRanker {
    *
    * @param picks {@link #rankFlights} 순서.
    * @param staysByDates 일정별 숙소 검색 결과. 없는 일정은 숙소가 없는 것으로 본다.
+   * @param taste 숙소 취향. 취향 숙소를 고르는 데만 쓰고 순위는 바꾸지 않는다.
    * @return 항공이 하나도 남지 않으면 {@code flights}가 빈 결과.
    */
   RankedResults assemble(
       List<FlightPick> picks,
       Map<StayDates, List<StayOffer>> staysByDates,
-      SearchCriteria criteria) {
+      SearchCriteria criteria,
+      StayTaste taste) {
     Set<String> notes = new LinkedHashSet<>();
     Set<String> shownHotels = new HashSet<>();
 
@@ -566,6 +586,7 @@ public class ResultRanker {
       }
       topStays.add(List.copyOf(stays));
     }
+    List<StayCandidate> tasteStays = List.of();
     List<List<RankedStay>> moreStays = new ArrayList<>();
     for (int i = 0; i < kept.size(); i++) {
       StayDates dates = kept.get(i).dates();
@@ -580,6 +601,13 @@ public class ResultRanker {
                 dates));
       }
       moreStays.add(List.copyOf(stays));
+      if (i == 0) {
+        // 다른 항공의 더보기보다 먼저 key를 단다. agent는 두 자리 key(S99)까지만 받는다.
+        tasteStays =
+            taste.pick(keptStays.get(i).others(), StayChoice::offer, TASTE_STAYS).stream()
+                .map(choice -> stayCandidate(stayCandidates, dates, choice))
+                .toList();
+      }
     }
 
     int topCount = Math.min(FLIGHT_RANKS, kept.size());
@@ -612,7 +640,11 @@ public class ResultRanker {
       notes.add("요청한 날짜·시간대에 맞는 항공편이 적어 앞뒤 " + widenedDays + "일 항공편도 함께 골랐습니다.");
     }
     return new RankedResults(
-        List.copyOf(flights), List.copyOf(moreFlights), List.copyOf(notes), widenedDays);
+        List.copyOf(flights),
+        List.copyOf(moreFlights),
+        tasteStays,
+        List.copyOf(notes),
+        widenedDays);
   }
 
   /** 일정과 호텔이 같으면 같은 후보(key)를 쓴다. 날짜가 다르면 같은 호텔이라도 다른 후보다. */
@@ -682,7 +714,7 @@ public class ResultRanker {
               notes);
     }
     if (pool.isEmpty()) {
-      return new StayRanking(List.of(), List.of());
+      return new StayRanking(List.of(), List.of(), List.of());
     }
 
     List<StayChoice> preferred = preferred(pool, flightKrw, budgetKrw, notes);
@@ -709,7 +741,16 @@ public class ResultRanker {
                 rest.stream().filter(notTop).sorted(BY_PRICE))
             .limit(MORE_STAYS)
             .toList();
-    return new StayRanking(List.copyOf(top), more);
+    // 예산을 말했으면 예산 안에서만 찾는다. 예산이 없으면 비싼 곳도 보되 뒤에 둔다(5성급을 원하면 중앙값의 2배를 넘기 쉽다).
+    Set<String> shown = new HashSet<>(topHotels);
+    shown.addAll(hotelIds(more));
+    List<StayChoice> others =
+        Stream.concat(
+                preferred.stream().sorted(BY_RATING),
+                budgetKrw == null ? rest.stream().sorted(BY_PRICE) : Stream.<StayChoice>empty())
+            .filter(c -> !shown.contains(c.offer().hotelId()))
+            .toList();
+    return new StayRanking(List.copyOf(top), more, others);
   }
 
   /**
@@ -782,8 +823,9 @@ public class ResultRanker {
    *
    * @param top 추천 1–{@value #STAY_RANKS}순위.
    * @param more 더보기(최대 {@value #MORE_STAYS}곳).
+   * @param others 추천 · 더보기에 없는 나머지. 취향 숙소를 여기서 고른다. 예산을 말했으면 예산 안인 곳만 있다(그런 곳이 하나도 없으면 전부).
    */
-  record StayRanking(List<StayChoice> top, List<StayChoice> more) {}
+  record StayRanking(List<StayChoice> top, List<StayChoice> more, List<StayChoice> others) {}
 
   private static <T> List<T> softFilter(
       List<T> pool, Predicate<T> condition, String noteIfEmpty, Set<String> notes) {
