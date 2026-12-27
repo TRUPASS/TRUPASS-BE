@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 결제 권한. 사용자가 패스키로 서명한 권한 증명서 내용을 그때 값 그대로 둔다. 카드 정보나 회원 이름이 나중에 바뀌어도 서명한 내용은 바뀌지 않는다.
@@ -94,6 +95,10 @@ public class Mandate {
   @Column(name = "passkey_id", nullable = false)
   private Long passkeyId;
 
+  /** 서명에 쓴 패스키를 등록한 기기 이름. 패스키를 지워도 증명서에 남도록 서명할 때 복사한다. 모르면 null. */
+  @Column(name = "passkey_device_name", length = 100)
+  private @Nullable String passkeyDeviceName;
+
   @Column(name = "audit_location", nullable = false, length = 512)
   private String auditLocation;
 
@@ -139,6 +144,7 @@ public class Mandate {
       String signedPayload,
       String assertion,
       Long passkeyId,
+      @Nullable String passkeyDeviceName,
       String auditLocation,
       String auditSha256,
       Instant signedAt) {}
@@ -169,6 +175,7 @@ public class Mandate {
     this.signedPayload = signature.signedPayload();
     this.assertion = signature.assertion();
     this.passkeyId = signature.passkeyId();
+    this.passkeyDeviceName = signature.passkeyDeviceName();
     this.auditLocation = signature.auditLocation();
     this.auditSha256 = signature.auditSha256();
     this.signedAt = signature.signedAt();
@@ -294,6 +301,10 @@ public class Mandate {
 
   public Long getPasskeyId() {
     return passkeyId;
+  }
+
+  public @Nullable String getPasskeyDeviceName() {
+    return passkeyDeviceName;
   }
 
   public String getAuditLocation() {

@@ -88,7 +88,8 @@ class MandateRegisterServiceTest {
     given(assertionService.assertionJson(any())).willReturn(ASSERTION);
     given(store.take(7L)).willReturn(Optional.of(signingRequest("msr_1", "session-a")));
     given(assertionService.verify(eq(7L), eq(ASSERTION), any()))
-        .willReturn(new PasskeyAssertionService.Verified(11L, ASSERTION, "cHVibGljLWtleQ"));
+        .willReturn(
+            new PasskeyAssertionService.Verified(11L, ASSERTION, "cHVibGljLWtleQ", "Mac · Chrome"));
     given(mandateService.storeMandate(any()))
         .willReturn(new AuditClientResDTO.Stored("/audit/mandates.jsonl#0", "a".repeat(64)));
     given(repository.findActiveForUpdate(7L)).willReturn(Optional.empty());
@@ -144,6 +145,7 @@ class MandateRegisterServiceTest {
     assertThat(mandate.getSignedPayload()).isEqualTo(PAYLOAD);
     assertThat(mandate.getAssertion()).isEqualTo(ASSERTION);
     assertThat(mandate.getPasskeyId()).isEqualTo(11L);
+    assertThat(mandate.getPasskeyDeviceName()).isEqualTo("Mac · Chrome");
     assertThat(mandate.getAuditLocation()).isEqualTo("/audit/mandates.jsonl#0");
     verify(paymentMethodService).linkMandate(7L, 3L, 21L, LocalDate.parse("2027-11-09"));
 
@@ -332,6 +334,7 @@ class MandateRegisterServiceTest {
               "{}",
               "{}",
               11L,
+              null,
               "/audit/mandates.jsonl#0",
               "b".repeat(64),
               Instant.parse("2026-06-01T00:00:00Z")));

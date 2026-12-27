@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 패스키(WebAuthn 자격 증명). 민감 동작의 본인 재확인에 쓴다. 한 사용자가 여러 개 가질 수 있다.
@@ -59,6 +60,10 @@ public class PasskeyCredential {
   @Column(nullable = false, length = 100)
   private String transports;
 
+  /** 등록한 기기 이름. FE가 보낸 표시용 값이라 본인 확인에 쓰지 않는다. 모르면 null. */
+  @Column(name = "device_name", length = 100)
+  private @Nullable String deviceName;
+
   /** 등록 시각. 삭제 승인 제약이 이 값을 보므로 DB 기본값이 아니라 Clock의 시각으로 채운다. */
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
@@ -78,6 +83,7 @@ public class PasskeyCredential {
       boolean backupEligible,
       boolean backedUp,
       List<String> transports,
+      @Nullable String deviceName,
       Instant now) {
     this.userId = userId;
     this.credentialId = credentialId;
@@ -88,6 +94,7 @@ public class PasskeyCredential {
     this.backupEligible = backupEligible;
     this.backedUp = backedUp;
     this.transports = joinKnown(transports);
+    this.deviceName = deviceName;
     this.createdAt = now;
   }
 
@@ -140,6 +147,10 @@ public class PasskeyCredential {
     return transports == null || transports.isEmpty()
         ? List.of()
         : Arrays.asList(transports.split(","));
+  }
+
+  public @Nullable String getDeviceName() {
+    return deviceName;
   }
 
   public Instant getCreatedAt() {

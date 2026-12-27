@@ -81,7 +81,7 @@ class PasskeyAssertionServiceTest {
   private static PasskeyCredential passkey(Long id, Long userId) {
     PasskeyCredential passkey =
         new PasskeyCredential(
-            userId, "cred-1", "aGFuZGxl", "AAAA", 0, true, false, false, List.of(), NOW);
+            userId, "cred-1", "aGFuZGxl", "AAAA", 0, true, false, false, List.of(), null, NOW);
     ReflectionTestUtils.setField(passkey, "id", id);
     return passkey;
   }

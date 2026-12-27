@@ -146,7 +146,7 @@ public final class MandateResDTO {
                       + "돈은 뺀다",
               example = "500000")
           long monthlyUsedAmount,
-      @Schema(description = "서명에 쓴 패스키의 기기 이름. 패스키에 이름을 저장하지 않아 지금은 항상 null")
+      @Schema(description = "서명에 쓴 패스키를 등록한 기기 이름. 패스키를 지워도 남는다. 등록할 때 이름을 보내지 않았으면 null")
           @Nullable String passkeyDeviceName,
       @Schema(description = "서명한 권한 내용 원문(정규화한 JSON). 서명 준비 응답의 signedPayload 와 같다")
           String signedPayload) {

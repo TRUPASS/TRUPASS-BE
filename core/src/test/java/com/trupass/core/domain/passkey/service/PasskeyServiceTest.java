@@ -97,7 +97,7 @@ class PasskeyServiceTest {
   private static PasskeyCredential passkey(Long id, String credentialId, List<String> transports) {
     PasskeyCredential passkey =
         new PasskeyCredential(
-            7L, credentialId, "aGFuZGxl", "AAAA", 0, true, false, false, transports, NOW);
+            7L, credentialId, "aGFuZGxl", "AAAA", 0, true, false, false, transports, null, NOW);
     ReflectionTestUtils.setField(passkey, "id", id);
     return passkey;
   }

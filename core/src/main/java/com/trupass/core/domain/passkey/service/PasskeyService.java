@@ -158,8 +158,13 @@ public class PasskeyService {
         challengeStore.ttl().toSeconds());
   }
 
-  /** 등록 완료. 브라우저의 응답을 검증하고 패스키를 저장한다. challenge는 성공하든 실패하든 한 번만 쓴다. */
-  public PasskeyResDTO.Item verifyRegistration(Long userId, JsonNode credential) {
+  /**
+   * 등록 완료. 브라우저의 응답을 검증하고 패스키를 저장한다. challenge는 성공하든 실패하든 한 번만 쓴다.
+   *
+   * @param deviceName 목록과 권한 증명서에 보여 줄 기기 이름. 검증한 값이 아니므로 표시에만 쓴다
+   */
+  public PasskeyResDTO.Item verifyRegistration(
+      Long userId, JsonNode credential, @Nullable String deviceName) {
     requireConfigured();
     userService.getMe(userId);
     // 형식이 틀린 요청은 challenge를 소모하지 않는다.
@@ -211,6 +216,7 @@ public class PasskeyService {
                   registered.backupEligible(),
                   registered.backedUp(),
                   registered.transports(),
+                  deviceName,
                   clock.instant()));
     } catch (DataIntegrityViolationException e) {
       // 같은 credential 을 동시에 두 번 등록했다(credential_id unique).

@@ -288,6 +288,12 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
   - V31이 그 전에 탈퇴한 회원도 표시하므로, 배포한 뒤 첫 실행부터 그 카드도 한 번에 20장씩 지운다.
   - 결제 권한 서명 기록(`mandates`)과 결제 기록(`checkout_trips`)에 적힌 카드사 · 끝 네 자리는 거래 기록이라 남는다. 토큰은 없어 결제에 쓸 수 없다.
 
+### 패스키 기기 이름
+
+- `POST /passkeys/registration/verify`의 `deviceName`(선택, 100자 이하)을 `passkey_credentials.device_name`(V42)에 저장하고 `GET /passkeys`에 준다. 앞뒤 공백은 지우고, 비었으면 null이다.
+- FE가 보낸 표시용 값이라 본인 확인이나 권한 판단에 쓰지 않는다. 동기화된 패스키는 다른 기기에서도 서명할 수 있으므로, 서명한 기기가 아니라 패스키를 등록한 기기의 이름이다.
+- 결제 권한에 서명하면 그 패스키의 이름을 `mandates.passkey_device_name`에 복사한다. 패스키를 지워도 권한 증명서(`GET /mandates/{mandateId}`의 `passkeyDeviceName`)에 남는다. V42 전에 등록한 패스키와 결제 권한은 null이다.
+
 ### 패스키 초기화 (`/passkeys/reset`)
 
 등록한 패스키를 모두 잃으면 탈퇴 · 카드 변경 · 승인을 할 수 없고, 새 패스키 등록에도 기존 패스키가 필요하다. 그때 쓰는 길이다.
