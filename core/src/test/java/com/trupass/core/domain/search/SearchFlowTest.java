@@ -1027,6 +1027,98 @@ class SearchFlowTest {
     offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("NO_TASTE"));
   }
 
+  /** 요청한 날은 예산(100만 원)을 넘고, 하루 뒤에 떠나면 40만 원짜리 항공이 있다. 요청한 날 항공이 셋이라 날짜를 넓혀 찾지는 않는다. */
+  private void overBudgetUntilNextDay() {
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(
+            flight("NH", "NH862", 920_000),
+            flight("KE", "KE703", 900_000),
+            flight("OZ", "OZ112", 910_000),
+            flight("LJ", "LJ201", 400_000, 31));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+  }
+
+  @Test
+  void 예산을_넘으면_하루_옮긴_대안을_주고_고르면_조합이_바뀐다() throws Exception {
+    overBudgetUntilNextDay();
+    String token = accessToken("sub-search-alternative");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(31);
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            // 대안은 순위 목록에 섞이지 않는다
+            .andExpect(jsonPath("$.result.flights.length()").value(3))
+            .andExpect(jsonPath("$.result.moreFlights").value(empty()))
+            .andExpect(jsonPath("$.result.alternatives.length()").value(1))
+            .andExpect(jsonPath("$.result.alternatives[0].rank").value(1))
+            .andExpect(jsonPath("$.result.alternatives[0].kind").value("DEPART_LATER"))
+            .andExpect(jsonPath("$.result.alternatives[0].title").value("하루 늦게 떠나면 예산 안입니다."))
+            .andExpect(
+                jsonPath("$.result.alternatives[0].flight.outbound.flightNo").value("LJ 201"))
+            .andExpect(jsonPath("$.result.alternatives[0].flight.priceAmount").value(400_000))
+            .andExpect(
+                jsonPath("$.result.alternatives[0].stay.checkIn").value(departure.toString()))
+            .andExpect(jsonPath("$.result.alternatives[0].stay.nights").value(2))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    long total = id(offers, "$.result.alternatives[0].totalAmount");
+    assertThat(total)
+        .isEqualTo(400_000 + id(offers, "$.result.alternatives[0].stay.priceAmount"))
+        .isLessThanOrEqualTo(BUDGET);
+    assertThat(id(offers, "$.result.alternatives[0].budgetGap")).isEqualTo(BUDGET - total);
+
+    // 고르기 전에는 요청한 날짜의 1순위가 기본 조합이다
+    combination(token, searchId)
+        .andExpect(
+            jsonPath("$.result.flight.flightOfferId")
+                .value(id(offers, "$.result.flights[0].flightOfferId")));
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":"
+                + id(offers, "$.result.alternatives[0].flight.flightOfferId")
+                + ",\"stayOfferId\":"
+                + id(offers, "$.result.alternatives[0].stay.stayOfferId")
+                + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.totalAmount").value(total));
+  }
+
+  @Test
+  void 자동_결제를_켠_검색은_예산을_넘어도_대안을_찾지_않는다() throws Exception {
+    overBudgetUntilNextDay();
+    holdPlan();
+    String token = accessToken("sub-search-alternative-auto");
+    long searchId = startedId(token);
+    autoPayment(searchId);
+    planGate.countDown();
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(3))
+        .andExpect(jsonPath("$.result.alternatives").value(empty()));
+  }
+
   /** 순위와 기본 조합은 AI가 성공했을 때와 같고, AI 추천 조합과 요약만 없다. */
   private void assertCompletedWithoutAiPick(String token, long searchId) throws Exception {
     assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
