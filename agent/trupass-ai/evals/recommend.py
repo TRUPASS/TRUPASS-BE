@@ -180,6 +180,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.repeat < 1:
         parser.error('--repeat는 1 이상이어야 합니다.')
+    if args.delay < 0:
+        parser.error('--delay는 0 이상이어야 합니다.')
     cases = select_cases(args.only)
     print(f'LLM 호출 {len(cases) * args.repeat}번 (예시 {len(cases)}개 × {args.repeat}번)')
     if not args.yes:

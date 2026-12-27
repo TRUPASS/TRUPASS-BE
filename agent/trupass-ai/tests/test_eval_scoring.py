@@ -101,6 +101,12 @@ def test_run_without_yes_does_not_call_the_llm(monkeypatch, capsys):
     assert 'LLM 호출 60번' in capsys.readouterr().out
 
 
+def test_negative_delay_is_rejected(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(['run', '--candidates', 'wide', '--delay', '-1'])
+    assert '--delay는 0 이상' in capsys.readouterr().err
+
+
 class FakeRecommender:
     """받은 후보에서 조식이 있는 숙소를 먼저 고른다."""
 
