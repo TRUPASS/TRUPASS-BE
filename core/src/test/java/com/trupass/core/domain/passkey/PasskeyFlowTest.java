@@ -167,7 +167,15 @@ class PasskeyFlowTest {
     PasskeyTestAuthenticator device = new PasskeyTestAuthenticator();
     String credential = device.register(content(stepUp.registrationOptions(session, null)));
 
-    for (String invalid : List.of("가".repeat(101), "Mac\\nChrome", "Mac\\u0085Chrome")) {
+    for (String invalid :
+        List.of(
+            "가".repeat(101),
+            "Mac\\nChrome",
+            "Mac\\u0085Chrome",
+            "Mac\\n",
+            "\\tMac",
+            "\\n",
+            " \\t ")) {
       stepUp
           .registrationVerify(session, credential, invalid)
           .andExpect(status().isBadRequest())

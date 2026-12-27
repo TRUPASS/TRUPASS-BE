@@ -15,7 +15,7 @@ public final class PasskeyReqDTO {
    *
    * @param credential 브라우저의 {@code navigator.credentials.create()} 결과(RegistrationResponseJSON).
    *     FE는 가공하지 않고 그대로 보낸다
-   * @param deviceName 패스키를 만든 기기 이름. 앞뒤 공백은 지우고, 비어 있으면 null로 본다
+   * @param deviceName 패스키를 만든 기기 이름. 앞뒤 공백은 지우고, 비어 있으면 null로 본다. 제어 문자가 있으면 거절한다
    */
   public record RegistrationVerify(
       @Schema(
@@ -37,7 +37,10 @@ public final class PasskeyReqDTO {
           @Nullable String deviceName) {
 
     public RegistrationVerify {
-      deviceName = deviceName == null || deviceName.isBlank() ? null : deviceName.strip();
+      // strip()은 줄바꿈 · 탭도 지운다. 제어 문자가 있으면 원문을 그대로 두어 @Pattern이 거절하게 한다.
+      if (deviceName != null && deviceName.chars().noneMatch(Character::isISOControl)) {
+        deviceName = deviceName.isBlank() ? null : deviceName.strip();
+      }
     }
   }
 }
