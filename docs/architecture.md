@@ -328,8 +328,12 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 - `POST /searches`에 `askBack: true`를 보내면, 목적지나 여행 날짜를 알 수 없을 때 실패로 끝내지 않고 `NEEDS_INPUT`으로 멈춘다. 보내지 않으면 지금처럼 `FAILED`(`SEARCH422_*`)다. 수정 요청(`POST /searches/{id}/versions`)은 처음 검색의 설정을 이어받는다.
 - 묻는 경우: 목적지가 없거나 지원하지 않는 도시일 때, 출발일이 없거나 지났을 때, 돌아오는 날이 출발일보다 늦지 않을 때. 이때 돌아오는 날과 인원도 비어 있으면 함께 묻는다. 그 둘만 비어 있으면 묻지 않고 기본값(2박 3일 · 1명)으로 검색한다. 인원이 9명을 넘거나 출발지와 목적지가 같으면 묻지 않고 실패로 끝낸다.
 - 질문은 `GET …/progress`의 `questions`로 준다. `DESTINATION` · `DATES` · `TRAVELERS` 순으로 최대 3개다. 문장과 선택지는 `SearchQuestionPlanner`가 규칙으로 만들고 AI를 부르지 않는다. 날짜 선택지는 금요일에 떠나는 2박 3일이고, 당일 출발은 권하지 않는다.
-- AI가 해석한 조건은 `search_versions.pending_requirements`, 질문은 `pending_questions`에 JSON으로 저장한다. 답변을 받아 이어서 검색하는 API는 아직 없으므로 FE는 그 API가 배포된 뒤 `askBack`을 켠다.
-- `NEEDS_INPUT`은 진행 중으로 세지 않는다. 기다리는 동안 새 검색을 시작할 수 있고, 서버가 다시 떠도 그대로 남는다. `POST …/cancel`로 취소할 수 있고, 수정 요청을 보내면 기다리던 버전은 취소된다. 최근 검색(`GET /searches`)에는 나오지 않는다.
+- AI가 해석한 조건은 `search_versions.pending_requirements`, 질문은 `pending_questions`에 JSON으로 저장한다.
+- 답은 `POST /searches/{searchId}/versions/{versionNo}/answers`로 도시 코드, 날짜, 인원을 값으로 받는다. 저장해 둔 조건에 합쳐 같은 버전을 `IN_PROGRESS`로 되돌리므로, AI로 문장을 다시 해석하지 않고 하루 검색 횟수에도 세지 않는다. 돌아오는 날이나 인원을 비우면 기본값으로 검색한다.
+- 답을 합쳐도 검색할 수 없으면 `SEARCH422_*`로 거절하고 계속 답을 기다린다. 답을 기다리는 검색이 아니면 `SEARCH409_3`, 다른 검색이 진행 중이면 `SEARCH409_1`이다.
+- 답한 내용은 `answer_text`에 글로 남긴다. 수정 요청은 문장을 다시 해석하므로, 이 글을 문장이나 수정 요청 뒤에 덧붙여 답한 조건을 잃지 않게 한다.
+- 질문하고 30분이 지나면 답할 수 없고(`SEARCH410_1`), `UnansweredSearchExpirer`가 1분마다 찾아 같은 코드로 `FAILED` 처리한다.
+- `NEEDS_INPUT`은 진행 중으로 세지 않는다. 기다리는 동안 새 검색을 시작할 수 있고, 서버가 다시 떠도 그대로 남는다. `POST …/cancel`로 취소할 수 있고, 수정 요청을 보내면 기다리던 버전은 취소된다. 최근 검색(`GET /searches`)에서 다시 열 수 있다.
 - 자동 결제를 켠 검색은 `askBack`을 보내도 되묻지 않는다.
 
 ### 여행자 정보 (탑승객 · 투숙객)
