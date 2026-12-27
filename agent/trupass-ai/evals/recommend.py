@@ -73,21 +73,29 @@ def recommend_with_retry(build: Callable[[], Any], request: Any) -> Any:
 
 def run_cases(cases: list[Case], candidates: str, repeat: int, build: Callable[[], Any],
               delay: float = 0) -> list[dict[str, Any]]:
-    rows = []
+    rows: list[dict[str, Any]] = []
+    calls = 0
+
+    def counted() -> Any:
+        nonlocal calls
+        calls += 1
+        return build()
+
     for case in cases:
         request = build_request(case, candidates)
         for attempt in range(1, repeat + 1):
             if rows and delay:
                 time.sleep(delay)
-            started = time.monotonic()
+            started, calls = time.monotonic(), 0
             result, error, tokens = None, None, (None, None)
             try:
-                result, _, *tokens = recommend_with_retry(build, request)
+                result, _, *tokens = recommend_with_retry(counted, request)
             except FALLBACK_ERRORS as exc:
                 error = type(exc).__name__
             names = {c.key: c.name for c in request.stays} | {c.key: c.carrier for c in request.flights}
             rows.append({
                 'case': case['id'], 'category': case['category'], 'attempt': attempt, 'error': error,
+                'calls': calls,
                 'seconds': round(time.monotonic() - started, 2), 'tokens': list(tokens),
                 'scores': score(case, request, result),
                 'summary': result.summary if result else None,
@@ -113,7 +121,8 @@ def _rate(passed: int, count: int) -> str:
 
 
 def print_report(report: Report) -> None:
-    print(f'\n{report["provider"]}:{report["model"]} · 후보 {report["candidates"]} · 호출 {len(report["rows"])}번')
+    print(f'\n{report["provider"]}:{report["model"]} · 후보 {report["candidates"]} · 평가 {len(report["rows"])}번 '
+          f'· 실제 LLM 호출 {report["calls"]}번')
     for name, (passed, count) in rates(report['rows']).items():
         print(f'  {METRICS[name]}: {_rate(passed, count)}')
 
@@ -183,7 +192,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.delay < 0:
         parser.error('--delay는 0 이상이어야 합니다.')
     cases = select_cases(args.only)
-    print(f'LLM 호출 {len(cases) * args.repeat}번 (예시 {len(cases)}개 × {args.repeat}번)')
+    count = len(cases) * args.repeat
+    # 다시 부르는 것은 Gemini 오류뿐이다.
+    most = count * (MAX_RETRIES + 1) if args.provider == 'gemini' else count
+    print(f'LLM 호출 {count}번 (예시 {len(cases)}개 × {args.repeat}번), 재시도를 포함하면 최대 {most}번')
     if not args.yes:
         print('실제로 부르려면 --yes를 붙이세요. 비용이 듭니다.')
         return
@@ -192,7 +204,8 @@ def main(argv: list[str] | None = None) -> None:
     report = {
         'created_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'provider': args.provider,
         'model': model, 'candidates': args.candidates, 'repeat': args.repeat, 'dataset': dataset_digest(),
-        'prompt': hashlib.sha256(SYSTEM_INSTRUCTION.encode()).hexdigest()[:12], 'rows': rows,
+        'prompt': hashlib.sha256(SYSTEM_INSTRUCTION.encode()).hexdigest()[:12],
+        'calls': sum(row['calls'] for row in rows), 'rows': rows,
     }
     out = args.out or RESULTS_DIR / f'{datetime.now():%Y%m%d-%H%M%S}-{args.candidates}.json'
     out.parent.mkdir(parents=True, exist_ok=True)

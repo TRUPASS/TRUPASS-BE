@@ -98,7 +98,8 @@ def test_failed_call_fails_every_applicable_metric():
 def test_run_without_yes_does_not_call_the_llm(monkeypatch, capsys):
     monkeypatch.setattr(cli, 'make_recommender', lambda *args: pytest.fail('LLM을 부르면 안 된다'))
     cli.main(['run', '--candidates', 'wide', '--repeat', '2'])
-    assert 'LLM 호출 60번' in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert 'LLM 호출 60번' in shown and '최대 240번' in shown
 
 
 def test_negative_delay_is_rejected(capsys):
@@ -156,6 +157,25 @@ def test_only_temporary_errors_are_retried(monkeypatch, code, calls):
         with pytest.raises(APIError):
             cli.recommend_with_retry(Flaky, 'request')
     assert len(seen) == calls
+
+
+def test_report_counts_retries_as_calls(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, 'RETRY_WAIT_SECONDS', 0)
+    replies = [APIError(503, {'error': {'message': 'busy'}}), answer(('F1', 'S1')), answer(('F1', 'S1'))]
+
+    class Flaky:
+        def recommend(self, request):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply, True, 100, 20
+
+    monkeypatch.setattr(cli, 'make_recommender', lambda *args: ('fake-model', Flaky))
+    path = tmp_path / 'a.json'
+    cli.main(['run', '--candidates', 'wide', '--only', 'plain-fukuoka', '--repeat', '2', '--yes', '--out', str(path)])
+    report = json.loads(path.read_text(encoding='utf-8'))
+    assert (report['calls'], [row['calls'] for row in report['rows']]) == (3, [2, 1])
+    assert '평가 2번 · 실제 LLM 호출 3번' in capsys.readouterr().out
 
 
 def test_compare_rejects_different_data(monkeypatch, tmp_path):

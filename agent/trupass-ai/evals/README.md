@@ -25,7 +25,7 @@ uv run --locked python -m evals.recommend coverage
 uv run --locked python -m evals.recommend run --candidates narrow
 ```
 
-이렇게 하면 호출 수만 보여 준다. 실제로 부르려면 키가 있는 환경 파일을 넘기고 `--yes`를 붙인다.
+이렇게 하면 기본 호출 수와 재시도를 포함한 최대 호출 수만 보여 준다. 실제로 부르려면 키가 있는 환경 파일을 넘기고 `--yes`를 붙인다.
 
 ```bash
 uv run --locked --env-file ../.env python -m evals.recommend run --candidates narrow --yes
@@ -34,7 +34,7 @@ uv run --locked --env-file ../.env python -m evals.recommend run --candidates na
 - 모델 하나만 쓰고 폴백과 캐시를 쓰지 않는다. `--provider anthropic`, `--model 이름`으로 바꾼다.
 - `--only breakfast-osaka,plain-fukuoka`로 일부만, `--repeat 3`으로 여러 번 부른다. 답이 매번 조금씩 달라서, 작은 차이는 여러 번 재야 믿을 수 있다.
 - 분당 한도가 낮으면 `--delay 5`로 호출 사이를 띄운다.
-- 결과는 `trupass-ai/evals/results/`에 저장하고 커밋하지 않는다. Gemini의 일시 오류(429, 5xx)는 예시마다 3번까지 다시 부른다. 그래도 남은 호출 오류는 모든 항목을 실패로 치므로, `error`가 있으면 점수를 믿지 말고 다시 실행한다.
+- 결과는 `trupass-ai/evals/results/`에 저장하고 커밋하지 않는다. Gemini의 일시 오류(429, 5xx)는 예시마다 3번까지 다시 부르고, 실제 호출 수는 `calls`에 남긴다. 그래도 남은 호출 오류는 모든 항목을 실패로 치므로, `error`가 있으면 점수를 믿지 말고 다시 실행한다.
 
 ## 3. 비교 (LLM 호출 없음)
 
