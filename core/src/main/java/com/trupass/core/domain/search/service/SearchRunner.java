@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +38,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * <p>흐름: 문장 해석(AI) → 조건 저장(FLIGHT) → 항공·숙소 검색과 순위 정하기(항공이 끝나면 STAY, {@link ResultSearcher}) → AI 조합
  * 추천(SUMMARY) → 항공 1–3순위·항공별 숙소 1–3순위·추천 조합·기본 선택(1순위 항공 + 그 1순위 숙소) 저장(COMPLETED). AI 조합 추천은 실패해도
- * 추천 조합 없이 끝까지 가고, 다른 단계에서 실패하면 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
+ * 추천 조합 없이 끝까지 가고, 예산 안 조합이 없으면 그사이 날짜를 바꾼 대안도 찾는다({@link BudgetAlternativeFinder}). 다른 단계에서 실패하면
+ * 사용자에게 보여 줄 이유와 함께 FAILED로 남긴다.
  *
  * <p>되묻기를 켠 검색은 목적지나 여행 날짜를 알 수 없으면 문장 해석 뒤에 NEEDS_INPUT으로 멈추고 질문을 남긴다({@link
  * SearchQuestionPlanner}).
@@ -62,6 +64,8 @@ public class SearchRunner implements DisposableBean {
   private final SearchCriteriaResolver resolver;
   private final SearchQuestionPlanner questionPlanner;
   private final ResultSearcher resultSearcher;
+  private final BudgetAlternativeFinder alternativeFinder;
+  private final SearchAutoPayment autoPayment;
   private final UserService userService;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
@@ -74,6 +78,8 @@ public class SearchRunner implements DisposableBean {
       SearchCriteriaResolver resolver,
       SearchQuestionPlanner questionPlanner,
       ResultSearcher resultSearcher,
+      BudgetAlternativeFinder alternativeFinder,
+      SearchAutoPayment autoPayment,
       UserService userService,
       Clock clock) {
     this.versionRepository = versionRepository;
@@ -83,6 +89,8 @@ public class SearchRunner implements DisposableBean {
     this.resolver = resolver;
     this.questionPlanner = questionPlanner;
     this.resultSearcher = resultSearcher;
+    this.alternativeFinder = alternativeFinder;
+    this.autoPayment = autoPayment;
     this.userService = userService;
     this.clock = clock;
     this.executor = new SimpleAsyncTaskExecutor("search-");
@@ -176,13 +184,18 @@ public class SearchRunner implements DisposableBean {
     proceed(writer.staysDone(versionId, searched.stayOfferCount()));
     RankedResults ranked = searched.ranked();
 
+    // 예산 안 조합이 없으면 날짜를 바꿔 다시 찾는다. AI 추천과 동시에 돌려 기다리는 시간을 줄인다.
+    CompletableFuture<List<BudgetAlternative>> searchingAlternatives =
+        startAlternatives(version, criteria, ranked);
+
     // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
     AiPicks picks = aiPicks(version, criteria, ranked.forAgent(), preference);
 
     // 4. 저장하고 끝낸다.
-    proceed(writer.complete(versionId, criteria, ranked, picks, priceCheckedAt));
+    List<BudgetAlternative> alternatives = searchingAlternatives.join();
+    proceed(writer.complete(versionId, criteria, ranked, picks, alternatives, priceCheckedAt));
     log.info(
-        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} taste={} widened={}d ai={} options={} timings={}",
+        "search {} {}→{} {}~{} adults={} flights={}/{} stays={}/{} taste={} widened={}d ai={} options={} alternatives={} timings={}",
         versionId,
         criteria.origin().code(),
         criteria.destination().code(),
@@ -197,7 +210,21 @@ public class SearchRunner implements DisposableBean {
         ranked.widenedDays(),
         picks.status(),
         picks.options().size(),
+        alternatives.stream().map(BudgetAlternative::kind).toList(),
         timings);
+  }
+
+  /** 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지 진행한다. */
+  private CompletableFuture<List<BudgetAlternative>> startAlternatives(
+      SearchVersion version, SearchCriteria criteria, RankedResults ranked) {
+    try {
+      if (!autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
+        return alternativeFinder.start(criteria, ranked);
+      }
+    } catch (RuntimeException e) {
+      log.error("search {} budget alternatives skipped", version.getId(), e);
+    }
+    return CompletableFuture.completedFuture(List.of());
   }
 
   /** AI 문장 해석. 앞에서 되묻기에 답한 내용과 수정 요청을 항공 문장에 덧붙여, 다시 해석해도 답을 잃지 않게 한다. */
