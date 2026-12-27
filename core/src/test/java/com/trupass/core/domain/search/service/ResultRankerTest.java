@@ -341,8 +341,27 @@ class ResultRankerTest {
 
     assertThat(ranker.rankStays(offers, flight, 100_000L, null, Set.of(), notes).top())
         .extracting(c -> c.offer().hotelId())
-        .containsExactly("H1", "H2", "H4");
-    assertThat(notes).containsExactly("항공과 합쳐 예산 안에 드는 숙소가 없어 예산을 넘는 숙소도 골랐습니다.");
+        .containsExactly("H4", "H3", "H2");
+    assertThat(notes).containsExactly("항공과 합쳐 예산 안에 드는 숙소가 없어 예산을 넘는 숙소를 싼 순서로 골랐습니다.");
+  }
+
+  @Test
+  void 모두_예산을_넘으면_앞_항공과_겹쳐도_가장_싼_숙소가_먼저고_더보기도_싼_순이다() {
+    List<StayOffer> offers =
+        List.of(
+            stay("H1", 500_000, 9.5, 100),
+            stay("H2", 300_000, 8.0, 100),
+            stay("H3", 200_000, 7.5, 100),
+            stay("H4", 150_000, 7.0, 100),
+            stay("H5", 400_000, 9.0, 100));
+
+    ResultRanker.StayRanking ranking =
+        ranker.rankStays(offers, Money.krw(140_000), 100_000L, null, Set.of("H4", "H3"), notes);
+
+    assertThat(ranking.top())
+        .extracting(c -> c.offer().hotelId())
+        .containsExactly("H4", "H3", "H2");
+    assertThat(ranking.more()).extracting(c -> c.offer().hotelId()).containsExactly("H5", "H1");
   }
 
   @Test
