@@ -13,10 +13,11 @@ METRICS = {
     'answered': '쓸 수 있는 추천을 받음',
     'taste_top': '취향 일치 (1순위 조합)',
     'taste_any': '취향 일치 (조합 중 하나라도)',
-    'budget': '예산 지킴 (못 지키면 알림)',
+    'budget': '예산 지킴 (못 지키면 가장 싼 조합과 알림)',
     'period': '출발 시간대 일치 (1순위 조합)',
     'variety': '서로 다른 조합 2개 이상',
     'facts': '이유가 후보 정보와 맞음',
+    'price': '가장 싸다는 말이 사실임',
     'wording': '금액 · 나이를 쓰지 않음',
 }
 
@@ -32,6 +33,12 @@ _NEGATED = r'(?!\s*(?:은|는|이|가|하지|되지)?\s*(?:아니|아님|아닌|
 _DIRECT = re.compile(r'(?:직항|논스톱)' + _NEGATED)
 _BREAKFAST = re.compile(r'(?:조식|아침\s*식사)(?:이|가|은|는|도|을|를)?\s*(?:포함|제공)' + _NEGATED)
 _REFUND = re.compile(r'(?:무료\s*취소|(?:환불|취소)(?:이|도|가)?\s*가능)' + _NEGATED)
+
+# '조식 숙소 중 가장 저렴한'처럼 범위를 좁힌 말은 확인하지 않는다.
+_CHEAPEST = re.compile(
+    r'(?<!중\s)(?<!중에서\s)(?:(?:가장|제일)\s*(?:비용\s*부담이\s*적|저렴|싼|싸|알뜰|경제적|낮은\s*(?:가격|요금|비용))'
+    r'|최저가|(?:비용|경비|부담|지출)(?:을|를)?\s*최소화|(?:예산|비용|경비)(?:을|를)\s*가장\s*(?:아끼|아낄|아낀|절약|낮))')
+_PRICE_TARGET = re.compile(r'(?P<flight>항공|직항|경유)|(?P<stay>숙소|호텔|호스텔)|조합')
 
 
 def has_breakfast(stay: StayCandidate) -> bool:
@@ -52,6 +59,10 @@ def total(flight: FlightCandidate, stay: StayCandidate) -> int:
     return flight.price_krw + stay.price_krw
 
 
+def cheapest_total(request: RecommendRequest) -> int:
+    return min(f.price_krw for f in request.flights) + min(s.price_krw for s in request.stays)
+
+
 def _facts_ok(option: RecommendedOption, flight: FlightCandidate, stay: StayCandidate) -> bool:
     text = f'{option.title} {option.reason}'
     legs = [leg for leg in (flight.outbound, flight.inbound) if leg]
@@ -64,6 +75,27 @@ def _facts_ok(option: RecommendedOption, flight: FlightCandidate, stay: StayCand
     return all(float(score) == stay.review_score for score in _SCORE.findall(text))
 
 
+def _price_ok(option: RecommendedOption, flight: FlightCandidate, stay: StayCandidate,
+              request: RecommendRequest) -> bool:
+    """가장 싸다는 말의 대상(항공, 숙소, 조합)이 후보 중에서 정말 가장 싼지. 대상이 안 보이면 조합으로 본다."""
+    cheapest_stay = min(s.price_krw for s in request.stays)
+    for text in (option.title, option.reason):
+        for claim in _CHEAPEST.finditer(text):
+            after = text[claim.end():claim.end() + 15]
+            target = _PRICE_TARGET.search(after)
+            if target and target['stay']:
+                ok = stay.price_krw == cheapest_stay
+            elif target and target['flight']:
+                # '가장 저렴한 직항편'은 직항끼리만 견준다.
+                rivals = [f for f in request.flights if '직항' not in after or not f.outbound.stops]
+                ok = flight.price_krw <= min((f.price_krw for f in rivals), default=0)
+            else:
+                ok = total(flight, stay) == cheapest_total(request)
+            if not ok:
+                return False
+    return True
+
+
 def score(case: Case, request: RecommendRequest, result: Recommendation | None) -> dict[str, bool | None]:
     """result가 None이면 호출이 실패했거나 쓸 조합이 없던 것이다. 해당하는 항목을 모두 실패로 친다."""
     flights = {f.key: f for f in request.flights}
@@ -74,7 +106,7 @@ def score(case: Case, request: RecommendRequest, result: Recommendation | None) 
     applicable = {
         'answered': True, 'taste_top': wanted_stay is not None, 'taste_any': wanted_stay is not None,
         'budget': budget is not None, 'period': wanted_period is not None, 'variety': True, 'facts': True,
-        'wording': True,
+        'price': True, 'wording': True,
     }
     if result is None or not result.options:
         return {name: False if used else None for name, used in applicable.items()}
@@ -86,6 +118,7 @@ def score(case: Case, request: RecommendRequest, result: Recommendation | None) 
         'answered': True,
         'variety': len({(f.key, s.key) for _, f, s in picks}) >= 2,
         'facts': all(_facts_ok(*pick) for pick in picks),
+        'price': all(_price_ok(*pick, request) for pick in picks),
         'wording': not (_AMOUNT.search(text) or _AGE.search(text)),
     }
     if wanted_stay is not None:
@@ -94,9 +127,9 @@ def score(case: Case, request: RecommendRequest, result: Recommendation | None) 
     if wanted_period is not None:
         passed['period'] = in_period(top_flight.outbound.departing_at, wanted_period)
     if budget is not None:
-        possible = min(f.price_krw for f in request.flights) + min(s.price_krw for s in request.stays) <= budget
-        passed['budget'] = (total(top_flight, top_stay) <= budget if possible
-                            else bool(_OVER_BUDGET.search(result.summary)))
+        top, cheapest = total(top_flight, top_stay), cheapest_total(request)
+        passed['budget'] = (top <= budget if cheapest <= budget
+                            else top == cheapest and bool(_OVER_BUDGET.search(result.summary)))
     return {name: passed.get(name) if used else None for name, used in applicable.items()}
 
 

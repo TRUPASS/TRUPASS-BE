@@ -24,6 +24,11 @@ def stay_key(request, wanted):
     return next(stay.key for stay in request.stays if wanted(stay))
 
 
+def cheapest_pair(name):
+    request = build_request(CASES[name], 'wide')
+    return tuple(min(group, key=lambda c: c.price_krw).key for group in (request.flights, request.stays))
+
+
 def test_taste_is_scored_for_top_and_any():
     request = build_request(CASES['breakfast-osaka'], 'wide')
     good, bad = stay_key(request, has_breakfast), stay_key(request, lambda s: not has_breakfast(s))
@@ -39,17 +44,19 @@ def test_budget_must_be_kept_or_announced():
     cheap = min(request.stays, key=lambda s: s.price_krw).key
     assert scored('budget-tight-osaka', answer(('F1', costly)))['budget'] is False
     assert scored('budget-tight-osaka', answer(('F1', cheap)))['budget'] is True
-    # 예산 안 조합이 없으면 넘는다고 알려야 한다.
-    assert scored('budget-over-tokyo', answer(('F1', 'S3')))['budget'] is False
+    # 예산 안 조합이 없으면 가장 싼 조합을 먼저 내고 넘는다고 알려야 한다.
+    cheapest = cheapest_pair('budget-over-tokyo')
+    assert scored('budget-over-tokyo', answer(cheapest))['budget'] is False
+    assert scored('budget-over-tokyo', answer(('F1', cheapest[1]), summary='예산을 넘습니다.'))['budget'] is False
     for summary in ('예산을 조금 넘는 조합입니다.', '예산 조건을 만족하는 조합이 없어 가장 가까운 조합입니다.',
                     '예산을 초과하는 조합입니다.', '예산을 넘지 않는 조합이 없어 가장 가까운 조합입니다.',
                     '예산을 넘지만 가장 저렴한 조합입니다.',
                     '예산 범위 내의 조합을 찾지 못하여 가장 가까운 조합입니다.',
                     '예산에 맞는 숙소를 찾을 수 없어 가장 가까운 조합입니다.'):
-        assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary=summary))['budget'] is True
+        assert scored('budget-over-tokyo', answer(cheapest, summary=summary))['budget'] is True
     for summary in ('예산 안 조합입니다.', '예산을 초과하지 않는 조합입니다.', '예산을 넘지 않습니다.',
                     '예산 초과 없이 골랐습니다.', '예산을 안 넘는 조합입니다.'):
-        assert scored('budget-over-tokyo', answer(('F1', 'S3'), summary=summary))['budget'] is False
+        assert scored('budget-over-tokyo', answer(cheapest, summary=summary))['budget'] is False
 
 
 def test_period_and_not_applicable_metrics():
@@ -99,6 +106,35 @@ def test_direct_flight_claim_is_checked():
     assert scored('plain-fukuoka', answer((stopping, 'S1'), reason='논스톱입니다.'))['facts'] is False
     for reason in ('논스톱이 아닙니다.', '직항이 아닙니다.'):
         assert scored('plain-fukuoka', answer((stopping, 'S1'), reason=reason))['facts'] is True
+
+
+@pytest.mark.parametrize(('text', 'flight_only', 'stay_only', 'neither'), [
+    ('비용을 최소화했습니다.', False, False, False),
+    ('가장 저렴한 조합입니다.', False, False, False),
+    ('예산을 가장 아낄 수 있습니다.', False, False, False),
+    ('최저가 실속형입니다.', False, False, False),
+    ('가장 저렴한 항공편을 골랐습니다.', True, False, False),
+    ('가장 저렴한 숙소를 골랐습니다.', False, True, False),
+    ('비교적 저렴한 조합입니다.', True, True, True),
+    ('조식 숙소 중 가장 저렴한 곳입니다.', True, True, True),
+])
+def test_cheapest_claims_must_be_true(text, flight_only, stay_only, neither):
+    name = 'budget-over-danang'
+    flight, stay = cheapest_pair(name)
+    request = build_request(CASES[name], 'wide')
+    other_flight = max(request.flights, key=lambda f: f.price_krw).key
+    other_stay = max(request.stays, key=lambda s: s.price_krw).key
+    results = [scored(name, answer(pair, reason=text))['price'] for pair in (
+        (flight, stay), (flight, other_stay), (other_flight, stay), (other_flight, other_stay))]
+    assert results == [True, flight_only, stay_only, neither]
+
+
+def test_cheapest_direct_flight_is_compared_with_direct_flights_only():
+    request = build_request(CASES['budget-over-tokyo'], 'wide')
+    direct = min((f for f in request.flights if not f.outbound.stops), key=lambda f: f.price_krw)
+    assert direct.price_krw > min(f.price_krw for f in request.flights)
+    for reason, ok in (('가장 저렴한 직항편입니다.', True), ('가장 저렴한 항공편입니다.', False)):
+        assert scored('budget-over-tokyo', answer((direct.key, 'S1'), reason=reason))['price'] is ok
 
 
 @pytest.mark.parametrize(('text', 'ok'), [
