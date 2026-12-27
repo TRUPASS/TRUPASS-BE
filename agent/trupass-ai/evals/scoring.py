@@ -87,7 +87,7 @@ def _price_ok(option: RecommendedOption, flight: FlightCandidate, stay: StayCand
                 ok = stay.price_krw == cheapest_stay
             elif target and target['flight']:
                 # '가장 저렴한 직항편'은 직항끼리만 견준다.
-                rivals = [f for f in request.flights if '직항' not in after or not f.outbound.stops]
+                rivals = [f for f in request.flights if '직항' not in after or not (f.outbound.stops or f.inbound and f.inbound.stops)]
                 ok = flight.price_krw <= min((f.price_krw for f in rivals), default=0)
             else:
                 ok = total(flight, stay) == cheapest_total(request)
@@ -128,8 +128,12 @@ def score(case: Case, request: RecommendRequest, result: Recommendation | None) 
         passed['period'] = in_period(top_flight.outbound.departing_at, wanted_period)
     if budget is not None:
         top, cheapest = total(top_flight, top_stay), cheapest_total(request)
-        passed['budget'] = (top <= budget if cheapest <= budget
-                            else top == cheapest and bool(_OVER_BUDGET.search(result.summary)))
+        said_over = bool(_OVER_BUDGET.search(result.summary))
+        if cheapest <= budget:
+            # 예산을 넘는 조합이 하나도 없는데 넘는다고 쓰면 틀린 말이다.
+            passed['budget'] = top <= budget and not (said_over and all(total(f, s) <= budget for _, f, s in picks))
+        else:
+            passed['budget'] = top == cheapest and said_over
     return {name: passed.get(name) if used else None for name, used in applicable.items()}
 
 

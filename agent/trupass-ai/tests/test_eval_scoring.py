@@ -44,6 +44,9 @@ def test_budget_must_be_kept_or_announced():
     cheap = min(request.stays, key=lambda s: s.price_krw).key
     assert scored('budget-tight-osaka', answer(('F1', costly)))['budget'] is False
     assert scored('budget-tight-osaka', answer(('F1', cheap)))['budget'] is True
+    over = '예산을 초과하여 가장 저렴한 조합을 안내합니다.'
+    assert scored('budget-tight-osaka', answer(('F1', cheap), summary=over))['budget'] is False
+    assert scored('budget-tight-osaka', answer(('F1', cheap), ('F1', costly), summary=over))['budget'] is True
     # 예산 안 조합이 없으면 가장 싼 조합을 먼저 내고 넘는다고 알려야 한다.
     cheapest = cheapest_pair('budget-over-tokyo')
     assert scored('budget-over-tokyo', answer(cheapest))['budget'] is False
