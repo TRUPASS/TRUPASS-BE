@@ -333,7 +333,8 @@ public class ResultRanker {
     };
   }
 
-  private static boolean inWindow(FlightOffer offer, SearchCriteria criteria) {
+  /** 원하는 출발 시간대 안인지. 시간대를 말하지 않았으면 true. */
+  static boolean inWindow(FlightOffer offer, SearchCriteria criteria) {
     return criteria.departureTimeFrom() == null
         || CandidateSelector.departsWithin(
             offer, criteria.departureTimeFrom(), criteria.departureTimeTo());

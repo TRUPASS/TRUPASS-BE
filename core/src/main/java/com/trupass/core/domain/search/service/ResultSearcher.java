@@ -52,6 +52,9 @@ public class ResultSearcher {
    */
   static final int MAX_STAY_DATES = 6;
 
+  /** {@link #searchOtherDates}에서 숙소를 찾는 일정 수 상한. 밤 비행기처럼 도착일이 다른 항공까지 본다. */
+  static final int MAX_OTHER_STAY_DATES = 2;
+
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
   private final ResultRanker ranker;
@@ -131,6 +134,26 @@ public class ResultSearcher {
       int stayOfferCount = staysByDates.values().stream().mapToInt(List::size).sum();
       return new SearchedResults(ranked, flights.size(), stayOfferCount);
     }
+  }
+
+  /**
+   * 사용자가 말한 날짜가 아닌 날짜로 찾는다. 날짜를 더 넓히지 않고, 유료 공급사는 저장해 둔 결과만 쓴다. 항공이나 숙소가 없으면 {@code flights}가 빈
+   * 결과다.
+   *
+   * @param criteria 찾을 날짜를 넣은 조건.
+   */
+  RankedResults searchOtherDates(SearchCriteria criteria) {
+    List<FlightPick> picks =
+        ranker.rankFlights(
+            searchFlights(criteria, criteria.departureDate(), criteria.returnDate(), false),
+            criteria);
+    Map<StayDates, List<StayOffer>> staysByDates = new LinkedHashMap<>();
+    picks.stream()
+        .map(FlightPick::dates)
+        .distinct()
+        .limit(MAX_OTHER_STAY_DATES)
+        .forEach(dates -> staysByDates.put(dates, searchStays(criteria, dates, false)));
+    return ranker.assemble(picks, staysByDates, criteria, StayTaste.NONE);
   }
 
   /** 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. */
