@@ -150,6 +150,17 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
+  void 기한_직전에_시작한_검색이_끝나지_않아도_기한이_되면_바로_끝낸다() throws Exception {
+    long watchId = registered();
+    clock.set(java.time.Instant.parse("2026-12-10T14:59:00Z"));
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");
+    clock.advance(Duration.ofMinutes(1));
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("EXPIRED");
+  }
+
+  @Test
   void 결제할_수_없게_됐으면_검색하지_않고_까닭을_남기고_끝낸다() throws Exception {
     long revoked = registered();
     jdbc.update(

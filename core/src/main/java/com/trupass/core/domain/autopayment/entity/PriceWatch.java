@@ -148,13 +148,13 @@ public class PriceWatch {
     return !now.isBefore(deadlineAt);
   }
 
-  /** 이번 회차의 검색을 시작했다. {@code giveUpAt}까지 끝나지 않으면 회차를 포기한다. */
+  /** 이번 회차의 검색을 시작했다. {@code giveUpAt}(기한이 먼저면 기한)까지 끝나지 않으면 회차를 포기한다. */
   public void searching(Long searchId, Instant giveUpAt, Instant now) {
     requireStatus(PriceWatchStatus.WATCHING);
     this.status = PriceWatchStatus.SEARCHING;
     this.roundSearchId = searchId;
     this.roundCount++;
-    this.nextCheckAt = giveUpAt;
+    this.nextCheckAt = untilDeadline(giveUpAt);
     this.updatedAt = now;
   }
 
@@ -183,8 +183,7 @@ public class PriceWatch {
       throw illegal();
     }
     this.status = PriceWatchStatus.WATCHING;
-    // 기한이 되면 바로 끝낸다.
-    this.nextCheckAt = nextCheckAt.isBefore(deadlineAt) ? nextCheckAt : deadlineAt;
+    this.nextCheckAt = untilDeadline(nextCheckAt);
     this.updatedAt = now;
   }
 
@@ -217,6 +216,11 @@ public class PriceWatch {
     this.nextCheckAt = null;
     this.updatedAt = now;
     this.finishedAt = now;
+  }
+
+  /** 기한이 되면 바로 끝내도록 그보다 늦추지 않는다. */
+  private Instant untilDeadline(Instant at) {
+    return at.isBefore(deadlineAt) ? at : deadlineAt;
   }
 
   private void requireStatus(PriceWatchStatus expected) {
