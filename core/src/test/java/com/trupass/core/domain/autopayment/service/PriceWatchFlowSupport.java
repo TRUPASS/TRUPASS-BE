@@ -26,11 +26,14 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
   @Autowired PriceWatchFixtures watchFixtures;
   @Autowired PriceWatchRunner runner;
 
-  /** 앞 테스트가 남긴 예약이 검색 자리를 차지하지 않게 한다. */
+  /** 앞 테스트가 남긴 예약과 검색이 검색 자리를 차지하지 않게 한다. */
   @BeforeEach
   void noWatchesLeft() {
     jdbc.update(
         "UPDATE price_watches SET status = 'CANCELLED', next_check_at = NULL WHERE finished_at IS NULL");
+    jdbc.update(
+        "UPDATE search_versions SET status = 'CANCELED', completed_at = now()"
+            + " WHERE origin = 'WATCH' AND status = 'IN_PROGRESS'");
   }
 
   /** 지금 60만 원인 검색에 목표가 50만 원, 기한 12월 10일로 건다. */

@@ -24,7 +24,7 @@ class PriceWatchPolicy {
   /** 회차 하나가 이 시간 안에 끝나지 않으면 포기하고 다음 회차로 넘어간다. 검색은 보통 1분 안에 끝난다. */
   static final Duration ROUND_LIMIT = Duration.ofMinutes(30);
 
-  /** 직접 켠 자동 결제가 끝나기를 기다릴 때 다시 보는 간격. */
+  /** 직접 켠 자동 결제가 끝나기를 기다리거나 검색을 하지 못했을 때 다시 보는 간격. */
   static final Duration POSTPONE = Duration.ofMinutes(5);
 
   /** 이번 회차에만 맞지 않은 까닭. 돈이 움직이기 전이고 다음 회차에는 될 수 있어 계속 기다린다. 여기에 없으면 끝낸다. */

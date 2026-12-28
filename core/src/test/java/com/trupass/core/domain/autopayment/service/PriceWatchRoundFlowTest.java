@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.willReturn;
 
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.service.SearchWatchService;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -105,7 +107,7 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   @Test
   void 동시에_5건까지만_검색하고_나머지는_자리가_나면_시작한다() throws Exception {
     List<Long> ids = new ArrayList<>();
-    for (int i = 0; i < PriceWatchRunner.MAX_SEARCHING + 1; i++) {
+    for (int i = 0; i < SearchWatchService.MAX_RUNNING + 1; i++) {
       setUp();
       ids.add(registered());
     }
@@ -113,13 +115,78 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
     runner.runDue();
     runner.runDue();
     long last = ids.getLast();
-    assertThat(ids.subList(0, PriceWatchRunner.MAX_SEARCHING))
+    assertThat(ids.subList(0, SearchWatchService.MAX_RUNNING))
         .allSatisfy(id -> assertThat(watchStatus(id)).isEqualTo("SEARCHING"));
     assertThat(watchStatus(last)).as("실패시키지 않고 미룬다").isEqualTo("WATCHING");
 
     watchFixtures.finish(roundSearch(ids.getFirst()), 380_000, 220_000);
     runner.runDue();
     assertThat(watchStatus(last)).isEqualTo("SEARCHING");
+  }
+
+  @Test
+  void 서버_여러_대가_서로_다른_예약을_동시에_시작해도_5건을_넘지_않는다() throws Exception {
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < SearchWatchService.MAX_RUNNING + 3; i++) {
+      setUp();
+      ids.add(registered());
+    }
+    clock.advance(Duration.ofHours(12));
+    CountDownLatch go = new CountDownLatch(1);
+    List<Future<Boolean>> started = new ArrayList<>();
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      for (Long id : ids) {
+        started.add(
+            pool.submit(() -> {
+              go.await();
+              return watchStore.advance(id);
+            }));
+      }
+      go.countDown();
+    }
+    int winners = 0;
+    for (Future<Boolean> one : started) {
+      winners += one.get() ? 1 : 0;
+    }
+    assertThat(winners).isEqualTo(SearchWatchService.MAX_RUNNING);
+    assertThat(ids.stream().filter(id -> watchStatus(id).equals("WATCHING"))).hasSize(3);
+  }
+
+  @Test
+  void 예약을_멈춰도_아직_도는_검색은_자리를_차지한다() throws Exception {
+    List<Long> ids = new ArrayList<>();
+    long cancelledUser = 0;
+    for (int i = 0; i < SearchWatchService.MAX_RUNNING + 1; i++) {
+      setUp();
+      ids.add(registered());
+      if (i == 0) {
+        cancelledUser = userId;
+      }
+    }
+    clock.advance(Duration.ofHours(12));
+    runner.runDue();
+    watchStore.cancelByUser(cancelledUser, ids.getFirst());
+    runner.runDue();
+    assertThat(watchStatus(ids.getLast())).isEqualTo("WATCHING");
+  }
+
+  @Test
+  void 실행기가_거절한_회차는_다음_회차까지_기다리지_않고_곧_다시_한다() throws Exception {
+    long watchId = registered();
+    startRound(watchId);
+    long rejected = roundSearch(watchId);
+    jdbc.update(
+        "UPDATE search_versions SET failure_code = ? WHERE search_id = ?",
+        SearchErrorCode.SEARCH_BUSY.getCode(),
+        rejected);
+    fixtures.finishSearch(rejected, SearchStatus.FAILED);
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("WATCHING");
+
+    clock.advance(PriceWatchPolicy.POSTPONE);
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");
+    assertThat(roundSearch(watchId)).isNotEqualTo(rejected);
   }
 
   @Test

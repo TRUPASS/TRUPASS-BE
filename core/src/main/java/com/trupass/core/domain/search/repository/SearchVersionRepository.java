@@ -47,6 +47,14 @@ public interface SearchVersionRepository extends JpaRepository<SearchVersion, Lo
 
   List<SearchVersion> findByStatus(SearchStatus status);
 
+  int countByOriginAndStatus(SearchOrigin origin, SearchStatus status);
+
+  /** 다시 하는 검색을 세고 시작하는 일을 서버 여러 대가 함께 하지 못하게 한다. 트랜잭션이 끝나면 풀린다. */
+  @Query(
+      value = "SELECT 1 FROM pg_advisory_xact_lock(hashtext('search-watch-start'))",
+      nativeQuery = true)
+  int lockWatchStart();
+
   /** {@code askedUntil}까지 질문하고 답을 받지 못한 버전을 실패로 끝낸다. 그사이 답했거나 취소한 버전은 바꾸지 않는다. */
   @Modifying(clearAutomatically = true)
   @Query(

@@ -4,6 +4,7 @@ import com.trupass.core.domain.autopayment.entity.PriceWatch;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
 import com.trupass.core.domain.checkout.service.CheckoutTripService;
+import com.trupass.core.domain.search.service.SearchWatchService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.util.Optional;
@@ -22,14 +23,12 @@ import org.springframework.stereotype.Component;
 class PriceWatchRunner {
   private static final Logger log = LoggerFactory.getLogger(PriceWatchRunner.class);
 
-  /** 동시에 하는 검색 수. 차면 실패시키지 않고 다음 주기로 미룬다. */
-  static final int MAX_SEARCHING = 5;
-
   private final PriceWatchStore store;
   private final AutoPaymentStore autoPayments;
   private final AutoPaymentPolicy autoPaymentPolicy;
   private final AutoPaymentReservationService reservationService;
   private final CheckoutTripService checkoutTripService;
+  private final SearchWatchService searchWatchService;
   private final Clock clock;
   private final AtomicBoolean running = new AtomicBoolean();
 
@@ -39,12 +38,14 @@ class PriceWatchRunner {
       AutoPaymentPolicy autoPaymentPolicy,
       AutoPaymentReservationService reservationService,
       CheckoutTripService checkoutTripService,
+      SearchWatchService searchWatchService,
       Clock clock) {
     this.store = store;
     this.autoPayments = autoPayments;
     this.autoPaymentPolicy = autoPaymentPolicy;
     this.reservationService = reservationService;
     this.checkoutTripService = checkoutTripService;
+    this.searchWatchService = searchWatchService;
     this.clock = clock;
   }
 
@@ -57,30 +58,26 @@ class PriceWatchRunner {
       return;
     }
     try {
-      // 끝나지 않는 회차를 먼저 포기해 자리를 비운다.
       for (Long id : store.due(PriceWatchStatus.SEARCHING)) {
         tryRun(id);
       }
-      int free = MAX_SEARCHING - store.searching();
       for (Long id : store.due(PriceWatchStatus.WATCHING)) {
-        if (free <= 0) {
+        // 자리가 차면 실패시키지 않고 다음 주기로 미룬다. 넘지 않게 막는 일은 검색을 시작할 때 잠그고 한다.
+        if (searchWatchService.full()) {
           break;
         }
-        if (tryRun(id)) {
-          free--;
-        }
+        tryRun(id);
       }
     } finally {
       running.set(false);
     }
   }
 
-  private boolean tryRun(Long priceWatchId) {
+  private void tryRun(Long priceWatchId) {
     try {
-      return run(priceWatchId);
+      run(priceWatchId);
     } catch (RuntimeException e) {
       log.error("price watch {} not handled", priceWatchId, e);
-      return false;
     }
   }
 

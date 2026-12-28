@@ -2123,7 +2123,7 @@ class SearchFlowTest {
   private long watchSearch(String token, long sourceId, long target) throws Exception {
     long userId = userId(token);
     return transaction.execute(
-        tx -> searchWatchService.start(userId, sourceId, 1, Money.krw(target)));
+        tx -> searchWatchService.start(userId, sourceId, 1, Money.krw(target)).orElseThrow());
   }
 
   private SearchWatchService.Match choose(long searchId, long target) {

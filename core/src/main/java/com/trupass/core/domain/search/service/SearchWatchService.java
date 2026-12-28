@@ -6,6 +6,7 @@ import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchOrigin;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
@@ -37,6 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SearchWatchService {
+  /** 서버를 통틀어 동시에 다시 하는 검색 수. */
+  public static final int MAX_RUNNING = 5;
+
   private final SearchVersionFinder finder;
   private final SearchRepository searchRepository;
   private final SearchVersionRepository versionRepository;
@@ -115,10 +120,16 @@ public class SearchWatchService {
   /**
    * 그 검색의 조건으로 새 검색을 시작한다. 하루 검색 횟수를 세지 않는다. 부르는 쪽 트랜잭션이 커밋되면 뒤에서 돈다.
    *
-   * @return 새 검색 번호. 버전은 언제나 1이다
+   * <p>자리를 세고 검색을 적는 동안 잠가, 서버 여러 대가 함께 불러도 {@value #MAX_RUNNING}건을 넘지 않는다.
+   *
+   * @return 새 검색 번호. 버전은 언제나 1이다. 자리가 없으면 비어 있다
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Long start(Long userId, Long searchId, int versionNo, Money target) {
+  public Optional<Long> start(Long userId, Long searchId, int versionNo, Money target) {
+    versionRepository.lockWatchStart();
+    if (full()) {
+      return Optional.empty();
+    }
     SearchVersion base = finder.version(userId, searchId, versionNo).version();
     Instant now = clock.instant();
     Search search = searchRepository.save(new Search(userId, now));
@@ -132,7 +143,26 @@ public class SearchWatchService {
                         PendingInputJson.requirements(base.getFixedCriteria()), won(target))),
                 now));
     events.publishEvent(new SearchStartedEvent(version.getId(), true));
-    return search.getId();
+    return Optional.of(search.getId());
+  }
+
+  /** 자리가 없는가. 예약을 멈췄거나 회차를 포기했어도 아직 도는 검색은 자리를 차지한다. */
+  @Transactional(readOnly = true)
+  public boolean full() {
+    return versionRepository.countByOriginAndStatus(SearchOrigin.WATCH, SearchStatus.IN_PROGRESS)
+        >= MAX_RUNNING;
+  }
+
+  /** 가격을 보지 못하고 끝나 곧 다시 해 볼 만한가. 실행기가 거절했거나 서버가 꺼져 끊긴 검색이다. */
+  @Transactional(readOnly = true)
+  public boolean retryable(Long searchId, int versionNo) {
+    String code =
+        versionRepository
+            .findBySearchIdAndVersionNo(searchId, versionNo)
+            .orElseThrow()
+            .getFailureCode();
+    return SearchErrorCode.SEARCH_BUSY.getCode().equals(code)
+        || SearchErrorCode.SEARCH_INTERRUPTED.getCode().equals(code);
   }
 
   /**

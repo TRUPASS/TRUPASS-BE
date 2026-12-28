@@ -58,8 +58,10 @@ public class SearchRunner implements DisposableBean {
 
   static final int MAX_CONCURRENT_SEARCHES = 20;
 
-  /** 조건부 자동 결제 검색의 자리. 시작하는 쪽이 이보다 적게 묶으므로 평소에는 차지 않는다. */
-  static final int MAX_CONCURRENT_WATCHES = 10;
+  /**
+   * 조건부 자동 결제 검색의 자리. 끝났다고 적은 뒤 스레드가 끝나기 전일 수 있어 {@link SearchWatchService#MAX_RUNNING}보다 넉넉히 둔다.
+   */
+  static final int MAX_CONCURRENT_WATCHES = 2 * SearchWatchService.MAX_RUNNING;
 
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final int MAX_REVISIONS = 4;

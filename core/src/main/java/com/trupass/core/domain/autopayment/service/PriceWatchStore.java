@@ -126,12 +126,6 @@ class PriceWatchStore {
     return repository.findDue(Set.of(status), clock.instant(), Limit.of(BATCH));
   }
 
-  /** 지금 다시 검색하는 중인 예약 수. */
-  @Transactional(readOnly = true)
-  public int searching() {
-    return repository.countByStatus(PriceWatchStatus.SEARCHING);
-  }
-
   @Transactional(readOnly = true)
   public Optional<PriceWatch> find(Long priceWatchId) {
     return repository.findById(priceWatchId);
@@ -143,7 +137,7 @@ class PriceWatchStore {
    * <p>줄을 잠그고 차례를 다시 보므로 서버 여러 대가 함께 불러도 한 대만 시작한다. 검색과 회차를 한 트랜잭션에 적어, 어디서 꺼져도 회차 없는 검색이나 검색 없는
    * 회차가 남지 않는다.
    *
-   * @return 검색을 시작했으면 true
+   * @return 검색을 시작했으면 true. 자리가 없으면 차례를 그대로 두고 다음 주기에 다시 본다
    */
   @Transactional
   public boolean advance(Long priceWatchId) {
@@ -164,11 +158,16 @@ class PriceWatchStore {
       return false;
     }
     Long searchId =
-        searchWatchService.start(
-            watch.getUserId(),
-            watch.getSourceSearchId(),
-            watch.getSourceVersionNo(),
-            watch.getTarget());
+        searchWatchService
+            .start(
+                watch.getUserId(),
+                watch.getSourceSearchId(),
+                watch.getSourceVersionNo(),
+                watch.getTarget())
+            .orElse(null);
+    if (searchId == null) {
+      return false;
+    }
     watch.searching(searchId, now.plus(PriceWatchPolicy.ROUND_LIMIT), now);
     log.info("price watch {} round {}: search={}", priceWatchId, watch.getRoundCount(), searchId);
     return true;
@@ -225,6 +224,11 @@ class PriceWatchStore {
       return;
     }
     Instant now = clock.instant();
+    if (event.status() == SearchStatus.FAILED
+        && searchWatchService.retryable(event.searchId(), event.versionNo())) {
+      watch.waitUntil(now.plus(PriceWatchPolicy.POSTPONE), now);
+      return;
+    }
     // 제한 시각이 지났으면 아직 포기했다고 적기 전이어도 결과를 쓰지 않는다.
     if (event.status() == SearchStatus.COMPLETED && !watch.due(now)) {
       SearchWatchService.Match match =
