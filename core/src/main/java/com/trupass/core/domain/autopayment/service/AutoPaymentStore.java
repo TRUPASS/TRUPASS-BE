@@ -48,16 +48,19 @@ class AutoPaymentStore {
   private static final int BATCH = 50;
 
   private final AutoPaymentRepository repository;
+  private final PriceWatchStore priceWatches;
   private final CheckoutService checkoutService;
   private final ApplicationEventPublisher events;
   private final Clock clock;
 
   AutoPaymentStore(
       AutoPaymentRepository repository,
+      PriceWatchStore priceWatches,
       CheckoutService checkoutService,
       ApplicationEventPublisher events,
       Clock clock) {
     this.repository = repository;
+    this.priceWatches = priceWatches;
     this.checkoutService = checkoutService;
     this.events = events;
     this.clock = clock;
@@ -318,6 +321,8 @@ class AutoPaymentStore {
         .findByUserIdForUpdate(event.userId(), WAITING)
         .ifPresent(payment -> stop(payment, AutoPaymentReason.WITHDRAWN));
     repository.clearPersonal(event.userId());
+    // 자동 결제를 먼저 잠근다(PriceWatchStore와 같은 순서).
+    priceWatches.withdraw(event.userId());
   }
 
   private void stop(AutoPayment payment, AutoPaymentReason reason) {

@@ -1,0 +1,88 @@
+package com.trupass.core.domain.autopayment.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.trupass.core.support.PriceWatchFixtures;
+import com.trupass.core.support.StepUpTestSupport;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.ResultActions;
+
+/** 조건부 자동 결제 흐름 테스트의 공통 준비. 다시 하는 검색은 저장만 하고 돌리지 않는다(끝난 결과를 직접 저장한다). */
+@Import(PriceWatchFixtures.class)
+abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
+  static final long TARGET = 500_000;
+
+  @Autowired PriceWatchFixtures watchFixtures;
+
+  /** 지금 60만 원인 검색에 목표가 50만 원, 기한 12월 10일로 건다. */
+  long registered() throws Exception {
+    autoMandate();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    String body =
+        register(searchId, TARGET, "2026-12-10", travelers(2))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return ((Number) JsonPath.read(body, "$.result.priceWatchId")).longValue();
+  }
+
+  ResultActions register(long searchId, long target, String deadline, List<Long> travelerIds)
+      throws Exception {
+    return register(
+        searchId,
+        target,
+        deadline,
+        travelerIds,
+        stepUp.tokenFor(session, StepUpAction.PRICE_WATCH_REGISTER, String.valueOf(searchId)));
+  }
+
+  ResultActions register(
+      long searchId, long target, String deadline, List<Long> travelerIds, String stepUpToken)
+      throws Exception {
+    return mockMvc.perform(
+        post("/price-watches")
+            .header("Authorization", session.bearer())
+            .header(StepUpTestSupport.HEADER, stepUpToken)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                """
+                {"searchId":%d,"versionNo":1,"targetAmount":%d,"deadline":"%s","travelerIds":%s,
+                 "personalInfoAgreed":true}
+                """
+                    .formatted(searchId, target, deadline, travelerIds)));
+  }
+
+  ResultActions watches() throws Exception {
+    return mockMvc.perform(get("/price-watches").header("Authorization", session.bearer()));
+  }
+
+  ResultActions cancelWatch(long watchId) throws Exception {
+    return mockMvc.perform(
+        post("/price-watches/" + watchId + "/cancel").header("Authorization", session.bearer()));
+  }
+
+  Map<String, Object> watch(long watchId) {
+    return jdbc.queryForMap("SELECT * FROM price_watches WHERE id = ?", watchId);
+  }
+
+  String watchStatus(long watchId) {
+    return (String) watch(watchId).get("status");
+  }
+
+  void awaitWatch(long watchId, String status) throws Exception {
+    for (int i = 0; i < 100 && !watchStatus(watchId).equals(status); i++) {
+      Thread.sleep(50);
+    }
+    assertThat(watch(watchId)).containsEntry("status", status);
+  }
+}
