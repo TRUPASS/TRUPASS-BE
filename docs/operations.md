@@ -152,6 +152,21 @@ WHERE c.id = a.checkout_id AND a.status = 'PAYING' AND c.status NOT IN ('IN_PROG
 SQL
 ```
 
+#### 되묻기(V44) 이전 이미지로 되돌릴 때
+
+이전 이미지는 답을 기다리는 검색의 상태 `NEEDS_INPUT`을 읽지 못한다. 그대로 두면 그 검색의 기록 · 진행 상태 · 수정 요청이 500이 된다(최근 검색 목록과 이미 나온 결과는 열린다). `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`. 떠 있으면 그사이 새로 생길 수 있다) 아래를 실행한 뒤 이전 이미지를 띄운다. 30분 동안 답이 없을 때 서버가 하는 것과 똑같이 실패로 끝낸다. 다시 올린 뒤에 할 것은 없다.
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+UPDATE search_versions
+SET status = 'FAILED', failure_code = 'SEARCH410_1',
+    failure_reason = '답변을 기다리는 시간이 지났습니다. 다시 검색해 주세요.', completed_at = now()
+WHERE status = 'NEEDS_INPUT';
+SQL
+```
+
+이미 답해서 끝난 검색은 이전 이미지에서도 결과를 볼 수 있다. 다만 이전 이미지는 답(`answer_text`)을 모르므로, 그 검색에 수정 요청을 보내면 목적지나 날짜를 알 수 없다며 실패로 끝난다. 새로 검색하면 된다. 예산 대안(V46)을 고른 조합은 이전 이미지도 그대로 읽는다.
+
 ## 감사 보관소 S3 (운영)
 
 결제 권한 서명 원본(감사 기록)은 로컬 개발에서는 `./data/audit/*.jsonl`(`localfile`), 운영에서는 S3 Object Lock 버킷(`s3`)에 둔다.
