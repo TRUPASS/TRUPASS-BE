@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 /** 숙소는 언제나 30만 원, 항공은 출발일과 귀국일마다 정한 값이다(합성 데이터). */
@@ -54,6 +55,8 @@ class BudgetAlternativeFinderTest {
 
   private final ResultRanker ranker = new ResultRanker(usd1400());
   private final List<SearchClientReqDTO.Flight> flightRequests = new CopyOnWriteArrayList<>();
+  private final List<String> activities = new CopyOnWriteArrayList<>();
+  private Consumer<String> activity = activities::add;
   private final List<SearchClientReqDTO.Stay> stayRequests = new CopyOnWriteArrayList<>();
 
   @Test
@@ -149,6 +152,32 @@ class BudgetAlternativeFinderTest {
   }
 
   @Test
+  void 하는_일을_차례로_알린다() {
+    find(budget(), 900_000, Map.of(SHORTER, 600_000L));
+
+    assertThat(activities)
+        .containsExactly(
+            "예산 안 조합이 없어 날짜를 바꿔도 되는지 확인하는 중입니다.",
+            "하루 일찍 떠나는 일정과 하루 늦게 떠나는 일정을 찾는 중입니다.",
+            "1박 줄인 일정을 찾는 중입니다.",
+            "날짜를 바꿔 예산 안 조합 1개를 찾았습니다.");
+
+    activities.clear();
+    chooser = possible -> List.of(AlternativeKind.ONE_NIGHT_LESS);
+    find(budget(), 900_000, Map.of());
+    assertThat(activities).last().isEqualTo("날짜를 바꿔도 예산 안 조합을 찾지 못했습니다.");
+
+    activities.clear();
+    chooser = possible -> List.of();
+    find(budget(), 900_000, Map.of());
+    assertThat(activities).last().isEqualTo("바꿔도 되는 날짜가 없어 요청한 날짜의 조합만 보여 드립니다.");
+
+    activities.clear();
+    find(budget(), 100_000, Map.of());
+    assertThat(activities).isEmpty();
+  }
+
+  @Test
   void 오늘_떠나는_날짜와_숙박이_없는_일정은_찾지_않는다() {
     SearchCriteria oneNight = budget().withDates(DEPARTURE, DEPARTURE.plusDays(1));
 
@@ -196,6 +225,25 @@ class BudgetAlternativeFinderTest {
     assertThat(found)
         .extracting(BudgetAlternative::kind)
         .containsExactly(AlternativeKind.DEPART_EARLIER);
+    assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
+  }
+
+  @Test
+  void 하는_일을_알리는_것이_늦어져도_제한_시간_안에_찾은_것을_준다() {
+    activity = text -> sleepLong();
+
+    long started = System.nanoTime();
+    List<BudgetAlternative> found =
+        find(
+            budget(),
+            900_000,
+            Map.of(LATER, 500_000L),
+            DEPARTURE.minusDays(20),
+            Duration.ofSeconds(1));
+
+    assertThat(found)
+        .extracting(BudgetAlternative::kind)
+        .containsExactly(AlternativeKind.DEPART_LATER);
     assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
   }
 
@@ -280,7 +328,7 @@ class BudgetAlternativeFinderTest {
             timeLimit,
             Duration.ofMillis(300));
     try {
-      return finder.start(criteria, ranked, chooser).join();
+      return finder.start(criteria, ranked, chooser, activity).join();
     } finally {
       finder.destroy();
     }

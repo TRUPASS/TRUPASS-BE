@@ -77,8 +77,11 @@ public class ResultSearcher {
    * @param ranked 항공 1순위부터. 비어 있지 않다.
    * @param flightOfferCount 받아 온 항공 운임 수(넓힌 날짜 포함).
    * @param stayOfferCount 받아 온 숙소 수(모든 일정 합).
+   * @param searchedDayShift 항공을 앞뒤 며칠까지 넓혀 찾았는지. 넓히지 않았으면 0. 결과에 남은 항공의 날짜 차이({@link
+   *     RankedResults#widenedDays()})와 다를 수 있다.
    */
-  public record SearchedResults(RankedResults ranked, int flightOfferCount, int stayOfferCount) {}
+  public record SearchedResults(
+      RankedResults ranked, int flightOfferCount, int stayOfferCount, int searchedDayShift) {}
 
   /**
    * @param taste 숙소 취향. AI에게 넘길 취향 숙소를 고르는 데 쓴다.
@@ -99,6 +102,7 @@ public class ResultSearcher {
 
       List<FlightOffer> flights;
       List<FlightPick> picks;
+      int searchedDayShift;
       try {
         Timed<List<FlightOffer>> base =
             await(
@@ -108,7 +112,7 @@ public class ResultSearcher {
                             criteria, criteria.departureDate(), criteria.returnDate(), true))));
         timings.put("flightSearch", base.millis());
         flights = new ArrayList<>(base.value());
-        widen(criteria, flights, executor, timings);
+        searchedDayShift = widen(criteria, flights, executor, timings);
 
         onFlightsDone.accept(flights.size());
         if (flights.isEmpty()) {
@@ -134,7 +138,7 @@ public class ResultSearcher {
         throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
       }
       int stayOfferCount = staysByDates.values().stream().mapToInt(List::size).sum();
-      return new SearchedResults(ranked, flights.size(), stayOfferCount);
+      return new SearchedResults(ranked, flights.size(), stayOfferCount, searchedDayShift);
     }
   }
 
@@ -175,16 +179,19 @@ public class ResultSearcher {
     return Optional.empty();
   }
 
-  /** 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. */
-  private void widen(
+  /**
+   * 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. 며칠까지 넓혔는지 돌려준다.
+   */
+  private int widen(
       SearchCriteria criteria,
       List<FlightOffer> flights,
       ExecutorService executor,
       Map<String, Long> timings) {
     if (ranker.matchingFlightCount(flights, criteria) >= ResultRanker.FLIGHT_RANKS) {
-      return;
+      return 0;
     }
     long started = System.nanoTime();
+    int searched = 0;
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
     for (int days = 1;
         days <= ResultRanker.MAX_DAY_SHIFT
@@ -198,12 +205,14 @@ public class ResultSearcher {
         }
         LocalDate returning = criteria.returnDate().plusDays(shift);
         round.add(executor.submit(() -> searchFlights(criteria, departure, returning, false)));
+        searched = days;
       }
       for (Future<List<FlightOffer>> future : round) {
         flights.addAll(bestEffort(future, "flight search (widened dates)"));
       }
     }
     timings.put("widenSearch", millisSince(started));
+    return searched;
   }
 
   /**

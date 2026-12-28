@@ -136,6 +136,8 @@ public final class SearchResDTO {
    * @param failureReason FAILED일 때 사용자에게 보여 줄 한국어 문장.
    * @param departTimeFrom 출발 시간대 시작, {@code "HH:mm"}(예: {@code "06:00"}). 시간대를 말하지 않으면 null.
    * @param questions NEEDS_INPUT일 때 답해야 할 질문. 다른 상태면 빈 배열.
+   * @param activities 지금까지 기록한 일. 오래된 것부터이고 마지막은 마지막으로 기록한 일이라, 이미 끝났을 수 있다. 지금 단계와 상태는 {@code
+   *     progressStep}과 {@code status}로 판단한다. 없으면 빈 배열.
    */
   public record Progress(
       Long searchId,
@@ -168,7 +170,16 @@ public final class SearchResDTO {
       String failureReason,
       Instant startedAt,
       Instant completedAt,
-      List<Question> questions) {}
+      List<Question> questions,
+      List<Activity> activities) {}
+
+  /**
+   * 검색하는 동안 한 일 하나.
+   *
+   * @param text 화면에 그대로 보여 줄 문장.
+   */
+  public record Activity(
+      @Schema(example = "하루 일찍 떠나는 일정과 하루 늦게 떠나는 일정을 찾는 중입니다.") String text, Instant at) {}
 
   /**
    * 검색을 이어 가려고 묻는 질문.

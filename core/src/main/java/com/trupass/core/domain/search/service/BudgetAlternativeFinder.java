@@ -25,6 +25,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,13 +80,27 @@ public class BudgetAlternativeFinder implements DisposableBean {
     this.choiceLimit = choiceLimit;
   }
 
-  /** 뒤에서 찾기 시작한다. 돌려준 작업은 {@link #TIME_LIMIT} 안에 끝나고 예외를 던지지 않는다. 다시 찾을 필요가 없으면 바로 빈 목록이다. */
+  /**
+   * 뒤에서 찾기 시작한다. 돌려준 작업은 {@link #TIME_LIMIT} 안에 끝나고 예외를 던지지 않는다. 다시 찾을 필요가 없으면 바로 빈 목록이다. {@code
+   * activity}에는 지금 하는 일을 화면 문구로 차례로 알린다. 알리는 일이 늦어져도 제한 시간까지만 기다린다.
+   */
   CompletableFuture<List<BudgetAlternative>> start(
-      SearchCriteria criteria, RankedResults ranked, KindChooser chooser) {
+      SearchCriteria criteria,
+      RankedResults ranked,
+      KindChooser chooser,
+      Consumer<String> activity) {
     if (criteria.budgetKrw() == null || fitsBudget(ranked, criteria.budgetKrw())) {
       return CompletableFuture.completedFuture(List.of());
     }
-    return CompletableFuture.supplyAsync(() -> find(criteria, chooser), executor)
+    return CompletableFuture.supplyAsync(
+            () -> {
+              long deadline = System.nanoTime() + timeLimit.toNanos();
+              Activities activities = new Activities(activity);
+              List<BudgetAlternative> found = find(criteria, chooser, activities, deadline);
+              activities.await(deadline);
+              return found;
+            },
+            executor)
         .exceptionally(e -> {
           log.warn("budget alternatives failed, continuing without them", e);
           return List.of();
@@ -97,8 +113,8 @@ public class BudgetAlternativeFinder implements DisposableBean {
         .anyMatch(flight -> stays(flight).anyMatch(stay -> total(flight, stay) <= budgetKrw));
   }
 
-  private List<BudgetAlternative> find(SearchCriteria criteria, KindChooser chooser) {
-    long deadline = System.nanoTime() + timeLimit.toNanos();
+  private List<BudgetAlternative> find(
+      SearchCriteria criteria, KindChooser chooser, Activities activities, long deadline) {
     Map<AlternativeKind, SearchCriteria> possible = new EnumMap<>(AlternativeKind.class);
     for (AlternativeKind kind : AlternativeKind.values()) {
       shifted(criteria, kind).ifPresent(moved -> possible.put(kind, moved));
@@ -106,7 +122,16 @@ public class BudgetAlternativeFinder implements DisposableBean {
     if (possible.isEmpty()) {
       return List.of();
     }
-    for (List<AlternativeKind> round : rounds(choose(chooser, possible))) {
+    activities.add("예산 안 조합이 없어 날짜를 바꿔도 되는지 확인하는 중입니다.");
+    List<AlternativeKind> chosen = choose(chooser, possible);
+    if (chosen.isEmpty()) {
+      activities.add("바꿔도 되는 날짜가 없어 요청한 날짜의 조합만 보여 드립니다.");
+      return List.of();
+    }
+    for (List<AlternativeKind> round : rounds(chosen)) {
+      activities.add(
+          round.stream().map(AlternativeKind::getSchedule).collect(Collectors.joining("과 "))
+              + "을 찾는 중입니다.");
       Map<AlternativeKind, Future<Optional<BudgetAlternative>>> searches = new LinkedHashMap<>();
       for (AlternativeKind kind : round) {
         searches.put(kind, executor.submit(() -> search(kind, possible.get(kind))));
@@ -114,6 +139,7 @@ public class BudgetAlternativeFinder implements DisposableBean {
       List<BudgetAlternative> found = new ArrayList<>();
       searches.forEach((kind, search) -> await(kind, search, deadline).ifPresent(found::add));
       if (!found.isEmpty()) {
+        activities.add("날짜를 바꿔 예산 안 조합 " + found.size() + "개를 찾았습니다.");
         return found.stream()
             .sorted(Comparator.comparingLong(BudgetAlternative::totalKrw))
             .toList();
@@ -122,6 +148,7 @@ public class BudgetAlternativeFinder implements DisposableBean {
         break;
       }
     }
+    activities.add("날짜를 바꿔도 예산 안 조합을 찾지 못했습니다.");
     return List.of();
   }
 
@@ -216,6 +243,33 @@ public class BudgetAlternativeFinder implements DisposableBean {
       Thread.currentThread().interrupt();
     }
     return Optional.empty();
+  }
+
+  /** 하는 일을 뒤에서 하나씩 차례로 알린다. 저장이 늦어져도 찾는 일은 멈추지 않는다. */
+  private final class Activities {
+    private final Consumer<String> activity;
+    private CompletableFuture<Void> last = CompletableFuture.completedFuture(null);
+
+    private Activities(Consumer<String> activity) {
+      this.activity = activity;
+    }
+
+    private void add(String text) {
+      last = last.exceptionally(e -> null).thenRunAsync(() -> activity.accept(text), executor);
+    }
+
+    /** 남은 문구를 {@code deadline}까지만 기다린다. */
+    private void await(long deadline) {
+      try {
+        last.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      } catch (TimeoutException e) {
+        log.warn("budget alternative activities not recorded in time");
+      } catch (ExecutionException e) {
+        log.warn("budget alternative activity failed: {}", Objects.toString(e.getCause()));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
   }
 
   private static Stream<RankedStay> stays(RankedFlight flight) {
