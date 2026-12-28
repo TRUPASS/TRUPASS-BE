@@ -56,7 +56,7 @@ FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001  �
 | PostgreSQL | 18 (`pgvector/pgvector:0.8.7-pg18`) | 로컬 compose와 테스트가 같은 이미지를 쓴다 |
 | Redis | 8.12.0 (`redis:8.12.0-alpine`) | 잠깐 쓰는 값만 둔다(access token 폐기 시각, 방금 로그인한 표시, 패스키 challenge · 재확인 토큰, 서명 요청, 하루 검색 횟수, 장소 추천 잠금). 운영은 AOF로 재시작에도 남긴다 |
 | springdoc-openapi | 3.2.0 | Swagger UI, FE 타입 생성용 OpenAPI |
-| 테스트 | JUnit 5, Testcontainers, ArchUnit 1.5.1 |  |
+| 테스트 | JUnit 6, Testcontainers, ArchUnit 1.5.1 |  |
 | 포맷 | Spotless 8.11.0 + google-java-format 2.0.0 | 2칸 들여쓰기, 100자 |
 
 ### agent (Python)
