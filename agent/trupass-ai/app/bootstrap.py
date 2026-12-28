@@ -12,6 +12,11 @@ from app.core.prompt_memory import PromptMemory
 from app.services.analyzer import GeminiAnalyzer
 from app.services.claude import ClaudeAnalyzer, ClaudeRecommender
 from app.services.fallback import FallbackAnalyzer, FallbackRecommender
+from app.services.next_actions import (
+    ClaudeNextActionChooser,
+    FallbackNextActionChooser,
+    GeminiNextActionChooser,
+)
 from app.services.places import ClaudePlaceSelector, FallbackPlaceSelector, GeminiPlaceSelector
 from app.services.recommender import GeminiRecommender
 
@@ -59,7 +64,8 @@ def _chain(settings: Settings, entries: list[tuple[str, Any]], wrapper: type, fa
 
 def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAnalyzer,
                     recommender_type: type[GeminiRecommender] = GeminiRecommender,
-                    place_selector_type: type[GeminiPlaceSelector] = GeminiPlaceSelector) -> None:
+                    place_selector_type: type[GeminiPlaceSelector] = GeminiPlaceSelector,
+                    chooser_type: type[GeminiNextActionChooser] = GeminiNextActionChooser) -> None:
     settings = get_settings()
     app.state.prompt_memory = PromptMemory(settings.prompt_ttl_seconds, settings.prompt_max_entries)
 
@@ -86,6 +92,15 @@ def install_planner(app: FastAPI, analyzer_type: type[GeminiAnalyzer] = GeminiAn
                                       place_selector_type(settings.gemini_api_key, settings.gemini_model, place_cache,
                                                           place_total),
                                       place_total, place_attempt)
+
+    # 예산을 넘을 때 바꿀 조건 고르기. 고르지 못하면 core가 정해진 순서로 찾는다.
+    action_total, action_attempt = settings.action_llm_timeout_seconds, settings.action_llm_attempt_timeout_seconds
+    action_cache = TTLCache(settings.cache_ttl_seconds, settings.cache_max_entries)
+    choosers = _entries(settings, chooser_type, ClaudeNextActionChooser, action_cache, action_total)
+    app.state.next_action_chooser = _chain(settings, choosers, FallbackNextActionChooser,
+                                           chooser_type(settings.gemini_api_key, settings.gemini_model, action_cache,
+                                                        action_total),
+                                           action_total, action_attempt)
 
     logger.info('LLM order: %s', ', '.join(label for label, _ in analyzers) or 'gemini (no key)')
     app.include_router(router)

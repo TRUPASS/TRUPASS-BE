@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # 장소 선정은 core가 20초(selection-timeout)만 기다려서 따로 둔다.
     place_llm_timeout_seconds: float = Field(default=17, gt=0)
     place_llm_attempt_timeout_seconds: float = Field(default=10, gt=0)
+    # 예산을 넘을 때 바꿀 조건 고르기는 core가 6초만 기다려서 따로 둔다.
+    action_llm_timeout_seconds: float = Field(default=5, gt=0)
+    action_llm_attempt_timeout_seconds: float = Field(default=3, gt=0)
     llm_cooldown_seconds: int = Field(default=60, ge=0)
 
     def provider_order(self) -> list[str]:

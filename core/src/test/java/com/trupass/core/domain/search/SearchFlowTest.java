@@ -2,6 +2,7 @@ package com.trupass.core.domain.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
@@ -1055,6 +1056,8 @@ class SearchFlowTest {
   @Test
   void 예산을_넘으면_하루_옮긴_대안을_주고_고르면_조합이_바뀐다() throws Exception {
     overBudgetUntilNextDay();
+    given(agentClient.nextActions(any()))
+        .willThrow(new GeneralException(TripErrorCode.AGENT_UNAVAILABLE));
     String token = accessToken("sub-search-alternative");
     long searchId = startedId(token);
     assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
@@ -1104,6 +1107,34 @@ class SearchFlowTest {
                 + "}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.totalAmount").value(total));
+  }
+
+  @Test
+  void AI가_날짜를_바꾸면_안_된다고_하면_대안을_주지_않는다() throws Exception {
+    overBudgetUntilNextDay();
+    given(agentClient.nextActions(any())).willReturn(new AgentClientResDTO.NextActions(List.of()));
+    String token = accessToken("sub-search-alternative-fixed");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(3))
+        .andExpect(jsonPath("$.result.alternatives").value(empty()));
+
+    ArgumentCaptor<AgentClientReqDTO.NextActions> request =
+        ArgumentCaptor.forClass(AgentClientReqDTO.NextActions.class);
+    verify(agentClient).nextActions(request.capture());
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    assertThat(request.getValue().prompt()).isNotBlank();
+    assertThat(request.getValue().departureDate()).isEqualTo(departure.toString());
+    assertThat(request.getValue().options())
+        .extracting(
+            AgentClientReqDTO.ActionOption::action, AgentClientReqDTO.ActionOption::departureDate)
+        .containsExactly(
+            tuple("DEPART_EARLIER", departure.minusDays(1).toString()),
+            tuple("DEPART_LATER", departure.plusDays(1).toString()),
+            tuple("ONE_NIGHT_LESS", departure.toString()));
   }
 
   @Test

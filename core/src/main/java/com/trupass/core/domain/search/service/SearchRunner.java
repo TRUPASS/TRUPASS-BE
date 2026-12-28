@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.service;
 
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.AlternativeKind;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
@@ -11,6 +12,7 @@ import com.trupass.core.domain.search.service.ResultSearcher.SearchedResults;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
+import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -219,7 +221,8 @@ public class SearchRunner implements DisposableBean {
       SearchVersion version, SearchCriteria criteria, RankedResults ranked) {
     try {
       if (!autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
-        return alternativeFinder.start(criteria, ranked);
+        return alternativeFinder.start(
+            criteria, ranked, possible -> chooseKinds(version, criteria, possible));
       }
     } catch (RuntimeException e) {
       log.error("search {} budget alternatives skipped", version.getId(), e);
@@ -229,20 +232,54 @@ public class SearchRunner implements DisposableBean {
 
   /** AI 문장 해석. 앞에서 되묻기에 답한 내용과 수정 요청을 항공 문장에 덧붙여, 다시 해석해도 답을 잃지 않게 한다. */
   private AgentClientResDTO.Requirements interpret(SearchVersion version) {
+    return agentClient.plan(sentences(version)).requirements();
+  }
+
+  /** 예산에 맞추려고 무엇을 바꿔도 되는지 AI가 문장을 보고 고른다. 아는 것을 하나도 고르지 않았으면 고르지 못한 것으로 본다. */
+  private List<AlternativeKind> chooseKinds(
+      SearchVersion version,
+      SearchCriteria criteria,
+      Map<AlternativeKind, SearchCriteria> possible) {
+    AgentClientReqDTO.Plan sentences = sentences(version);
+    List<String> actions =
+        agentClient
+            .nextActions(
+                new AgentClientReqDTO.NextActions(
+                    sentences.prompt(),
+                    sentences.accommodationPrompt(),
+                    sentences.purposePrompt(),
+                    criteria.departureDate().toString(),
+                    criteria.returnDate().toString(),
+                    possible.entrySet().stream()
+                        .map(e ->
+                            new AgentClientReqDTO.ActionOption(
+                                e.getKey().name(),
+                                e.getValue().departureDate().toString(),
+                                e.getValue().returnDate().toString()))
+                        .toList()))
+            .actions();
+    List<AlternativeKind> kinds =
+        actions.stream()
+            .flatMap(action -> possible.keySet().stream().filter(k -> k.name().equals(action)))
+            .toList();
+    if (kinds.isEmpty() && !actions.isEmpty()) {
+      throw new GeneralException(TripErrorCode.INVALID_PACKAGE);
+    }
+    return kinds;
+  }
+
+  /** AI에 보낼 문장 3개. 되묻기 답과 수정 요청은 항공 문장에 덧붙인다. */
+  private AgentClientReqDTO.Plan sentences(SearchVersion version) {
     List<SearchVersion> history =
         version.getRevisionRequest() == null
             ? List.of()
             : versionRepository.findBySearchIdOrderByVersionNoDesc(version.getSearchId());
-    return agentClient
-        .plan(
-            new AgentClientReqDTO.Plan(
-                planPrompt(
-                    withFirstAnswer(version.getFlightSentence(), history),
-                    revisions(version, history)),
-                blankToNull(version.getStaySentence()),
-                blankToNull(version.getExperienceSentence()),
-                null))
-        .requirements();
+    return new AgentClientReqDTO.Plan(
+        planPrompt(
+            withFirstAnswer(version.getFlightSentence(), history), revisions(version, history)),
+        blankToNull(version.getStaySentence()),
+        blankToNull(version.getExperienceSentence()),
+        null);
   }
 
   /** 첫 버전의 답은 처음 문장에 빠진 조건이라, 그 버전이 실패·취소됐어도 붙인다. */

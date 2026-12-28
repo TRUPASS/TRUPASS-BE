@@ -10,7 +10,9 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,8 +35,10 @@ import org.springframework.stereotype.Component;
 /**
  * 예산 안 조합이 없으면 날짜를 바꿔 다시 찾는다.
  *
- * <p>{@link #ROUNDS} 순서로 찾고, 한 차례에서 대안이 나오면 멈춘다. 모두 합쳐 {@link #TIME_LIMIT}까지만 찾는다. 실패하거나 시간이 지나면
- * 그때까지 찾은 것만 준다. 대안은 덤이라 검색을 실패시키지 않는다.
+ * <p>무엇을 어떤 순서로 바꿀지는 {@link KindChooser}(AI)가 고른다. {@link #CHOICE_LIMIT} 안에 고르지 못하면 {@link
+ * AlternativeKind}에 적힌 순서로 모두 찾는다. 이어지는 하루 앞뒤는 한 차례에 동시에 찾고, 한 차례에서 대안이 나오면 멈춘다.
+ *
+ * <p>고르는 시간까지 모두 합쳐 {@link #TIME_LIMIT}까지만 찾는다. 실패하거나 시간이 지나면 그때까지 찾은 것만 준다. 대안은 덤이라 검색을 실패시키지 않는다.
  *
  * <p>날짜 말고 다른 조건은 지킨다. 원하는 출발 시간대와 숙소 평점 하한에 맞는 조합만 대안으로 준다.
  */
@@ -45,34 +49,42 @@ public class BudgetAlternativeFinder implements DisposableBean {
 
   static final Duration TIME_LIMIT = Duration.ofSeconds(20);
 
-  /** 다시 찾는 순서. 한 차례 안의 날짜는 동시에 찾는다. */
-  static final List<List<AlternativeKind>> ROUNDS =
-      List.of(
-          List.of(AlternativeKind.DEPART_EARLIER, AlternativeKind.DEPART_LATER),
-          List.of(AlternativeKind.ONE_NIGHT_LESS));
+  /** 무엇을 바꿀지 고르기를 기다리는 시간. agent의 ACTION_LLM_TIMEOUT_SECONDS(5초)보다 길어야 한다. */
+  static final Duration CHOICE_LIMIT = Duration.ofSeconds(6);
+
+  /** 바꿔도 되는 것을 먼저 해 볼 순서로 고른다. 바꿀 수 없으면 빈 목록이고, 고르지 못하면 예외를 던진다. */
+  @FunctionalInterface
+  interface KindChooser {
+    /** {@code possible}은 고를 수 있는 것과 그렇게 바꾼 조건이다. */
+    List<AlternativeKind> choose(Map<AlternativeKind, SearchCriteria> possible);
+  }
 
   private final ResultSearcher searcher;
   private final Clock clock;
   private final Duration timeLimit;
+  private final Duration choiceLimit;
   private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
   @Autowired
   public BudgetAlternativeFinder(ResultSearcher searcher, Clock clock) {
-    this(searcher, clock, TIME_LIMIT);
+    this(searcher, clock, TIME_LIMIT, CHOICE_LIMIT);
   }
 
-  BudgetAlternativeFinder(ResultSearcher searcher, Clock clock, Duration timeLimit) {
+  BudgetAlternativeFinder(
+      ResultSearcher searcher, Clock clock, Duration timeLimit, Duration choiceLimit) {
     this.searcher = searcher;
     this.clock = clock;
     this.timeLimit = timeLimit;
+    this.choiceLimit = choiceLimit;
   }
 
   /** 뒤에서 찾기 시작한다. 돌려준 작업은 {@link #TIME_LIMIT} 안에 끝나고 예외를 던지지 않는다. 다시 찾을 필요가 없으면 바로 빈 목록이다. */
-  CompletableFuture<List<BudgetAlternative>> start(SearchCriteria criteria, RankedResults ranked) {
+  CompletableFuture<List<BudgetAlternative>> start(
+      SearchCriteria criteria, RankedResults ranked, KindChooser chooser) {
     if (criteria.budgetKrw() == null || fitsBudget(ranked, criteria.budgetKrw())) {
       return CompletableFuture.completedFuture(List.of());
     }
-    return CompletableFuture.supplyAsync(() -> find(criteria), executor)
+    return CompletableFuture.supplyAsync(() -> find(criteria, chooser), executor)
         .exceptionally(e -> {
           log.warn("budget alternatives failed, continuing without them", e);
           return List.of();
@@ -85,13 +97,19 @@ public class BudgetAlternativeFinder implements DisposableBean {
         .anyMatch(flight -> stays(flight).anyMatch(stay -> total(flight, stay) <= budgetKrw));
   }
 
-  private List<BudgetAlternative> find(SearchCriteria criteria) {
+  private List<BudgetAlternative> find(SearchCriteria criteria, KindChooser chooser) {
     long deadline = System.nanoTime() + timeLimit.toNanos();
-    for (List<AlternativeKind> round : ROUNDS) {
+    Map<AlternativeKind, SearchCriteria> possible = new EnumMap<>(AlternativeKind.class);
+    for (AlternativeKind kind : AlternativeKind.values()) {
+      shifted(criteria, kind).ifPresent(moved -> possible.put(kind, moved));
+    }
+    if (possible.isEmpty()) {
+      return List.of();
+    }
+    for (List<AlternativeKind> round : rounds(choose(chooser, possible))) {
       Map<AlternativeKind, Future<Optional<BudgetAlternative>>> searches = new LinkedHashMap<>();
       for (AlternativeKind kind : round) {
-        shifted(criteria, kind)
-            .ifPresent(moved -> searches.put(kind, executor.submit(() -> search(kind, moved))));
+        searches.put(kind, executor.submit(() -> search(kind, possible.get(kind))));
       }
       List<BudgetAlternative> found = new ArrayList<>();
       searches.forEach((kind, search) -> await(kind, search, deadline).ifPresent(found::add));
@@ -105,6 +123,48 @@ public class BudgetAlternativeFinder implements DisposableBean {
       }
     }
     return List.of();
+  }
+
+  /** 고르지 못하면 가능한 것을 모두 정해진 순서로 찾는다. */
+  private List<AlternativeKind> choose(
+      KindChooser chooser, Map<AlternativeKind, SearchCriteria> possible) {
+    Future<List<AlternativeKind>> choosing =
+        executor.submit(() -> chooser.choose(Collections.unmodifiableMap(possible)));
+    try {
+      List<AlternativeKind> chosen =
+          choosing.get(choiceLimit.toNanos(), TimeUnit.NANOSECONDS).stream()
+              .filter(possible::containsKey)
+              .distinct()
+              .toList();
+      log.info("budget alternative kinds chosen: {} of {}", chosen, possible.keySet());
+      return chosen;
+    } catch (TimeoutException e) {
+      choosing.cancel(true);
+      log.warn("budget alternative kinds not chosen in time, trying all");
+    } catch (ExecutionException e) {
+      log.warn(
+          "budget alternative kinds not chosen, trying all: {}", Objects.toString(e.getCause()));
+    } catch (InterruptedException e) {
+      choosing.cancel(true);
+      Thread.currentThread().interrupt();
+    }
+    return List.copyOf(possible.keySet());
+  }
+
+  /** 이어지는 하루 앞뒤는 한 차례로 묶어 동시에 찾는다. */
+  private static List<List<AlternativeKind>> rounds(List<AlternativeKind> kinds) {
+    List<List<AlternativeKind>> rounds = new ArrayList<>();
+    for (AlternativeKind kind : kinds) {
+      boolean joins =
+          !rounds.isEmpty()
+              && kind != AlternativeKind.ONE_NIGHT_LESS
+              && !rounds.getLast().contains(AlternativeKind.ONE_NIGHT_LESS);
+      if (!joins) {
+        rounds.add(new ArrayList<>());
+      }
+      rounds.getLast().add(kind);
+    }
+    return rounds;
   }
 
   private Optional<BudgetAlternative> search(AlternativeKind kind, SearchCriteria moved) {

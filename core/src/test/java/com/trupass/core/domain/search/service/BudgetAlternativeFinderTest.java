@@ -24,6 +24,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
@@ -44,6 +45,12 @@ class BudgetAlternativeFinderTest {
 
   /** 이 날 체크인하는 숙소 검색은 실패한다. */
   private LocalDate failingCheckin;
+
+  /** 무엇을 바꿀지 고르는 AI. 기본은 실패라 정해진 순서로 찾는다. */
+  private BudgetAlternativeFinder.KindChooser chooser =
+      possible -> {
+        throw new IllegalStateException("agent down");
+      };
 
   private final ResultRanker ranker = new ResultRanker(usd1400());
   private final List<SearchClientReqDTO.Flight> flightRequests = new CopyOnWriteArrayList<>();
@@ -77,6 +84,68 @@ class BudgetAlternativeFinderTest {
     assertThat(find(budget(), 900_000, Map.of(LATER, 800_000L, SHORTER, 700_000L)))
         .extracting(BudgetAlternative::kind, BudgetAlternative::totalKrw)
         .containsExactly(tuple(AlternativeKind.ONE_NIGHT_LESS, BUDGET));
+  }
+
+  @Test
+  void 고른_순서로_찾고_고르지_않은_날짜는_찾지_않는다() {
+    chooser = possible -> List.of(AlternativeKind.ONE_NIGHT_LESS, AlternativeKind.DEPART_LATER);
+    Map<StayDates, Long> prices = Map.of(EARLIER, 100_000L, LATER, 100_000L, SHORTER, 600_000L);
+
+    assertThat(find(budget(), 900_000, prices))
+        .extracting(BudgetAlternative::kind)
+        .containsExactly(AlternativeKind.ONE_NIGHT_LESS);
+    assertThat(flightRequests).hasSize(1);
+
+    // 첫 차례에 없으면 다음 차례로 넘어간다. 하루 일찍은 고르지 않아 찾지 않는다
+    assertThat(find(budget(), 900_000, Map.of(EARLIER, 100_000L, LATER, 100_000L)))
+        .extracting(BudgetAlternative::kind)
+        .containsExactly(AlternativeKind.DEPART_LATER);
+  }
+
+  @Test
+  void 바꿔도_되는_것이_없으면_찾지_않는다() {
+    chooser = possible -> List.of();
+
+    assertThat(find(budget(), 900_000, Map.of(LATER, 100_000L))).isEmpty();
+    assertThat(flightRequests).isEmpty();
+  }
+
+  @Test
+  void 제때_고르지_못하면_정해진_순서로_찾는다() {
+    chooser =
+        possible -> {
+          sleepLong();
+          return List.of();
+        };
+
+    assertThat(find(budget(), 900_000, Map.of(LATER, 500_000L)))
+        .extracting(BudgetAlternative::kind)
+        .containsExactly(AlternativeKind.DEPART_LATER);
+  }
+
+  @Test
+  void 가능한_것만_바꾼_날짜와_함께_넘긴다() {
+    Map<AlternativeKind, LocalDate> departures = new ConcurrentHashMap<>();
+    chooser =
+        possible -> {
+          possible.forEach((kind, moved) -> departures.put(kind, moved.departureDate()));
+          return List.of(AlternativeKind.DEPART_EARLIER);
+        };
+
+    // 내일 떠나는 일정이라 하루 일찍은 가능하지 않다. 골라도 찾지 않는다
+    assertThat(
+            find(
+                budget(),
+                900_000,
+                Map.of(EARLIER, 100_000L),
+                DEPARTURE.minusDays(1),
+                Duration.ofSeconds(5)))
+        .isEmpty();
+    assertThat(departures)
+        .containsOnly(
+            Map.entry(AlternativeKind.DEPART_LATER, DEPARTURE.plusDays(1)),
+            Map.entry(AlternativeKind.ONE_NIGHT_LESS, DEPARTURE));
+    assertThat(flightRequests).isEmpty();
   }
 
   @Test
@@ -206,9 +275,12 @@ class BudgetAlternativeFinderTest {
             StayTaste.NONE);
     BudgetAlternativeFinder finder =
         new BudgetAlternativeFinder(
-            new ResultSearcher(flights, stays, ranker, clock), clock, timeLimit);
+            new ResultSearcher(flights, stays, ranker, clock),
+            clock,
+            timeLimit,
+            Duration.ofMillis(300));
     try {
-      return finder.start(criteria, ranked).join();
+      return finder.start(criteria, ranked, chooser).join();
     } finally {
       finder.destroy();
     }
