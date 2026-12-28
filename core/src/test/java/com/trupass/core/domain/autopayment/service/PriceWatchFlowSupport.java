@@ -85,4 +85,20 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
     }
     assertThat(watch(watchId)).containsEntry("status", status);
   }
+
+  long roundSearch(long watchId) {
+    return (Long) watch(watchId).get("round_search_id");
+  }
+
+  int autoPayments() {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM auto_payments WHERE user_id = ?", Integer.class, userId);
+  }
+
+  List<String> notifications() {
+    return jdbc.queryForList(
+        "SELECT notification_type FROM notifications WHERE user_id = ? ORDER BY id",
+        String.class,
+        userId);
+  }
 }

@@ -219,6 +219,12 @@ trupass:
     mail-retry-interval: 10s
     # 결제하지 못했다는 메일을 보낼 차례인지 보는 주기
     result-mail-interval: 10s
+    # 조건부 자동 결제(목표가에 닿으면 결제)
+    price-watch:
+      # 다시 검색하는 간격. 검색마다 유료 API를 쓴다(30일이면 한 건에 60번).
+      interval: 12h
+      # 차례가 된 예약을 찾는 주기
+      check-interval: 1m
   # 운영 알림(domain/ops). 확인이 필요한 주문 · 결제 차이 · 보내지 못한 메일을 팀 메신저로 알린다.
   ops:
     # Slack 수신 웹훅 주소. Discord면 끝에 /slack을 붙인다. 비어 있으면 알리지 않는다.

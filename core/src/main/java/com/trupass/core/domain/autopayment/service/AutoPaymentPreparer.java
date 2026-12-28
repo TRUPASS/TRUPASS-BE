@@ -58,6 +58,10 @@ class AutoPaymentPreparer implements DisposableBean {
           Map.entry(
               CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED, AutoPaymentReason.CARD_UNAVAILABLE));
 
+  static AutoPaymentReason reason(BaseErrorCode error) {
+    return REASONS.getOrDefault(error, AutoPaymentReason.QUOTE_FAILED);
+  }
+
   private final AutoPaymentStore store;
   private final AutoPaymentPolicy policy;
   private final MandateAuthorizationService mandateAuthorizationService;
@@ -109,7 +113,7 @@ class AutoPaymentPreparer implements DisposableBean {
     try {
       problem = quote(payment);
     } catch (GeneralException e) {
-      problem = Optional.of(REASONS.getOrDefault(e.getErrorCode(), AutoPaymentReason.QUOTE_FAILED));
+      problem = Optional.of(reason(e.getErrorCode()));
       log.info("auto payment {} not quoted: {}", autoPaymentId, e.getErrorCode().getCode());
     } catch (RuntimeException e) {
       problem = Optional.of(AutoPaymentReason.QUOTE_FAILED);

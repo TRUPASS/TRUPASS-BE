@@ -14,6 +14,8 @@ public enum NotificationType {
   CANCELLATION_REJECTED,
   /** AI 자동 결제를 하지 않았다(결제를 시작하기 전에 끝났다). */
   AUTO_PAYMENT_NOT_PAID,
+  /** 조건부 자동 결제가 끝났다(기한까지 목표가에 닿지 않았거나, 기다려도 결제할 수 없게 됐다). */
+  PRICE_WATCH_ENDED,
   /** 여행이 일주일 안으로 다가왔다. */
   DEPARTURE_SOON,
   /** 내일 떠난다. */

@@ -3,16 +3,25 @@ package com.trupass.core.domain.autopayment.service;
 import com.trupass.core.domain.autopayment.entity.PriceWatch;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
+import com.trupass.core.domain.autopayment.event.PriceWatchEndedEvent;
 import com.trupass.core.domain.autopayment.exception.AutoPaymentErrorCode;
 import com.trupass.core.domain.autopayment.repository.PriceWatchRepository;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
+import com.trupass.core.domain.search.event.SearchFinishedEvent;
+import com.trupass.core.domain.search.service.SearchWatchService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,13 +40,29 @@ class PriceWatchStore {
   private static final Set<PriceWatchStatus> ACTIVE =
       EnumSet.of(PriceWatchStatus.WATCHING, PriceWatchStatus.SEARCHING, PriceWatchStatus.BUYING);
 
+  /** 정한 시각이 되면 할 일이 있다. 자동 결제로 넘긴 뒤에는 자동 결제가 끝내 준다. */
+  private static final Set<PriceWatchStatus> TIMED =
+      EnumSet.of(PriceWatchStatus.WATCHING, PriceWatchStatus.SEARCHING);
+
   private static final int LIST_SIZE = 20;
+  private static final int BATCH = 50;
 
   private final PriceWatchRepository repository;
+  private final PriceWatchPolicy policy;
+  private final SearchWatchService searchWatchService;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
-  PriceWatchStore(PriceWatchRepository repository, Clock clock) {
+  PriceWatchStore(
+      PriceWatchRepository repository,
+      PriceWatchPolicy policy,
+      SearchWatchService searchWatchService,
+      ApplicationEventPublisher events,
+      Clock clock) {
     this.repository = repository;
+    this.policy = policy;
+    this.searchWatchService = searchWatchService;
+    this.events = events;
     this.clock = clock;
   }
 
@@ -83,6 +108,98 @@ class PriceWatchStore {
         .filter(watch -> watch.getStatus() != PriceWatchStatus.BUYING)
         .ifPresent(watch -> stop(watch, AutoPaymentReason.WITHDRAWN, clock.instant()));
     repository.clearPersonal(userId);
+  }
+
+  /** 정한 시각이 된 예약의 번호를 이른 것부터. */
+  @Transactional(readOnly = true)
+  public List<Long> due() {
+    return repository.findDue(TIMED, clock.instant(), Limit.of(BATCH));
+  }
+
+  @Transactional(readOnly = true)
+  public Optional<PriceWatch> find(Long priceWatchId) {
+    return repository.findById(priceWatchId);
+  }
+
+  /**
+   * 차례가 된 예약의 다음 일을 한다. 기한이 지났으면 끝내고, 끝나지 않는 회차는 포기하고, 아니면 이번 회차의 검색을 시작한다.
+   *
+   * <p>줄을 잠그고 차례를 다시 보므로 서버 여러 대가 함께 불러도 한 대만 시작한다. 검색과 회차를 한 트랜잭션에 적어, 어디서 꺼져도 회차 없는 검색이나 검색 없는
+   * 회차가 남지 않는다.
+   *
+   * @return 검색을 시작했으면 true
+   */
+  @Transactional
+  public boolean advance(Long priceWatchId) {
+    PriceWatch watch = repository.findByIdForUpdate(priceWatchId).orElseThrow();
+    Instant now = clock.instant();
+    if (!watch.due(now)) {
+      return false;
+    }
+    if (watch.expired(now)) {
+      watch.expire(now);
+      announceEnded(watch);
+      log.info("price watch {} expired after {} rounds", priceWatchId, watch.getRoundCount());
+      return false;
+    }
+    if (watch.getStatus() == PriceWatchStatus.SEARCHING) {
+      log.warn("price watch {} round {} gave up", priceWatchId, watch.getRoundCount());
+      watch.waitUntil(policy.nextRound(now), now);
+      return false;
+    }
+    Long searchId =
+        searchWatchService.start(
+            watch.getUserId(),
+            watch.getSourceSearchId(),
+            watch.getSourceVersionNo(),
+            watch.getTarget());
+    watch.searching(searchId, now.plus(PriceWatchPolicy.ROUND_LIMIT), now);
+    log.info("price watch {} round {}: search={}", priceWatchId, watch.getRoundCount(), searchId);
+    return true;
+  }
+
+  /** 기다려도 결제할 수 없게 돼 끝낸다. 그사이 상태가 바뀌었으면 아무것도 하지 않는다. */
+  @Transactional
+  public void fail(Long priceWatchId, AutoPaymentReason reason) {
+    PriceWatch watch = repository.findByIdForUpdate(priceWatchId).orElseThrow();
+    if (watch.getStatus() != PriceWatchStatus.WATCHING) {
+      return;
+    }
+    watch.fail(reason, clock.instant());
+    announceEnded(watch);
+    log.info("price watch {} failed: {}", priceWatchId, reason);
+  }
+
+  /** 검색 결과를 적는 트랜잭션에 이번 회차의 가격을 함께 적는다. 멈췄거나 포기한 회차의 결과는 쓰지 않는다. */
+  @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onSearchFinished(SearchFinishedEvent event) {
+    // 버전 2부터는 사용자가 그 검색에 수정 요청을 보낸 것이다.
+    if (event.versionNo() != 1) {
+      return;
+    }
+    PriceWatch watch =
+        repository
+            .findByRoundSearchForUpdate(event.searchId())
+            .filter(w -> w.getStatus() == PriceWatchStatus.SEARCHING)
+            .orElse(null);
+    if (watch == null) {
+      return;
+    }
+    Instant now = clock.instant();
+    if (event.status() == SearchStatus.COMPLETED) {
+      SearchWatchService.Match match =
+          searchWatchService.choose(event.searchId(), event.versionNo(), watch.getTarget());
+      watch.checked(match.lowest() == null ? null : match.lowest().amount(), now);
+    }
+    watch.waitUntil(policy.nextRound(now), now);
+  }
+
+  private void announceEnded(PriceWatch watch) {
+    events.publishEvent(
+        new PriceWatchEndedEvent(
+            watch.getUserId(), watch.getSourceSearchId(), watch.getDestination() + " 조건부 자동 결제"));
   }
 
   private static void stop(PriceWatch watch, AutoPaymentReason reason, Instant now) {

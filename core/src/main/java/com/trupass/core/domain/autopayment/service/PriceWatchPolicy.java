@@ -19,26 +19,17 @@ class PriceWatchPolicy {
   static final Duration ROUND_LIMIT = Duration.ofMinutes(30);
 
   private final Duration interval;
-  private final Duration retryInterval;
 
-  PriceWatchPolicy(
-      @Value("${trupass.auto-payment.price-watch.interval:12h}") Duration interval,
-      @Value("${trupass.auto-payment.price-watch.retry-interval:1h}") Duration retryInterval) {
-    if (!interval.isPositive() || !retryInterval.isPositive()) {
-      throw new IllegalArgumentException("price watch intervals must be positive");
+  PriceWatchPolicy(@Value("${trupass.auto-payment.price-watch.interval:12h}") Duration interval) {
+    if (!interval.isPositive()) {
+      throw new IllegalArgumentException("price watch interval must be positive: " + interval);
     }
     this.interval = interval;
-    this.retryInterval = retryInterval;
   }
 
-  /** 다음 회차. */
+  /** 다음 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */
   Instant nextRound(Instant now) {
     return now.plus(interval);
-  }
-
-  /** 검색이 실패해 가격을 보지 못했을 때 다시 확인할 시각. */
-  Instant retry(Instant now) {
-    return now.plus(retryInterval);
   }
 
   /** 고른 날이 끝나는 시각. 이때부터는 결제를 시작하지 않는다. */
