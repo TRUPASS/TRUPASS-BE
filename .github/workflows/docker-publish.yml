@@ -40,7 +40,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 기본 브랜치는 develop이라 {{is_default_branch}}로는 main에서 latest가 붙지 않는다. latest는 main 이미지에만 붙인다.
+      # latest는 main 이미지에만 붙인다. {{is_default_branch}}로 하면 기본 브랜치를 바꿀 때 조용히 달라지므로 브랜치 이름을 적는다.
       - id: meta
         uses: docker/metadata-action@v6
         with:
