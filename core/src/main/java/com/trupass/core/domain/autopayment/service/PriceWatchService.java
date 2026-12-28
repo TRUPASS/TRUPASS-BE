@@ -19,9 +19,10 @@ import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 조건부 자동 결제를 걸고, 보고, 멈춘다. */
 @Service
@@ -37,6 +38,7 @@ public class PriceWatchService {
   private final MandateAuthorizationService mandateAuthorizationService;
   private final SearchWatchService searchWatchService;
   private final SearchQueryService searchQueryService;
+  private final TransactionTemplate transaction;
   private final Clock clock;
 
   PriceWatchService(
@@ -49,6 +51,7 @@ public class PriceWatchService {
       MandateAuthorizationService mandateAuthorizationService,
       SearchWatchService searchWatchService,
       SearchQueryService searchQueryService,
+      TransactionTemplate transaction,
       Clock clock) {
     this.store = store;
     this.autoPayments = autoPayments;
@@ -59,6 +62,7 @@ public class PriceWatchService {
     this.mandateAuthorizationService = mandateAuthorizationService;
     this.searchWatchService = searchWatchService;
     this.searchQueryService = searchQueryService;
+    this.transaction = transaction;
     this.clock = clock;
   }
 
@@ -72,8 +76,21 @@ public class PriceWatchService {
    * @throws GeneralException 이미 걸었으면 {@code AUTOPAY409_3}, 기한이 맞지 않으면 {@code AUTOPAY422_2} · {@code
    *     AUTOPAY422_3}, 지금 가격이 이미 목표가 이하면 {@code AUTOPAY422_1}. 그 밖에는 검색 · 결제 권한 · 카드 · 여행자 오류
    */
-  @Transactional
   public PriceWatchResDTO.PriceWatchInfo register(Long userId, PriceWatchReqDTO.Register request) {
+    // 검색은 회원 행을 잠그기 전에 읽는다. selectedTrip은 트랜잭션 밖에서 돌아, 안에서 부르면 DB 연결을 두 개 잡는다.
+    SearchWatchService.Trip trip =
+        searchWatchService.trip(userId, request.searchId(), request.versionNo());
+    SelectedTrip selected =
+        searchQueryService.selectedTrip(userId, request.searchId(), request.versionNo());
+    return Objects.requireNonNull(
+        transaction.execute(tx -> register(userId, request, trip, selected)));
+  }
+
+  private PriceWatchResDTO.PriceWatchInfo register(
+      Long userId,
+      PriceWatchReqDTO.Register request,
+      SearchWatchService.Trip trip,
+      SelectedTrip selected) {
     userService.lockActiveUser(userId);
     if (store.watching(userId)) {
       throw new GeneralException(AutoPaymentErrorCode.ALREADY_WATCHING);
@@ -81,8 +98,6 @@ public class PriceWatchService {
     reservationService.requireReady(userId, Optional.empty());
     Instant now = clock.instant();
 
-    SearchWatchService.Trip trip =
-        searchWatchService.trip(userId, request.searchId(), request.versionNo());
     if (!PriceWatchPolicy.deadlineAllowed(request.deadline(), trip.departureDate(), now)) {
       throw new GeneralException(AutoPaymentErrorCode.INVALID_DEADLINE);
     }
@@ -94,7 +109,7 @@ public class PriceWatchService {
     if (trip.selectedAmount().amount() <= target.amount()) {
       throw new GeneralException(AutoPaymentErrorCode.TARGET_ALREADY_MET);
     }
-    requireTravelers(userId, request, trip.adults());
+    requireTravelers(userId, request, trip.adults(), selected);
 
     return PriceWatchResDTO.PriceWatchInfo.of(
         store.register(
@@ -123,7 +138,8 @@ public class PriceWatchService {
     }
   }
 
-  private void requireTravelers(Long userId, PriceWatchReqDTO.Register request, int adults) {
+  private void requireTravelers(
+      Long userId, PriceWatchReqDTO.Register request, int adults, SelectedTrip selected) {
     List<TravelerSnapshot> travelers = travelerService.snapshots(userId, request.travelerIds());
     if (travelers.size() != adults) {
       throw new GeneralException(CheckoutErrorCode.TRAVELER_COUNT_MISMATCH);
@@ -131,8 +147,6 @@ public class PriceWatchService {
     if (travelers.stream().anyMatch(traveler -> !traveler.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
     }
-    SelectedTrip selected =
-        searchQueryService.selectedTrip(userId, request.searchId(), request.versionNo());
     if (travelers.stream()
         .anyMatch(traveler ->
             CheckoutDraftService.passportExpiresBefore(

@@ -1,14 +1,20 @@
 package com.trupass.core.domain.autopayment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
+import com.trupass.core.support.AutoPaymentFixtures;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -108,6 +115,18 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
     assertThat(created).hasValue(1);
     assertThat(refused).hasValue(7);
     assertThat(count()).isEqualTo(1);
+  }
+
+  @Test
+  void 검색은_회원_행을_잠그기_전에_읽어_DB_연결을_두_개_잡지_않는다() throws Exception {
+    AtomicBoolean insideTransaction = new AtomicBoolean();
+    given(searchQueryService.selectedTrip(eq(userId), anyLong(), anyInt()))
+        .willAnswer(call -> {
+          insideTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+          return AutoPaymentFixtures.tokyo(call.getArgument(1), 2);
+        });
+    registered();
+    assertThat(insideTransaction).isFalse();
   }
 
   @Test
