@@ -6,6 +6,8 @@ import static org.mockito.BDDMockito.willReturn;
 
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
@@ -90,6 +92,26 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
     }
     assertThat(searches()).isEqualTo(before + 1);
     assertThat(watch(watchId)).containsEntry("round_count", 1);
+  }
+
+  @Test
+  void 동시에_5건까지만_검색하고_나머지는_자리가_나면_시작한다() throws Exception {
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < PriceWatchRunner.MAX_SEARCHING + 1; i++) {
+      setUp();
+      ids.add(registered());
+    }
+    clock.advance(Duration.ofHours(12));
+    runner.runDue();
+    runner.runDue();
+    long last = ids.getLast();
+    assertThat(ids.subList(0, PriceWatchRunner.MAX_SEARCHING))
+        .allSatisfy(id -> assertThat(watchStatus(id)).isEqualTo("SEARCHING"));
+    assertThat(watchStatus(last)).as("실패시키지 않고 미룬다").isEqualTo("WATCHING");
+
+    watchFixtures.finish(roundSearch(ids.getFirst()), 380_000, 220_000);
+    runner.runDue();
+    assertThat(watchStatus(last)).isEqualTo("SEARCHING");
   }
 
   @Test

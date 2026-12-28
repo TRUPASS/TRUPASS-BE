@@ -43,10 +43,6 @@ class PriceWatchStore {
   private static final Set<PriceWatchStatus> ACTIVE =
       EnumSet.of(PriceWatchStatus.WATCHING, PriceWatchStatus.SEARCHING, PriceWatchStatus.BUYING);
 
-  /** 정한 시각이 되면 할 일이 있다. 자동 결제로 넘긴 뒤에는 자동 결제가 끝내 준다. */
-  private static final Set<PriceWatchStatus> TIMED =
-      EnumSet.of(PriceWatchStatus.WATCHING, PriceWatchStatus.SEARCHING);
-
   private static final int LIST_SIZE = 20;
   private static final int BATCH = 50;
 
@@ -124,10 +120,16 @@ class PriceWatchStore {
     repository.clearPersonal(userId);
   }
 
-  /** 정한 시각이 된 예약의 번호를 이른 것부터. */
+  /** 정한 시각이 된 예약의 번호를 이른 것부터. {@code status}는 WATCHING(회차를 시작할 차례)이나 SEARCHING(포기할 차례)이다. */
   @Transactional(readOnly = true)
-  public List<Long> due() {
-    return repository.findDue(TIMED, clock.instant(), Limit.of(BATCH));
+  public List<Long> due(PriceWatchStatus status) {
+    return repository.findDue(Set.of(status), clock.instant(), Limit.of(BATCH));
+  }
+
+  /** 지금 다시 검색하는 중인 예약 수. */
+  @Transactional(readOnly = true)
+  public int searching() {
+    return repository.countByStatus(PriceWatchStatus.SEARCHING);
   }
 
   @Transactional(readOnly = true)

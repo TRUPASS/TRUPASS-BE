@@ -131,7 +131,7 @@ public class SearchWatchService {
                     FixedCriteria.within(
                         PendingInputJson.requirements(base.getFixedCriteria()), won(target))),
                 now));
-    events.publishEvent(new SearchStartedEvent(version.getId()));
+    events.publishEvent(new SearchStartedEvent(version.getId(), true));
     return search.getId();
   }
 

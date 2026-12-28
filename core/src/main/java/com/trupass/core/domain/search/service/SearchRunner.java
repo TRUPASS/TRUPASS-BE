@@ -57,6 +57,10 @@ public class SearchRunner implements DisposableBean {
   private static final Logger log = LoggerFactory.getLogger(SearchRunner.class);
 
   static final int MAX_CONCURRENT_SEARCHES = 20;
+
+  /** 조건부 자동 결제 검색의 자리. 시작하는 쪽이 이보다 적게 묶으므로 평소에는 차지 않는다. */
+  static final int MAX_CONCURRENT_WATCHES = 10;
+
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final int MAX_REVISIONS = 4;
   private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("M월 d일");
@@ -74,6 +78,7 @@ public class SearchRunner implements DisposableBean {
   private final UserService userService;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
+  private final SimpleAsyncTaskExecutor watchExecutor;
 
   public SearchRunner(
       SearchVersionRepository versionRepository,
@@ -100,12 +105,19 @@ public class SearchRunner implements DisposableBean {
     this.autoPayment = autoPayment;
     this.userService = userService;
     this.clock = clock;
-    this.executor = new SimpleAsyncTaskExecutor("search-");
-    this.executor.setVirtualThreads(true);
-    this.executor.setConcurrencyLimit(MAX_CONCURRENT_SEARCHES);
+    this.executor = executor("search-", MAX_CONCURRENT_SEARCHES);
+    // 뒤에서 다시 하는 검색이 사용자 검색의 자리를 쓰지 않게 나눈다.
+    this.watchExecutor = executor("search-watch-", MAX_CONCURRENT_WATCHES);
+  }
+
+  private static SimpleAsyncTaskExecutor executor(String name, int limit) {
+    SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor(name);
+    executor.setVirtualThreads(true);
+    executor.setConcurrencyLimit(limit);
     // 한도가 차면 기다리지 않고 거절한다. 기다리면 요청 스레드와 DB 연결을 붙잡는다.
-    this.executor.setRejectTasksWhenLimitReached(true);
-    this.executor.setTaskTerminationTimeout(30_000);
+    executor.setRejectTasksWhenLimitReached(true);
+    executor.setTaskTerminationTimeout(30_000);
+    return executor;
   }
 
   /** 검색 행이 커밋된 뒤에만 돌린다. 커밋 전에 돌면 다른 트랜잭션에서 행이 안 보인다. */
@@ -113,7 +125,7 @@ public class SearchRunner implements DisposableBean {
   public void onStarted(SearchStartedEvent event) {
     Long versionId = event.versionId();
     try {
-      executor.execute(() -> run(versionId));
+      (event.watch() ? watchExecutor : executor).execute(() -> run(versionId));
     } catch (TaskRejectedException e) {
       SearchErrorCode reason =
           executor.isActive() ? SearchErrorCode.SEARCH_BUSY : SearchErrorCode.SEARCH_INTERRUPTED;
@@ -456,6 +468,7 @@ public class SearchRunner implements DisposableBean {
   @Override
   public void destroy() {
     executor.close();
+    watchExecutor.close();
   }
 
   /** 사용자가 취소해서 멈춘다. 실패가 아니다. */

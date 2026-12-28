@@ -22,8 +22,8 @@ import org.springframework.stereotype.Component;
 class PriceWatchRunner {
   private static final Logger log = LoggerFactory.getLogger(PriceWatchRunner.class);
 
-  /** 한 번에 시작하는 검색 수. 사용자가 직접 하는 검색과 동시 실행 한도를 나눠 쓴다. */
-  static final int MAX_STARTS = 5;
+  /** 동시에 하는 검색 수. 차면 실패시키지 않고 다음 주기로 미룬다. */
+  static final int MAX_SEARCHING = 5;
 
   private final PriceWatchStore store;
   private final AutoPaymentStore autoPayments;
@@ -57,21 +57,30 @@ class PriceWatchRunner {
       return;
     }
     try {
-      int started = 0;
-      for (Long id : store.due()) {
-        if (started == MAX_STARTS) {
+      // 끝나지 않는 회차를 먼저 포기해 자리를 비운다.
+      for (Long id : store.due(PriceWatchStatus.SEARCHING)) {
+        tryRun(id);
+      }
+      int free = MAX_SEARCHING - store.searching();
+      for (Long id : store.due(PriceWatchStatus.WATCHING)) {
+        if (free <= 0) {
           break;
         }
-        try {
-          if (run(id)) {
-            started++;
-          }
-        } catch (RuntimeException e) {
-          log.error("price watch {} not handled", id, e);
+        if (tryRun(id)) {
+          free--;
         }
       }
     } finally {
       running.set(false);
+    }
+  }
+
+  private boolean tryRun(Long priceWatchId) {
+    try {
+      return run(priceWatchId);
+    } catch (RuntimeException e) {
+      log.error("price watch {} not handled", priceWatchId, e);
+      return false;
     }
   }
 
