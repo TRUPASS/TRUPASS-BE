@@ -82,13 +82,15 @@
 | `PASSPORT_EXPIRES` | 여행이 끝나기 전에 만료되는 여권이 있다 |
 | `OVER_BUDGET` | 확정 금액이 적은 예산을 넘는다 |
 | `OVER_TARGET` | 확정 금액이 조건부 자동 결제의 목표가를 넘는다 |
+| `NIGHT_NOT_AGREED` | 밤에 결제하게 되는데 동의하지 않았다(조건부 자동 결제) |
+| `TERMS_NOT_SIGNED` | 결제할 내용이 서명한 조건과 맞지 않는다(조건부 자동 결제). 결제 직전에 걸리므로 `FAILED`로 끝난다 |
 | `OVER_PAYMENT_LIMIT` | 결제 권한의 1회 한도를 넘는다 |
 | `OVER_MONTHLY_LIMIT` | 결제 권한의 월 한도를 넘는다 |
 | `MANDATE_UNAVAILABLE` | 결제 권한이 폐기 · 만료됐거나 자동 결제를 허락하지 않는다 |
 | `CARD_UNAVAILABLE` | 결제할 카드를 쓸 수 없다 |
 | `DATE_CONFLICT` | 같은 날짜에 이미 확정된 여행이 있다 |
 | `QUOTE_FAILED` | 판매자 견적을 받지 못했다 |
-| `QUOTE_TOO_SHORT` | 견적이 3분을 다 세기 전에 만료된다 |
+| `QUOTE_TOO_SHORT` | 견적이 결제할 시각 전에 만료된다 |
 | `NOTICE_NOT_SENT` | 검색이 끝나고 2분 안에 조합 안내 메일을 보내지 못했다 |
 | `FEATURE_OFF` | 서버에서 자동 결제를 껐다 |
 
@@ -267,11 +269,9 @@
 
 ## 9. 조건부 자동 결제 — `/price-watches`
 
-끝난 검색의 조건으로 매일 오전 9시와 오후 9시(한국 시간)에 다시 검색하고, 항공 + 숙소 합계가 목표가 이하가 되면 조합을 메일로 알리고 3분 뒤 결제한다. 한 사람에 하나만 걸 수 있다.
+끝난 검색의 조건으로 고른 시각에 다시 검색하고, 항공 + 숙소 합계가 목표가 이하가 되면 조합을 메일로 알리고 고른 시간만큼 기다린 뒤 결제한다. 한 사람에 하나만 걸 수 있다. 조건을 바꾸려면 멈추고 다시 건다.
 
-### 걸기 — `POST /price-watches`
-
-먼저 패스키 확인을 받는다: `/step-up/options` · `/step-up/verify`에 `action = PRICE_WATCH_REGISTER`, `targetId = searchId`. 받은 토큰을 `X-Step-Up-Token` 헤더에 싣는다.
+### 걸기 1 · 서명 준비 — `POST /price-watches/signing-options`
 
 ```json
 {
@@ -280,11 +280,57 @@
   "targetAmount": 500000,
   "deadline": "2026-12-10",
   "travelerIds": [7, 8],
+  "intervalHours": 12,
+  "checkHour": 9,
+  "waitMinutes": 3,
+  "nightPaymentAgreed": false,
   "personalInfoAgreed": true
 }
 ```
 
-`deadline`은 한국 날짜이고 그날까지 찾는다. 응답은 아래 한 건이다.
+| 값 | 뜻 | 없으면 |
+| --- | --- | --- |
+| `deadline` | 한국 날짜. 그날까지 찾는다 | 필수 |
+| `intervalHours` | 다시 검색하는 간격. `12` 또는 `24` | `12` |
+| `checkHour` | 검색할 시간대(한국 시간, 0~23). 간격이 12시간이면 12시간 뒤에도 검색하므로 9와 21은 같다 | `9` |
+| `waitMinutes` | 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간. 3~7분 | `3` |
+| `nightPaymentAgreed` | 밤(23시~8시)에도 결제하는 데 동의 | `false` |
+
+검색하는 시각이 밤에 걸리면(간격이 24시간이면 23시대와 0~7시대, 12시간이면 8 · 9 · 10시대(20 · 21 · 22시대)를 뺀 모두) "자는 동안 결제될 수 있다"고 알리고 `nightPaymentAgreed`를 받는다.
+
+응답의 `terms`를 화면에 그대로 보여 주고 `publicKey`를 `startAuthentication()`에 넘긴다. 이 조건 전체에 서명하므로 하나라도 바꾸면 서명 준비부터 다시 한다. `checkTimes`의 분은 서버가 정한다.
+
+```json
+{
+  "signingRequestId": "pws_…",
+  "terms": {
+    "searchId": 120,
+    "versionNo": 1,
+    "destination": "도쿄",
+    "departureDate": "2026-12-18",
+    "returnDate": "2026-12-20",
+    "targetAmount": 500000,
+    "currency": "KRW",
+    "deadline": "2026-12-10",
+    "travelerIds": [7, 8],
+    "intervalHours": 12,
+    "checkTimes": ["09:17", "21:17"],
+    "waitMinutes": 3,
+    "nightPaymentAgreed": false
+  },
+  "signedPayload": "{…}",
+  "publicKey": { "challenge": "…" },
+  "expiresAt": "2026-12-01T00:05:00Z"
+}
+```
+
+### 걸기 2 — `POST /price-watches`
+
+```json
+{ "signingRequestId": "pws_…", "credential": { "…": "startAuthentication()이 돌려준 값 그대로" } }
+```
+
+같은 로그인 세션에서 `expiresAt` 전에 한 번만 보낼 수 있다. 응답은 아래 한 건이다.
 
 ```json
 {
@@ -299,11 +345,15 @@
   "targetAmount": 500000,
   "currency": "KRW",
   "deadline": "2026-12-10",
+  "intervalHours": 12,
+  "checkTimes": ["09:17", "21:17"],
+  "waitMinutes": 3,
+  "nightPaymentAgreed": false,
   "roundCount": 0,
   "lastAmount": null,
   "lowestAmount": null,
   "lastCheckedAt": null,
-  "nextCheckAt": "2026-12-01T12:00:00Z",
+  "nextCheckAt": "2026-12-01T00:17:00Z",
   "roundSearchId": null,
   "active": true,
   "createdAt": "2026-12-01T00:00:00Z",
@@ -313,10 +363,14 @@
 
 | 코드 | 뜻 |
 | --- | --- |
+| `AUTOPAY400_1` | 서명을 확인하지 못했다. 서명 준비부터 다시 한다 |
 | `AUTOPAY409_3` | 이미 건 것이 있다 |
+| `AUTOPAY410_1` | 서명 요청이 없다(만료 · 이미 씀 · 새 요청으로 바뀜 · 다른 로그인 세션) |
 | `AUTOPAY422_1` | 지금 가격이 이미 목표가 이하다. 바로 결제하게 안내한다 |
 | `AUTOPAY422_2` | 기한이 내일부터 30일 안, 출발일 전날까지가 아니다 |
 | `AUTOPAY422_3` | 결제 권한이 기한 전에 끝난다 |
+| `AUTOPAY422_4` | 검색하는 시각이 밤에 걸리는데 동의하지 않았다 |
+| `AUTOPAY503_2` | 서명 요청 저장소 장애. 잠시 뒤 다시 한다 |
 | `MANDATE422_2` · `MANDATE422_3` | 목표가가 결제 권한의 1회 · 월 한도를 넘는다 |
 | `COMBINATION409_1` · `SEARCH409_4` | 끝나지 않은 검색이거나, 이 기능이 생기기 전에 한 검색이다 |
 
@@ -339,7 +393,7 @@
 ### 목록 · 멈추기
 
 - `GET /price-watches` → `{"serverTime": …, "priceWatches": [ … ]}`. 최근에 건 것부터 20개이고, `active`가 true인 것은 많아야 하나다.
-- `POST /price-watches/{priceWatchId}/cancel` → 한 건. 3분을 세는 중이면 자동 결제도 함께 멈춘다. 이미 끝났으면 그대로 준다. 내 것이 아니면 `AUTOPAY404_3`, 결제를 시작했으면 `AUTOPAY409_2`.
+- `POST /price-watches/{priceWatchId}/cancel` → 한 건. 결제를 기다리는 중이면 자동 결제도 함께 멈춘다. 이미 끝났으면 그대로 준다. 내 것이 아니면 `AUTOPAY404_3`, 결제를 시작했으면 `AUTOPAY409_2`.
 
 ### 알림
 

@@ -102,7 +102,7 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 
 #### 조건부 자동 결제(V48) 이전 이미지로 되돌릴 때
 
-이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. `SELECT count(*) FROM auto_payments WHERE status = 'PAYING' AND price_watch_id IS NOT NULL;`이 0인지 본 뒤 core를 멈추고(0이 아니면 결제가 끝날 때까지 기다린다) 아래를 실행한 다음 이전 이미지를 띄운다.
+이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`, `NIGHT_NOT_AGREED`, `TERMS_NOT_SIGNED`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. `SELECT count(*) FROM auto_payments WHERE status = 'PAYING' AND price_watch_id IS NOT NULL;`이 0인지 본 뒤 core를 멈추고(0이 아니면 결제가 끝날 때까지 기다린다) 아래를 실행한 다음 이전 이미지를 띄운다.
 
 ```sql
 BEGIN;
@@ -112,6 +112,7 @@ UPDATE price_watches SET status = 'FAILED', reason = 'FEATURE_OFF', next_check_a
 WHERE status IN ('WATCHING', 'SEARCHING', 'BUYING');
 UPDATE price_watches SET traveler_ids = '{}';
 UPDATE auto_payments SET reason = 'OVER_BUDGET' WHERE reason = 'OVER_TARGET';
+UPDATE auto_payments SET reason = 'PAYMENT_FAILED' WHERE reason IN ('NIGHT_NOT_AGREED', 'TERMS_NOT_SIGNED');
 DELETE FROM notifications WHERE notification_type = 'PRICE_WATCH_ENDED';
 COMMIT;
 ```
