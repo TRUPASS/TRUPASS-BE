@@ -36,6 +36,7 @@ import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchActivityRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.SearchQueryService;
 import com.trupass.core.domain.search.service.SelectedTrip;
@@ -48,6 +49,8 @@ import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -57,6 +60,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -121,6 +125,7 @@ class SearchFlowTest {
   @Autowired UnansweredSearchExpirer unansweredSearchExpirer;
   @Autowired SearchQueryService searchQueryService;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
+  @Autowired SearchActivityRepository activityRepository;
   @Autowired JdbcTemplate jdbc;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
@@ -1132,6 +1137,34 @@ class SearchFlowTest {
     assertThat(texts.get(1)).endsWith("까지 항공과 숙소를 찾는 중입니다.");
     List<String> times = done.read("$.result.activities[*].at");
     assertThat(times).hasSameSizeAs(texts).doesNotContainNull();
+  }
+
+  @Test
+  void 취소와_겹친_과정은_취소가_끝난_뒤_저장하지_않는다() throws Exception {
+    holdPlan();
+    long searchId = startedId(accessToken("sub-search-activity-cancel"));
+    Long versionId =
+        jdbc.queryForObject(
+            "SELECT id FROM search_versions WHERE search_id = ?", Long.class, searchId);
+
+    CompletableFuture<Integer> inserting;
+    try (Connection cancel = jdbc.getDataSource().getConnection();
+        Statement statement = cancel.createStatement()) {
+      cancel.setAutoCommit(false);
+      statement.execute("SELECT 1 FROM search_versions WHERE id = " + versionId + " FOR UPDATE");
+      statement.execute(
+          "UPDATE search_versions SET status = 'CANCELED', completed_at = now() WHERE id = "
+              + versionId);
+      inserting =
+          CompletableFuture.supplyAsync(
+              () -> activityRepository.insertIfInProgress(versionId, "늦은 과정", Instant.now()));
+      Thread.sleep(300);
+      assertThat(inserting).isNotDone();
+      cancel.commit();
+      cancel.setAutoCommit(true);
+    }
+
+    assertThat(inserting.get(5, TimeUnit.SECONDS)).isZero();
   }
 
   @Test

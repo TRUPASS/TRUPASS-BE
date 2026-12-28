@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 public interface SearchActivityRepository extends JpaRepository<SearchActivity, Long> {
   List<SearchActivity> findBySearchVersionIdOrderByIdAsc(Long searchVersionId);
 
-  /** 취소하거나 끝난 검색에는 적지 않는다. */
+  /** 취소하거나 끝난 검색에는 적지 않는다. 버전 행을 잠가, 취소와 겹치면 취소가 끝난 뒤 상태를 다시 본다. */
   @Transactional
   @Modifying
   @Query(
@@ -21,6 +21,7 @@ public interface SearchActivityRepository extends JpaRepository<SearchActivity, 
           INSERT INTO search_activities (search_version_id, text, created_at)
           SELECT v.id, :text, :now FROM search_versions v
           WHERE v.id = :versionId AND v.status = 'IN_PROGRESS'
+          FOR SHARE
           """,
       nativeQuery = true)
   int insertIfInProgress(
