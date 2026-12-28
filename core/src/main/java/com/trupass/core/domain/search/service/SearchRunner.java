@@ -198,8 +198,9 @@ public class SearchRunner implements DisposableBean {
     Instant priceCheckedAt = clock.instant();
     proceed(writer.staysDone(versionId, searched.stayOfferCount()));
     RankedResults ranked = searched.ranked();
-    if (ranked.widenedDays() > 0) {
-      activities.record(versionId, "요청한 날짜의 항공편이 적어 앞뒤 " + ranked.widenedDays() + "일까지 넓혀 찾았습니다.");
+    if (searched.searchedDayShift() > 0) {
+      activities.record(
+          versionId, "요청한 날짜의 항공편이 적어 앞뒤 " + searched.searchedDayShift() + "일까지 넓혀 찾았습니다.");
     }
     activities.record(versionId, "숙소 " + searched.stayOfferCount() + "개를 찾았습니다.");
 

@@ -215,6 +215,9 @@ class SearchFlowTest {
     assertThat(progress.read("$.result.providerNames", List.class).isEmpty()).isTrue();
     assertThat(progress.read("$.result.failureCode", String.class)).isNull();
     assertThat(progress.read("$.result.experienceSentence", String.class)).isEmpty();
+    // 넓힌 날짜에서 항공을 찾지 못했어도 찾아 본 범위를 알린다
+    assertThat(progress.<List<String>>read("$.result.activities[*].text"))
+        .contains("요청한 날짜의 항공편이 적어 앞뒤 3일까지 넓혀 찾았습니다.");
 
     version(token, searchId)
         .andExpect(status().isOk())
