@@ -327,7 +327,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 
 - 검색하는 동안 한 일을 `GET …/progress`의 `activities`로 준다(예: "하루 늦게 떠나는 일정을 찾는 중입니다."). 오래된 것부터이고, 화면은 `text`를 그대로 보여 준다. 끝난 검색에도 남는다.
 - 문장은 core가 정한 틀로 만든다. AI가 쓴 글은 넣지 않는다.
-- `SearchActivityLog`가 `search_activities`에 저장한다. 취소하거나 끝난 검색에는 적지 않고, 저장하지 못해도 검색은 계속한다.
+- `SearchActivityLog`가 `search_activities`에 저장한다. 취소하거나 끝난 검색에는 적지 않고, 저장하지 못해도 검색은 계속한다. 읽지 못하면 `activities`만 빈 배열로 주고 상태는 그대로 준다.
 - AI 조합 추천과 예산 대안 찾기는 동시에 돌아서, 두 일의 문장은 섞여 나올 수 있다.
 - 화면의 4단계는 지금처럼 `progressStep`으로 나눈다. 과정 문장으로 단계나 상태를 판단하지 않는다.
 

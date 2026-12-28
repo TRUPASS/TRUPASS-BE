@@ -13,7 +13,6 @@ import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
-import com.trupass.core.domain.search.repository.SearchActivityRepository;
 import com.trupass.core.domain.search.repository.SearchAlternativeRepository;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
@@ -69,7 +68,7 @@ public class SearchQueryService {
   private final SearchFlightStayRepository flightStayRepository;
   private final SearchOptionRepository optionRepository;
   private final SearchAlternativeRepository alternativeRepository;
-  private final SearchActivityRepository activityRepository;
+  private final SearchActivityLog activities;
   private final SearchVersionRepository versionRepository;
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
@@ -86,7 +85,7 @@ public class SearchQueryService {
       SearchFlightStayRepository flightStayRepository,
       SearchOptionRepository optionRepository,
       SearchAlternativeRepository alternativeRepository,
-      SearchActivityRepository activityRepository,
+      SearchActivityLog activities,
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
@@ -101,7 +100,7 @@ public class SearchQueryService {
     this.flightStayRepository = flightStayRepository;
     this.optionRepository = optionRepository;
     this.alternativeRepository = alternativeRepository;
-    this.activityRepository = activityRepository;
+    this.activities = activities;
     this.versionRepository = versionRepository;
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
@@ -110,7 +109,12 @@ public class SearchQueryService {
     this.stayGeocoder = stayGeocoder;
   }
 
-  /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
+  /**
+   * 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다.
+   *
+   * <p>과정({@code activities})을 읽지 못해도 상태는 준다. 그 실패가 전체를 되돌리지 않게 트랜잭션 없이 저장소마다 따로 읽는다.
+   */
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public SearchResDTO.Progress progress(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
     Optional<CityCatalog.City> origin = cities.byCode(v.getOriginCityCode());
@@ -147,7 +151,7 @@ public class SearchQueryService {
         v.getStartedAt(),
         v.getCompletedAt(),
         questions(v),
-        activityRepository.findBySearchVersionIdOrderByIdAsc(v.getId()).stream()
+        activities.list(v.getId()).stream()
             .map(a -> new SearchResDTO.Activity(a.getText(), a.getCreatedAt()))
             .toList());
   }

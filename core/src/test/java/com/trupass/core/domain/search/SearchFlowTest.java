@@ -1143,6 +1143,24 @@ class SearchFlowTest {
   }
 
   @Test
+  void 과정을_읽지_못해도_진행_상태는_준다() throws Exception {
+    String token = accessToken("sub-search-activity-unreadable");
+    long searchId = startedId(token);
+    awaitFinished(token, searchId);
+
+    jdbc.execute("ALTER TABLE search_activities RENAME TO search_activities_hidden");
+    try {
+      progress(token, searchId)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.result.status").value("COMPLETED"))
+          .andExpect(jsonPath("$.result.destinationCity").value("오사카"))
+          .andExpect(jsonPath("$.result.activities").value(empty()));
+    } finally {
+      jdbc.execute("ALTER TABLE search_activities_hidden RENAME TO search_activities");
+    }
+  }
+
+  @Test
   void 취소와_겹친_과정은_취소가_끝난_뒤_저장하지_않는다() throws Exception {
     holdPlan();
     long searchId = startedId(accessToken("sub-search-activity-cancel"));
