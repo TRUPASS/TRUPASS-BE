@@ -13,6 +13,7 @@ import com.trupass.core.domain.checkout.service.FakeMerchant.Fault;
 import com.trupass.core.domain.checkout.service.FakeMerchant.Op;
 import com.trupass.core.domain.merchant.exception.MerchantErrorCode;
 import com.trupass.core.domain.payment.client.PaymentClient;
+import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Duration;
 import java.time.Instant;
@@ -340,6 +341,25 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
         awaitWatch(watchId, "COMPLETED");
         assertPaid(500_000L);
       }
+    }
+  }
+
+  @Test
+  void 이미_넘긴_회차의_검색이_끝났다고_다시_와도_멈추기와_교착되지_않는다() throws Exception {
+    for (int round = 0; round < 5; round++) {
+      setUp();
+      long watchId = buying();
+      long searchId = roundSearch(watchId);
+      together(
+          2,
+          i -> {
+            if (i == 0) {
+              fixtures.finishSearch(searchId, SearchStatus.FAILED);
+            } else {
+              service.cancel(userId, watchId);
+            }
+          });
+      assertThat(watchStatus(watchId)).isEqualTo("CANCELLED");
     }
   }
 

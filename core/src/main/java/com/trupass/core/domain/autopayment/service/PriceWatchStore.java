@@ -198,6 +198,12 @@ class PriceWatchStore {
     if (event.versionNo() != 1) {
       return;
     }
+    // 이미 자동 결제가 있는 검색이면 이 회차는 끝났다. 자동 결제 줄을 먼저 잠가, 멈추기와 잠그는 순서가 엇갈리지 않게 한다.
+    if (autoPaymentRepository
+        .findBySearchForUpdate(event.searchId(), event.versionNo())
+        .isPresent()) {
+      return;
+    }
     PriceWatch watch =
         repository
             .findByRoundSearchForUpdate(event.searchId())
