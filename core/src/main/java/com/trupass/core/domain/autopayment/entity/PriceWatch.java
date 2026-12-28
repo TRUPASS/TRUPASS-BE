@@ -1,0 +1,315 @@
+package com.trupass.core.domain.autopayment.entity;
+
+import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
+import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
+import com.trupass.core.global.common.Money;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * 조건부 자동 결제 예약. 목표가에 닿을 때까지 회차마다 다시 검색한다.
+ *
+ * <p>{@code WATCHING → SEARCHING → WATCHING}을 되풀이하다가, 목표가 이하면 {@code BUYING}으로 바꾸고 자동 결제({@link
+ * AutoPayment})에 넘긴다. 확정 견적이 목표가를 넘으면 {@code WATCHING}으로 돌아온다. 결제를 시작한 뒤에는 돌아오지 않는다.
+ */
+@Entity
+@Table(name = "price_watches")
+public class PriceWatch {
+
+  @Id
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  private Long id;
+
+  @Column(name = "user_id", nullable = false)
+  private Long userId;
+
+  @Column(name = "source_search_id", nullable = false)
+  private Long sourceSearchId;
+
+  @Column(name = "source_version_no", nullable = false)
+  private int sourceVersionNo;
+
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, length = 16)
+  private PriceWatchStatus status;
+
+  @Enumerated(EnumType.STRING)
+  @Column(length = 32)
+  private @Nullable AutoPaymentReason reason;
+
+  @Column(name = "target_amount", nullable = false)
+  private long targetAmount;
+
+  @Column(nullable = false, length = 3)
+  private String currency;
+
+  @Column(name = "deadline_at", nullable = false)
+  private Instant deadlineAt;
+
+  @Column(nullable = false, length = 100)
+  private String destination;
+
+  @Column(name = "departure_date", nullable = false)
+  private LocalDate departureDate;
+
+  @Column(name = "return_date", nullable = false)
+  private LocalDate returnDate;
+
+  @JdbcTypeCode(SqlTypes.ARRAY)
+  @Column(name = "traveler_ids", nullable = false)
+  private List<Long> travelerIds;
+
+  @Column(name = "personal_info_agreed_at", nullable = false)
+  private Instant personalInfoAgreedAt;
+
+  @Column(name = "next_check_at")
+  private @Nullable Instant nextCheckAt;
+
+  @Column(name = "round_count", nullable = false)
+  private int roundCount;
+
+  @Column(name = "round_search_id")
+  private @Nullable Long roundSearchId;
+
+  @Column(name = "last_amount")
+  private @Nullable Long lastAmount;
+
+  @Column(name = "lowest_amount")
+  private @Nullable Long lowestAmount;
+
+  @Column(name = "last_checked_at")
+  private @Nullable Instant lastCheckedAt;
+
+  @Column(name = "created_at", nullable = false)
+  private Instant createdAt;
+
+  @Column(name = "updated_at", nullable = false)
+  private Instant updatedAt;
+
+  @Column(name = "finished_at")
+  private @Nullable Instant finishedAt;
+
+  protected PriceWatch() {}
+
+  /** 다시 검색할 여행. 날짜는 바뀌지 않는다. */
+  public record Trip(
+      Long searchId,
+      int versionNo,
+      String destination,
+      LocalDate departureDate,
+      LocalDate returnDate) {}
+
+  /** 여행자 정보 제공에 동의한 시각은 지금이다. */
+  public PriceWatch(
+      Long userId,
+      Trip trip,
+      Money target,
+      Instant deadlineAt,
+      List<Long> travelerIds,
+      Instant firstCheckAt,
+      Instant now) {
+    this.userId = userId;
+    this.sourceSearchId = trip.searchId();
+    this.sourceVersionNo = trip.versionNo();
+    this.destination = trip.destination();
+    this.departureDate = trip.departureDate();
+    this.returnDate = trip.returnDate();
+    this.targetAmount = target.amount();
+    this.currency = target.currency();
+    this.deadlineAt = deadlineAt;
+    this.travelerIds = List.copyOf(travelerIds);
+    this.personalInfoAgreedAt = now;
+    this.status = PriceWatchStatus.WATCHING;
+    this.nextCheckAt = firstCheckAt;
+    this.createdAt = now;
+    this.updatedAt = now;
+  }
+
+  /** 회차를 시작하거나, 끝나지 않는 회차를 포기할 차례인가. */
+  public boolean due(Instant now) {
+    return (status == PriceWatchStatus.WATCHING || status == PriceWatchStatus.SEARCHING)
+        && nextCheckAt != null
+        && !now.isBefore(nextCheckAt);
+  }
+
+  public boolean expired(Instant now) {
+    return !now.isBefore(deadlineAt);
+  }
+
+  /** 이번 회차의 검색을 시작했다. {@code giveUpAt}까지 끝나지 않으면 회차를 포기한다. */
+  public void searching(Long searchId, Instant giveUpAt, Instant now) {
+    requireStatus(PriceWatchStatus.WATCHING);
+    this.status = PriceWatchStatus.SEARCHING;
+    this.roundSearchId = searchId;
+    this.roundCount++;
+    this.nextCheckAt = giveUpAt;
+    this.updatedAt = now;
+  }
+
+  /** 이번 회차에 본 가격. 조건을 지킨 조합이 없었으면 null이다. */
+  public void checked(@Nullable Long amount, Instant now) {
+    requireStatus(PriceWatchStatus.SEARCHING);
+    this.lastAmount = amount;
+    this.lastCheckedAt = now;
+    if (amount != null && (lowestAmount == null || amount < lowestAmount)) {
+      this.lowestAmount = amount;
+    }
+    this.updatedAt = now;
+  }
+
+  /** 자동 결제로 넘겼다. */
+  public void buying(Instant now) {
+    requireStatus(PriceWatchStatus.SEARCHING);
+    this.status = PriceWatchStatus.BUYING;
+    this.nextCheckAt = null;
+    this.updatedAt = now;
+  }
+
+  /** 이번 회차에는 결제하지 않고 다음 회차를 기다린다. */
+  public void waitUntil(Instant nextCheckAt, Instant now) {
+    if (status != PriceWatchStatus.SEARCHING && status != PriceWatchStatus.BUYING) {
+      throw illegal();
+    }
+    this.status = PriceWatchStatus.WATCHING;
+    // 기한이 되면 바로 끝낸다.
+    this.nextCheckAt = nextCheckAt.isBefore(deadlineAt) ? nextCheckAt : deadlineAt;
+    this.updatedAt = now;
+  }
+
+  public void completed(Instant now) {
+    requireStatus(PriceWatchStatus.BUYING);
+    finish(PriceWatchStatus.COMPLETED, null, now);
+  }
+
+  public void expire(Instant now) {
+    if (status != PriceWatchStatus.WATCHING && status != PriceWatchStatus.SEARCHING) {
+      throw illegal();
+    }
+    finish(PriceWatchStatus.EXPIRED, null, now);
+  }
+
+  public void cancel(AutoPaymentReason reason, Instant now) {
+    finish(PriceWatchStatus.CANCELLED, reason, now);
+  }
+
+  public void fail(AutoPaymentReason reason, Instant now) {
+    finish(PriceWatchStatus.FAILED, reason, now);
+  }
+
+  private void finish(PriceWatchStatus finished, @Nullable AutoPaymentReason why, Instant now) {
+    if (!status.active()) {
+      throw illegal();
+    }
+    this.status = finished;
+    this.reason = why;
+    this.nextCheckAt = null;
+    this.updatedAt = now;
+    this.finishedAt = now;
+  }
+
+  private void requireStatus(PriceWatchStatus expected) {
+    if (status != expected) {
+      throw illegal();
+    }
+  }
+
+  private IllegalStateException illegal() {
+    return new IllegalStateException("price watch " + id + " is " + status);
+  }
+
+  public Long getId() {
+    return id;
+  }
+
+  public Long getUserId() {
+    return userId;
+  }
+
+  public Long getSourceSearchId() {
+    return sourceSearchId;
+  }
+
+  public int getSourceVersionNo() {
+    return sourceVersionNo;
+  }
+
+  public PriceWatchStatus getStatus() {
+    return status;
+  }
+
+  public @Nullable AutoPaymentReason getReason() {
+    return reason;
+  }
+
+  public Money getTarget() {
+    return new Money(targetAmount, currency);
+  }
+
+  public Instant getDeadlineAt() {
+    return deadlineAt;
+  }
+
+  public String getDestination() {
+    return destination;
+  }
+
+  public LocalDate getDepartureDate() {
+    return departureDate;
+  }
+
+  public LocalDate getReturnDate() {
+    return returnDate;
+  }
+
+  public List<Long> getTravelerIds() {
+    return travelerIds;
+  }
+
+  public Instant getPersonalInfoAgreedAt() {
+    return personalInfoAgreedAt;
+  }
+
+  public @Nullable Instant getNextCheckAt() {
+    return nextCheckAt;
+  }
+
+  public int getRoundCount() {
+    return roundCount;
+  }
+
+  public @Nullable Long getRoundSearchId() {
+    return roundSearchId;
+  }
+
+  public @Nullable Long getLastAmount() {
+    return lastAmount;
+  }
+
+  public @Nullable Long getLowestAmount() {
+    return lowestAmount;
+  }
+
+  public @Nullable Instant getLastCheckedAt() {
+    return lastCheckedAt;
+  }
+
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
+
+  public @Nullable Instant getFinishedAt() {
+    return finishedAt;
+  }
+}
