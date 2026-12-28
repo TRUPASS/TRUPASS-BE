@@ -2045,10 +2045,11 @@ class SearchFlowTest {
         .search(any());
     try {
       long watchId = watchSearch(token, sourceId, 700_000);
-      start(token, START).andExpect(status().isOk());
+      long userSearchId = startedId(token);
       start(token, START).andExpect(jsonPath("$.code").value("SEARCH409_1"));
       gate.countDown();
       awaitFinished(token, watchId);
+      awaitFinished(token, userSearchId);
 
       String recent =
           mockMvc
