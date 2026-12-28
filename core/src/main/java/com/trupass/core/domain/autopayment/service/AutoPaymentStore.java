@@ -126,9 +126,13 @@ class AutoPaymentStore {
     if (payment.getStatus() != AutoPaymentStatus.SCHEDULED) {
       return;
     }
-    payment.notPaid(reason, clock.instant());
-    priceWatches.settle(payment);
-    announceNotPaid(payment);
+    if (nextRound(payment, reason)) {
+      skip(payment, reason, clock.instant());
+    } else {
+      payment.notPaid(reason, clock.instant());
+      priceWatches.settle(payment);
+      announceNotPaid(payment);
+    }
     log.info("auto payment {} not paid: {}", autoPaymentId, reason);
   }
 
@@ -181,13 +185,18 @@ class AutoPaymentStore {
   }
 
   private void skip(AutoPayment payment, AutoPaymentReason reason, Instant now) {
-    if (payment.getPriceWatchId() != null && PriceWatchPolicy.waitsForNextRound(reason)) {
+    if (nextRound(payment, reason)) {
       payment.skipRound(reason, now);
     } else {
       payment.skip(reason, now);
       announceNotPaid(payment);
     }
     priceWatches.settle(payment);
+  }
+
+  /** 조건부 자동 결제가 넘겼고 이번 회차에만 맞지 않았다. */
+  private static boolean nextRound(AutoPayment payment, AutoPaymentReason reason) {
+    return payment.getPriceWatchId() != null && PriceWatchPolicy.waitsForNextRound(reason);
   }
 
   private void announceNotPaid(AutoPayment payment) {

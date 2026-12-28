@@ -156,6 +156,24 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
+  void 결제_직전에_월_한도를_넘으면_알리지_않고_다음_회차를_기다린다() throws Exception {
+    long watchId = buying();
+    jdbc.update("UPDATE mandates SET monthly_limit = 100000 WHERE user_id = ?", userId);
+    clock.advance(Duration.ofMinutes(3));
+    payer.payDue();
+    assertThat(watchStatus(watchId)).isEqualTo("WATCHING");
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT status, reason FROM auto_payments WHERE price_watch_id = ?", watchId))
+        .containsEntry("status", "SKIPPED")
+        .containsEntry("reason", "OVER_MONTHLY_LIMIT");
+    resultMailer.sendDue();
+    assertThat(mails).as("조합 안내 메일뿐이다").hasSize(1);
+    assertThat(notifications()).isEmpty();
+    verify(paymentClient, never()).approveWithBillingKey(any());
+  }
+
+  @Test
   void 날짜가_다른_항공편은_목표가보다_싸도_결제하지_않는다() throws Exception {
     long watchId = registered();
     startRound(watchId);
