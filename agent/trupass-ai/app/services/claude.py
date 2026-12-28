@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, create_model
 
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout
 from app.domain.models import TripRequirements
 from app.domain.recommend import Recommendation
 from app.services.analyzer import SYSTEM_INSTRUCTION as EXTRACT_INSTRUCTION
@@ -55,15 +56,24 @@ class ModelOutputError(RuntimeError):
     """
 
 
+class ModelTimeoutError(RuntimeError):
+    """제한 시간 안에 응답이 오지 않아 우리 쪽에서 끊은 경우.
+
+    공급자가 준 오류와 구분해서, 폴백 체인이 짧게 준 시간 때문에 이 항목을 쉬게 하지 않도록 한다.
+    RuntimeError라 라우트에서는 기존처럼 503이 된다.
+    """
+
+
 class _ClaudeCaller:
     """Claude 호출과 응답 검사를 한곳에 모은다. 키 값은 오류 메시지에 절대 넣지 않는다."""
 
     _key: str
     _model: str
+    _timeout: float
 
-    def _init_claude(self, effort: str, timeout: float) -> None:
+    def _init_claude(self, effort: str, server_fallback: bool = True) -> None:
         self._effort = effort
-        self._timeout = timeout
+        self._server_fallback = server_fallback
         self._claude: Any = None
 
     def _get_client(self) -> Any:
@@ -71,7 +81,7 @@ class _ClaudeCaller:
             import anthropic
 
             # 재시도는 폴백 체인이 한다. SDK가 같은 키로 또 기다리면 다음 키로 넘어가는 게 늦어진다.
-            self._claude = anthropic.Anthropic(api_key=self._key, timeout=self._timeout, max_retries=0)
+            self._claude = anthropic.Anthropic(api_key=self._key, max_retries=0)
         return self._claude
 
     def _call(self, system: str, user_text: str, output_type: type, max_tokens: int) -> tuple[Any, int, int]:
@@ -84,10 +94,11 @@ class _ClaudeCaller:
             'system': system,
             'messages': [{'role': 'user', 'content': user_text}],
             'output_format': wire_type,
+            'timeout': call_timeout(self._timeout),
         }
         if self._effort:
             params['output_config'] = {'effort': self._effort}
-        if self._model.startswith(_SERVER_FALLBACK_MODELS):
+        if self._server_fallback and self._model.startswith(_SERVER_FALLBACK_MODELS):
             params['betas'] = [_SERVER_FALLBACK_BETA]
             params['fallbacks'] = 'default'
         try:
@@ -97,7 +108,8 @@ class _ClaudeCaller:
             status = getattr(exc, 'status_code', None)
             logger.warning('Claude %s call failed: %s status=%s %s',
                            self._model, type(exc).__name__, status, _api_error_detail(exc))
-            raise RuntimeError(f'Claude call failed: {type(exc).__name__} status={status}') from exc
+            error_type = ModelTimeoutError if isinstance(exc, anthropic.APITimeoutError) else RuntimeError
+            raise error_type(f'Claude call failed: {type(exc).__name__} status={status}') from exc
 
         if response.stop_reason == 'refusal':
             raise ModelOutputError('Claude refused the request')
@@ -115,8 +127,8 @@ class _ClaudeCaller:
 
 class ClaudeAnalyzer(_ClaudeCaller, GeminiAnalyzer):
     def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
-        super().__init__(api_key, model, cache)
-        self._init_claude(effort, timeout)
+        super().__init__(api_key, model, cache, timeout)
+        self._init_claude(effort)
 
     def _extract(self, user_text: str) -> tuple[TripRequirements, int, int]:
         # 생각(thinking) 토큰도 max_tokens에 들어가므로 출력 크기보다 넉넉하게 잡는다.
@@ -124,9 +136,10 @@ class ClaudeAnalyzer(_ClaudeCaller, GeminiAnalyzer):
 
 
 class ClaudeRecommender(_ClaudeCaller, GeminiRecommender):
-    def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25) -> None:
-        super().__init__(api_key, model, cache)
-        self._init_claude(effort, timeout)
+    def __init__(self, api_key: str, model: str, cache: TTLCache, effort: str = 'low', timeout: float = 25,
+                 *, server_fallback: bool = True) -> None:
+        super().__init__(api_key, model, cache, timeout)
+        self._init_claude(effort, server_fallback)
 
     def _generate(self, user_text: str) -> tuple[Recommendation, int, int]:
         return self._call(RECOMMEND_INSTRUCTION, user_text, Recommendation, 16000)

@@ -235,4 +235,47 @@ class HttpAgentClientTest {
 
     noKeyServer.verify();
   }
+
+  @Test
+  void nextActions는_가능한_행동을_보내고_고른_순서를_읽는다() {
+    server
+        .expect(requestTo(BASE + "/api/v1/trips/next-actions"))
+        .andExpect(method(HttpMethod.POST))
+        .andExpect(header(HttpAgentClient.INTERNAL_KEY_HEADER, KEY))
+        .andExpect(jsonPath("$.prompt").value("8일부터 10일까지 오사카"))
+        .andExpect(jsonPath("$.accommodation_prompt").doesNotExist())
+        .andExpect(jsonPath("$.departure_date").value("2027-01-08"))
+        .andExpect(jsonPath("$.return_date").value("2027-01-10"))
+        .andExpect(jsonPath("$.options[0].action").value("ONE_NIGHT_LESS"))
+        .andExpect(jsonPath("$.options[0].departure_date").value("2027-01-08"))
+        .andExpect(jsonPath("$.options[0].return_date").value("2027-01-09"))
+        .andRespond(
+            withSuccess(
+                "{\"reason\":\"r\",\"actions\":[\"ONE_NIGHT_LESS\"],\"gemini_called\":true}",
+                MediaType.APPLICATION_JSON));
+
+    assertThat(client.nextActions(nextActionsRequest()).actions())
+        .containsExactly("ONE_NIGHT_LESS");
+    server.verify();
+  }
+
+  @Test
+  void nextActions_응답에_actions가_없으면_INVALID_PACKAGE다() {
+    server
+        .expect(requestTo(BASE + "/api/v1/trips/next-actions"))
+        .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+    assertThat(errorOf(() -> client.nextActions(nextActionsRequest())))
+        .isEqualTo(TripErrorCode.INVALID_PACKAGE);
+  }
+
+  private static AgentClientReqDTO.NextActions nextActionsRequest() {
+    return new AgentClientReqDTO.NextActions(
+        "8일부터 10일까지 오사카",
+        null,
+        null,
+        "2027-01-08",
+        "2027-01-10",
+        List.of(new AgentClientReqDTO.ActionOption("ONE_NIGHT_LESS", "2027-01-08", "2027-01-09")));
+  }
 }

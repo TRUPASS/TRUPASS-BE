@@ -10,7 +10,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,12 +63,7 @@ public class MandateQueryService {
     LocalDate today = LocalDate.ofInstant(now, SEOUL);
     return MandateResDTO.Certificate.of(
         MandateResDTO.Mandate.of(mandate, today, mandateUsage.usedThisMonth(userId, now)),
-        passkeyDeviceName(),
+        mandate.getPasskeyDeviceName(),
         mandate.getSignedPayload());
-  }
-
-  /** 서명에 쓴 패스키의 기기 이름. 패스키에 이름을 저장하지 않아 아직 null이다. 패스키에 이름이 생기면 채운다. */
-  private @Nullable String passkeyDeviceName() {
-    return null;
   }
 }

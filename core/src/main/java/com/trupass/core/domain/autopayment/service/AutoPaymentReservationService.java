@@ -72,6 +72,11 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
     return store.reserve(userId, searchId, versionNo, request.travelerIds()).getId();
   }
 
+  @Override
+  public boolean reserved(Long searchId, int versionNo) {
+    return store.find(searchId, versionNo).isPresent();
+  }
+
   /**
    * 여행자를 고르기 전에 알 수 있는 조건을 본다.
    *

@@ -1,5 +1,6 @@
 package com.trupass.core.domain.search.entity;
 
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import jakarta.persistence.Column;
@@ -21,8 +22,8 @@ import java.util.List;
 /**
  * 검색 버전 하나. 사용자가 적은 문장 3개, 진행 상태, 문장에서 확정한 조건, 결과 요약을 갖는다.
  *
- * <p>상태는 {@code IN_PROGRESS}에서 한 번만 {@code COMPLETED}·{@code FAILED}·{@code CANCELED}로 바뀐다. 끝난 버전은
- * 다시 바꾸지 않는다. 조건 칸은 문장 해석(PARSING)이 끝나야 채워진다.
+ * <p>상태는 {@code IN_PROGRESS}에서 {@code COMPLETED}·{@code FAILED}·{@code CANCELED}로 바뀐다. 끝난 버전은 다시
+ * 바꾸지 않는다. 되묻기를 켠 검색은 조건이 부족하면 {@code NEEDS_INPUT}에서 답을 기다린다. 조건 칸은 문장 해석(PARSING)이 끝나야 채워진다.
  */
 @Entity
 @Table(name = "search_versions")
@@ -112,6 +113,11 @@ public class SearchVersion {
   @Column(columnDefinition = "TEXT")
   private String summary;
 
+  /** AI 조합 추천의 결과. 끝나지 않았거나 이 칸이 생기기 전에 끝난 버전이면 null. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "ai_pick_status", length = 16)
+  private AiPickStatus aiPickStatus;
+
   /** 항공 검색이 찾은 offer 수(후보로 저장한 수가 아니다). */
   @Column(name = "flight_offer_count")
   private Integer flightOfferCount;
@@ -125,6 +131,25 @@ public class SearchVersion {
   /** 사용자에게 보여 줄 실패 이유. */
   @Column(name = "failure_reason", length = 500)
   private String failureReason;
+
+  /** 조건이 부족할 때 실패로 끝내지 않고 되물을지. */
+  @Column(name = "ask_back", nullable = false)
+  private boolean askBack;
+
+  /** 답을 기다리는 동안 보관하는, AI가 해석한 조건(JSON). */
+  @Column(name = "pending_requirements", columnDefinition = "TEXT")
+  private String pendingRequirements;
+
+  /** 사용자에게 보여 줄 질문(JSON 배열). */
+  @Column(name = "pending_questions", columnDefinition = "TEXT")
+  private String pendingQuestions;
+
+  /** 되묻기에 사용자가 답한 내용. 답하지 않았으면 null. */
+  @Column(name = "answer_text", length = 200)
+  private String answerText;
+
+  @Column(name = "asked_at")
+  private Instant askedAt;
 
   @Column(name = "started_at", nullable = false)
   private Instant startedAt;
@@ -145,6 +170,7 @@ public class SearchVersion {
       String flightSentence,
       String staySentence,
       String experienceSentence,
+      boolean askBack,
       Instant now) {
     this.searchId = searchId;
     this.userId = userId;
@@ -152,6 +178,7 @@ public class SearchVersion {
     this.flightSentence = flightSentence;
     this.staySentence = staySentence;
     this.experienceSentence = experienceSentence;
+    this.askBack = askBack;
     this.status = SearchStatus.IN_PROGRESS;
     this.progressStep = ProgressStep.PARSING;
     this.startedAt = now;
@@ -168,6 +195,7 @@ public class SearchVersion {
             base.flightSentence,
             base.staySentence,
             base.experienceSentence,
+            base.askBack,
             now);
     next.revisionRequest = revisionRequest;
     return next;
@@ -230,9 +258,18 @@ public class SearchVersion {
     this.changeSummary = changeSummary;
   }
 
-  public void complete(String summary, Instant priceCheckedAt, Instant now) {
-    this.status = SearchStatus.COMPLETED;
+  /**
+   * AI 조합 추천의 결과를 남긴다.
+   *
+   * @param summary 조합이 없으면 null.
+   */
+  public void recordAiPicks(AiPickStatus status, String summary) {
+    this.aiPickStatus = status;
     this.summary = summary;
+  }
+
+  public void complete(Instant priceCheckedAt, Instant now) {
+    this.status = SearchStatus.COMPLETED;
     this.priceCheckedAt = priceCheckedAt;
     this.completedAt = now;
   }
@@ -249,8 +286,51 @@ public class SearchVersion {
     this.completedAt = now;
   }
 
+  /** 조건이 부족해 멈추고 답을 기다린다. */
+  public void askBack(String requirements, String questions, Instant now) {
+    this.status = SearchStatus.NEEDS_INPUT;
+    this.pendingRequirements = requirements;
+    this.pendingQuestions = questions;
+    this.askedAt = now;
+  }
+
+  /**
+   * 답을 받아 멈춘 검색을 다시 진행한다.
+   *
+   * @param requirements 답을 합친 조건(JSON).
+   */
+  public void resume(String requirements, String answerText) {
+    this.status = SearchStatus.IN_PROGRESS;
+    this.pendingRequirements = requirements;
+    this.answerText = answerText;
+  }
+
   public boolean isInProgress() {
     return status == SearchStatus.IN_PROGRESS;
+  }
+
+  public boolean needsInput() {
+    return status == SearchStatus.NEEDS_INPUT;
+  }
+
+  public boolean isAskBack() {
+    return askBack;
+  }
+
+  public String getPendingRequirements() {
+    return pendingRequirements;
+  }
+
+  public String getPendingQuestions() {
+    return pendingQuestions;
+  }
+
+  public String getAnswerText() {
+    return answerText;
+  }
+
+  public Instant getAskedAt() {
+    return askedAt;
   }
 
   private static String joinNotices(List<String> notices) {
@@ -361,6 +441,10 @@ public class SearchVersion {
 
   public String getSummary() {
     return summary;
+  }
+
+  public AiPickStatus getAiPickStatus() {
+    return aiPickStatus;
   }
 
   public Integer getFlightOfferCount() {

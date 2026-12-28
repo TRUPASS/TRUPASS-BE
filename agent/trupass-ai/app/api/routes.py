@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import ValidationError
 from app.core.config import get_settings
 from app.domain.models import PromptUpdate, SavedPrompts, PlanResponse, RepriceRequest, MoneyBreakdown, TripInput, TripRequirements
+from app.domain.next_actions import NextActionsRequest, NextActionsResponse
 from app.domain.recommend import RecommendRequest, RecommendResponse
 from app.services.budget import BudgetCalculator
+from app.services.next_actions import InvalidNextActions
 from app.services.recommender import InvalidRecommendation
 
 router = APIRouter(prefix='/api/v1')
@@ -96,6 +98,19 @@ def recommend_trip(body: RecommendRequest, request: Request) -> RecommendRespons
         raise HTTPException(503, detail='조합 추천에 실패했습니다. 다시 시도해 주세요.') from None
     return RecommendResponse(**recommendation.model_dump(), gemini_called=called,
                              prompt_tokens=inputs, output_tokens=outputs)
+
+
+@router.post('/trips/next-actions', response_model=NextActionsResponse, response_model_exclude_none=True,
+             dependencies=[Depends(require_internal_key)], summary='예산 안 조합이 없을 때 바꿔도 되는 조건 고르기')
+def choose_next_actions(body: NextActionsRequest, request: Request) -> NextActionsResponse:
+    try:
+        chosen, called, inputs, outputs = request.app.state.next_action_chooser.choose(body)
+    except (InvalidNextActions, ValidationError):
+        raise HTTPException(502, detail='AI가 고를 수 없는 행동이나 올바르지 않은 형식을 돌려줬습니다.') from None
+    except (APIError, httpx.RequestError, RuntimeError, ValueError):
+        raise HTTPException(503, detail='바꿀 조건을 고르지 못했습니다. 다시 시도해 주세요.') from None
+    return NextActionsResponse(**chosen.model_dump(), gemini_called=called,
+                               prompt_tokens=inputs, output_tokens=outputs)
 
 
 @router.post('/trips/reprice', response_model=MoneyBreakdown, dependencies=[Depends(require_internal_key)])

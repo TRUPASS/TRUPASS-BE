@@ -1,6 +1,8 @@
 package com.trupass.core.domain.search.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
+import com.trupass.core.domain.search.entity.enums.AlternativeKind;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -133,6 +135,9 @@ public final class SearchResDTO {
    * @param failureCode FAILED일 때 에러 코드(예: {@code SEARCH422_1}).
    * @param failureReason FAILED일 때 사용자에게 보여 줄 한국어 문장.
    * @param departTimeFrom 출발 시간대 시작, {@code "HH:mm"}(예: {@code "06:00"}). 시간대를 말하지 않으면 null.
+   * @param questions NEEDS_INPUT일 때 답해야 할 질문. 다른 상태면 빈 배열.
+   * @param activities 지금까지 기록한 일. 오래된 것부터이고 마지막은 마지막으로 기록한 일이라, 이미 끝났을 수 있다. 지금 단계와 상태는 {@code
+   *     progressStep}과 {@code status}로 판단한다. 없으면 빈 배열.
    */
   public record Progress(
       Long searchId,
@@ -164,7 +169,34 @@ public final class SearchResDTO {
       String failureCode,
       String failureReason,
       Instant startedAt,
-      Instant completedAt) {}
+      Instant completedAt,
+      List<Question> questions,
+      List<Activity> activities) {}
+
+  /**
+   * 검색하는 동안 한 일 하나.
+   *
+   * @param text 화면에 그대로 보여 줄 문장.
+   */
+  public record Activity(
+      @Schema(example = "하루 일찍 떠나는 일정과 하루 늦게 떠나는 일정을 찾는 중입니다.") String text, Instant at) {}
+
+  /**
+   * 검색을 이어 가려고 묻는 질문.
+   *
+   * @param kind DESTINATION · DATES · TRAVELERS.
+   * @param text 화면에 그대로 보여 줄 문장.
+   */
+  public record Question(String kind, String text, List<QuestionChoice> choices) {}
+
+  /** 질문의 선택지. 질문 종류에 맞는 값만 있고 나머지는 null이다. */
+  public record QuestionChoice(
+      String label,
+      @Schema(description = "DESTINATION일 때 도시 코드", example = "OSA", nullable = true)
+          @Nullable String destinationCityCode,
+      @Schema(description = "DATES일 때 출발일", nullable = true) @Nullable LocalDate departureDate,
+      @Schema(description = "DATES일 때 돌아오는 날", nullable = true) @Nullable LocalDate returnDate,
+      @Schema(description = "TRAVELERS일 때 인원", nullable = true) @Nullable Integer travelers) {}
 
   /** {@code POST …/cancel}. */
   public record Canceled(Long searchId, int versionNo, String status) {}
@@ -385,6 +417,9 @@ public final class SearchResDTO {
    * @param notices 조건을 채웠거나 넓혔을 때 그 안내(예: 날짜를 앞뒤로 넓혀 찾음).
    * @param flights 추천 항공. 1순위부터 최대 3건.
    * @param moreFlights 더보기 항공. 4순위부터 최대 10건이고 요청 조건에 가까운 순서다. 태그가 없다. 후보가 모자라면 비어 있다.
+   * @param aiPicks "취향 반영" 탭의 AI 추천 조합. 검색이 끝나기 전이거나 실패 · 취소했으면 null.
+   * @param alternatives 예산 안 조합이 없을 때 날짜를 바꿔 찾은 대안. 싼 순서로 최대 2개. 찾을 필요가 없었거나 못 찾았으면 비어 있다.
+   * @param alternativesNotice 요청한 날짜의 조합과 대안 사이에 그대로 보여 줄 안내. 대안이 없으면 null.
    */
   public record Offers(
       Long searchId,
@@ -398,7 +433,97 @@ public final class SearchResDTO {
       String dataNotice,
       List<String> notices,
       List<OfferFlight> flights,
-      List<OfferFlight> moreFlights) {}
+      List<OfferFlight> moreFlights,
+      @Schema(nullable = true) @Nullable AiPicks aiPicks,
+      List<Alternative> alternatives,
+      @Schema(nullable = true) @Nullable String alternativesNotice) {}
+
+  /**
+   * 예산에 맞추려고 날짜를 바꿔 찾은 조합. 항상 예산 안이다. 기본 선택 조합은 바꾸지 않는다. 고르려면 {@code flight.flightOfferId}와 {@code
+   * stay.stayOfferId}로 {@code PUT …/combination}을 부른다.
+   *
+   * @param kind 바꾼 날짜. {@code DEPART_EARLIER}(하루 일찍 출발) · {@code DEPART_LATER}(하루 늦게 출발) · {@code
+   *     ONE_NIGHT_LESS}(1박 줄임).
+   * @param title 화면에 그대로 보여 줄 문구(예: "하루 늦게 떠나면 예산 안입니다.").
+   * @param flight 항공. {@code flights}와 {@code moreFlights}에는 없다.
+   * @param stay 숙소. 바꾼 날짜의 요금이다.
+   * @param totalAmount 항공 + 숙소 합계(원). 전체 인원 · 전체 숙박 기간 기준이다.
+   * @param budgetGap 예산 − 합계. 0 이상이다.
+   */
+  public record Alternative(
+      int rank,
+      AlternativeKind kind,
+      String title,
+      AlternativeFlight flight,
+      AiPickStay stay,
+      long totalAmount,
+      long budgetGap) {}
+
+  /** 대안의 항공. 칸의 뜻은 {@link OfferFlight}와 같고, 순위와 표식, 숙소 목록만 없다. */
+  public record AlternativeFlight(
+      Long flightOfferId,
+      String source,
+      String airlineCode,
+      String airlineName,
+      String cabinClass,
+      int passengerCount,
+      long priceAmount,
+      String baggage,
+      FlightLeg outbound,
+      FlightLeg inbound) {}
+
+  /**
+   * AI가 취향을 반영해 고른 조합. 기본 선택 조합과 자동 결제 대상은 바꾸지 않는다.
+   *
+   * @param status {@code READY}(조합 있음) · {@code FAILED}(만들지 못함) · {@code NO_TASTE}(숙소 조건 · 여행 목적 ·
+   *     관심사가 모두 없어 만들지 않음). 검색할 때 정한 값이라 나중에 관심사를 등록해도 바뀌지 않는다.
+   * @param summary AI가 쓴 한 줄 요약. 조합이 없으면 null.
+   * @param combinations 1순위부터 최대 3개. {@code READY}가 아니면 비어 있다.
+   */
+  public record AiPicks(
+      AiPickStatus status,
+      @Schema(nullable = true) @Nullable String summary,
+      List<AiPick> combinations) {}
+
+  /**
+   * AI 추천 조합 하나. 금액은 전체 인원 · 전체 숙박 기간(원)이다.
+   *
+   * @param title AI가 붙인 짧은 제목. 없으면 null.
+   * @param reason AI가 쓴 추천 이유. 없으면 null.
+   * @param flightOfferId 항공. 자세한 정보는 {@code flights}나 {@code moreFlights}에서 같은 id로 찾는다.
+   * @param stay 숙소. 항공의 {@code stays} · {@code moreStays}에 없는 곳일 수 있어 정보를 모두 담는다.
+   * @param budgetGap 예산 − 합계. 음수면 예산 초과. 예산이 없으면 null.
+   */
+  public record AiPick(
+      int rank,
+      @Schema(nullable = true) @Nullable String title,
+      @Schema(nullable = true) @Nullable String reason,
+      Long flightOfferId,
+      AiPickStay stay,
+      long totalAmount,
+      @Schema(nullable = true) @Nullable Long budgetGap) {}
+
+  /** AI 추천 조합의 숙소. 칸의 뜻은 {@link OfferStay}와 같고, 항공 안에서의 순위와 표식만 없다. */
+  public record AiPickStay(
+      Long stayOfferId,
+      String source,
+      String hotelId,
+      String hotelName,
+      Integer stars,
+      Double reviewScore,
+      Integer reviewCount,
+      String address,
+      @Schema(nullable = true, example = "35.6812") Double latitude,
+      @Schema(nullable = true, example = "139.7671") Double longitude,
+      String roomType,
+      boolean breakfastIncluded,
+      Boolean refundable,
+      String cancelPolicy,
+      LocalDate checkIn,
+      LocalDate checkOut,
+      int nights,
+      long priceAmount,
+      String imageUrl) {}
 
   /**
    * 결과 화면의 항공 한 줄. 금액은 전체 인원 왕복(원).

@@ -177,6 +177,7 @@ class MandateRevokeServiceTest {
                 "{\"type\":\"trupass.mandate.v1\"}",
                 "{\"id\":\"cred-1\"}",
                 11L,
+                null,
                 "file:///audit/mandates.jsonl#1",
                 "a".repeat(64),
                 Instant.parse("2026-11-10T05:07:00Z")));

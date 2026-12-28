@@ -5,9 +5,11 @@ import anthropic
 import httpx
 import pytest
 from fastapi import FastAPI
+from google.genai.errors import APIError
 
 from app.bootstrap import install_planner
 from app.core.cache import TTLCache
+from app.core.call_timeout import call_timeout, limit_call
 from app.core.config import get_settings
 from app.domain.models import TripInput, TripRequirements
 from app.domain.recommend import Recommendation, RecommendedOption, RecommendRequest
@@ -18,7 +20,9 @@ from app.services.recommender import GeminiRecommender, InvalidRecommendation
 from tests.test_recommend import PAYLOAD
 
 LLM_ENV = ('LLM_PROVIDERS', 'ANTHROPIC_API_KEYS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODELS', 'GEMINI_API_KEYS',
-           'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_MODELS', 'LLM_COOLDOWN_SECONDS')
+           'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_MODELS', 'LLM_COOLDOWN_SECONDS',
+           'LLM_TIMEOUT_SECONDS', 'LLM_ATTEMPT_TIMEOUT_SECONDS', 'PLACE_LLM_TIMEOUT_SECONDS',
+           'PLACE_LLM_ATTEMPT_TIMEOUT_SECONDS')
 RESULT = (TripRequirements(destination='오사카'), True, 10, 5)
 
 
@@ -114,6 +118,100 @@ def test_unexpected_errors_are_not_swallowed():
     second[1].analyze.assert_not_called()
 
 
+def slow(clock, seen, seconds, result=None):
+    """받은 제한 시간을 기록하고, seconds가 제한을 넘으면 제한까지만 기다린 뒤 타임아웃을 낸다."""
+    def call(request):
+        limit = call_timeout(default=-1)
+        seen.append(limit)
+        clock.now += min(seconds, limit)
+        if seconds >= limit:
+            raise httpx.ReadTimeout('slow')
+        if isinstance(result, Exception):
+            raise result
+        return result
+    return call
+
+
+def budget_chain(clock, *calls):
+    entries = [entry(f'llm#{index}', call) for index, call in enumerate(calls)]
+    return FallbackAnalyzer(entries, cooldown_seconds=60, clock=clock, total_seconds=25, attempt_seconds=15)
+
+
+def test_slow_first_llm_leaves_time_for_the_next():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), slow(clock, seen, 5, 'ok'))
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 10]
+    # 체인을 벗어나면 제한이 남지 않는다.
+    assert call_timeout(default=25) == 25
+
+
+def test_last_llm_gets_all_remaining_time_after_a_fast_failure():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 1, RuntimeError('credit')), slow(clock, seen, 20, 'ok'))
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 24]
+
+
+def test_stops_when_time_budget_is_used_up():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, *[slow(clock, seen, 99) for _ in range(4)])
+    with pytest.raises(httpx.ReadTimeout):
+        chain.analyze(Mock())
+    assert seen == [15, 10]
+    assert clock.now == 1025
+
+
+def test_llm_cut_short_by_the_budget_is_not_cooled_down():
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), slow(clock, seen, 12, 'ok'))
+    with pytest.raises(httpx.ReadTimeout):
+        chain.analyze(Mock())
+    # 첫 항목만 쉰다. 10초밖에 못 받은 둘째 항목은 다음 요청에서 전체 시간을 받는다.
+    assert chain.analyze(Mock()) == 'ok'
+    assert seen == [15, 10, 25]
+
+
+def late_failure(clock, seen, seconds, error):
+    """제한 시간이 거의 다 됐을 때 error로 실패한다."""
+    def call(request):
+        seen.append(call_timeout(default=-1))
+        clock.now += seconds
+        raise error
+    return call
+
+
+def claude_error(error):
+    """Claude 구현이 SDK 오류를 바꿔서 올리는 실제 예외."""
+    analyzer = ClaudeAnalyzer('fake-key', 'claude-opus-5-5', TTLCache(600, 8))
+    analyzer._claude, _ = fake_client(error)
+    with pytest.raises(RuntimeError) as caught:
+        analyzer.analyze(TripInput(prompt='도쿄'))
+    return caught.value
+
+
+CLAUDE_REQUEST = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
+
+
+@pytest.mark.parametrize(('make_error', 'cooled_down'), [
+    # 공급자가 준 오류는 제한 시간이 거의 다 됐을 때 와도 쉬게 한다.
+    (lambda: APIError(503, {'error': {'message': 'overloaded', 'status': 'UNAVAILABLE'}}), True),
+    (lambda: httpx.ConnectError('down'), True),
+    (lambda: claude_error(anthropic.APIConnectionError(request=CLAUDE_REQUEST)), True),
+    # 짧게 준 시간이 끝나서 끊긴 경우만 쉬게 하지 않는다.
+    (lambda: httpx.ReadTimeout('slow'), False),
+    (lambda: APIError(504, {'error': {'message': 'deadline', 'status': 'DEADLINE_EXCEEDED'}}), False),
+    (lambda: claude_error(anthropic.APITimeoutError(request=CLAUDE_REQUEST)), False),
+])
+def test_only_a_timeout_in_a_shortened_attempt_skips_the_cooldown(make_error, cooled_down):
+    clock, seen = Clock(), []
+    chain = budget_chain(clock, slow(clock, seen, 99), late_failure(clock, seen, 9.5, make_error()))
+    with pytest.raises(Exception):
+        chain.analyze(Mock())
+    assert seen == [15, 10]
+    assert ('llm#1' in chain._blocked_until) is cooled_down
+
+
 def test_bootstrap_builds_claude_first_then_gemini(env):
     env.setenv('LLM_PROVIDERS', 'anthropic,gemini')
     env.setenv('ANTHROPIC_API_KEYS', 'key-a, key-b')
@@ -130,6 +228,9 @@ def test_bootstrap_builds_claude_first_then_gemini(env):
     ]
     # 이름에는 키 번호만 들어간다.
     assert not any('key-' in label or 'gem-key' in label for label in app.state.analyzer.labels)
+    for chain, limits in ((app.state.analyzer, (25, 15)), (app.state.recommender, (25, 15)),
+                          (app.state.place_selector, (17, 10))):
+        assert (chain._total, chain._attempt) == limits
     kinds = [type(target) for _, target in app.state.recommender._entries]
     assert kinds == [ClaudeRecommender] * 4 + [GeminiRecommender]
 
@@ -203,6 +304,14 @@ def test_haiku_has_no_server_fallback():
     assert 'betas' not in parse.call_args.kwargs
 
 
+def test_server_fallback_can_be_turned_off():
+    recommender = ClaudeRecommender('fake-key', 'claude-opus-5-5', TTLCache(600, 8), server_fallback=False)
+    recommender._claude, parse = fake_client(claude_response(Recommendation(summary='요약', options=[])))
+    recommender._generate('{}')
+    assert 'fallbacks' not in parse.call_args.kwargs
+    assert 'betas' not in parse.call_args.kwargs
+
+
 def test_claude_recommender_runs_the_same_validation():
     recommender = ClaudeRecommender('fake-key', 'claude-opus-5-5', TTLCache(600, 8))
     recommendation = Recommendation(summary='요약', options=[
@@ -238,10 +347,20 @@ def test_claude_client_does_not_retry_by_itself():
     assert client.max_retries == 0
 
 
+def test_claude_uses_the_time_given_by_the_chain():
+    analyzer = ClaudeAnalyzer('fake-key', 'claude-opus-5-5', TTLCache(600, 8), timeout=25)
+    analyzer._claude, parse = fake_client(claude_response(TripRequirements()), claude_response(TripRequirements()))
+    analyzer.analyze(TripInput(prompt='도쿄'))
+    with limit_call(10):
+        analyzer.analyze(TripInput(prompt='오사카'))
+    assert [call.kwargs['timeout'] for call in parse.call_args_list] == [25, 10]
+
+
 def test_empty_env_values_use_defaults(env):
     # 루트 .env.example처럼 `KEY=`로 비워 둔 값이 compose로 넘어와도 기본값을 쓴다.
     for name in ('LLM_PROVIDERS', 'ANTHROPIC_MODELS', 'ANTHROPIC_EFFORT', 'GEMINI_MODEL', 'GEMINI_API_KEY',
-                 'LLM_TIMEOUT_SECONDS', 'LLM_COOLDOWN_SECONDS'):
+                 'LLM_TIMEOUT_SECONDS', 'LLM_ATTEMPT_TIMEOUT_SECONDS', 'PLACE_LLM_TIMEOUT_SECONDS',
+                 'PLACE_LLM_ATTEMPT_TIMEOUT_SECONDS', 'LLM_COOLDOWN_SECONDS'):
         env.setenv(name, '')
     env.setenv('GOOGLE_API_KEY', 'gem-key')
     settings = get_settings()
@@ -250,4 +369,5 @@ def test_empty_env_values_use_defaults(env):
     assert settings.anthropic_effort == 'low'
     assert settings.models_for('gemini') == ['gemini-2.5-flash-lite']
     assert settings.keys_for('gemini') == ['gem-key']
-    assert settings.llm_timeout_seconds == 25
+    assert (settings.llm_timeout_seconds, settings.llm_attempt_timeout_seconds) == (25, 15)
+    assert (settings.place_llm_timeout_seconds, settings.place_llm_attempt_timeout_seconds) == (17, 10)

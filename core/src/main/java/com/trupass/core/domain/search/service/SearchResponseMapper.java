@@ -7,10 +7,12 @@ import com.trupass.core.domain.search.client.liteapi.LiteApiStaySearchClient;
 import com.trupass.core.domain.search.client.myrealtrip.MyRealTripFlightSearchClient;
 import com.trupass.core.domain.search.client.serpapi.SerpApiStaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.SearchAlternative;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchCondition;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
+import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.global.common.Money;
@@ -52,6 +54,21 @@ final class SearchResponseMapper {
   static final String FX_NOTICE = "외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.";
 
   private SearchResponseMapper() {}
+
+  static SearchResDTO.Question question(SearchQuestion question) {
+    return new SearchResDTO.Question(
+        question.kind().name(),
+        question.text(),
+        question.choices().stream()
+            .map(c ->
+                new SearchResDTO.QuestionChoice(
+                    c.label(),
+                    c.destinationCityCode(),
+                    c.departureDate(),
+                    c.returnDate(),
+                    c.travelers()))
+            .toList());
+  }
 
   static SearchResDTO.Condition condition(SearchCondition condition) {
     return new SearchResDTO.Condition(
@@ -191,6 +208,69 @@ final class SearchResponseMapper {
         List.of());
   }
 
+  /** AI 추천 조합 하나. 합계는 저장할 때 core가 계산한 값이다. */
+  static SearchResDTO.AiPick aiPick(
+      SearchVersion version, SearchOption option, SearchStayOffer stay) {
+    return new SearchResDTO.AiPick(
+        option.getRank(),
+        option.getTitle(),
+        option.getReason(),
+        option.getFlightOfferId(),
+        pickStay(stay),
+        option.getTotalKrw(),
+        budgetGap(version.getBudgetAmount(), option.getTotalKrw()));
+  }
+
+  private static SearchResDTO.AiPickStay pickStay(SearchStayOffer stay) {
+    return new SearchResDTO.AiPickStay(
+        stay.getId(),
+        sourceName(stay.getSource()),
+        stay.getHotelId(),
+        stay.getHotelName(),
+        stay.getStars(),
+        stay.getReviewScore() == null ? null : stay.getReviewScore().doubleValue(),
+        stay.getReviewCount(),
+        stay.getAddress(),
+        stay.getLatitude(),
+        stay.getLongitude(),
+        stay.getRoomType(),
+        breakfastIncluded(stay),
+        stay.getRefundable(),
+        cancelPolicy(stay.getRefundable(), stay.getFreeCancelUntil()),
+        stay.getCheckinDate(),
+        stay.getCheckoutDate(),
+        stay.getNights(),
+        stay.getPriceKrw(),
+        stay.getPhotoUrl());
+  }
+
+  /** 예산에 맞춰 날짜를 바꾼 대안 하나. 합계는 저장할 때 core가 계산한 값이다. */
+  static SearchResDTO.Alternative alternative(
+      SearchVersion version,
+      SearchAlternative alternative,
+      SearchFlightOffer flight,
+      SearchStayOffer stay) {
+    SearchFlightOffer.Leg inbound = flight.getInbound();
+    return new SearchResDTO.Alternative(
+        alternative.getRank(),
+        alternative.getKind(),
+        alternative.getKind().getTitle(),
+        new SearchResDTO.AlternativeFlight(
+            flight.getId(),
+            sourceName(flight.getSource()),
+            flight.getAirlineCode(),
+            flight.getAirlineName(),
+            flight.getCabinClass(),
+            flight.getPassengerCount(),
+            flight.getPriceKrw(),
+            baggage(flight.getCheckedBags()),
+            leg(flight.getOutbound()),
+            inbound == null ? null : leg(inbound)),
+        pickStay(stay),
+        alternative.getTotalKrw(),
+        Math.subtractExact(version.getBudgetAmount(), alternative.getTotalKrw()));
+  }
+
   /**
    * 결과 화면의 데이터 안내. 결과에 실제로 들어간 요금 출처만 말한다.
    *
@@ -202,24 +282,43 @@ final class SearchResponseMapper {
    * </ul>
    *
    * @param flights 화면에 보여 주는 항공 전부(더보기 포함). 항공마다 붙은 숙소의 출처도 본다.
+   * @param aiStays AI 추천 조합의 숙소. 순위에 없는 취향 숙소의 출처도 빠지지 않게 본다.
    */
-  static String dataNotice(List<SearchResDTO.OfferFlight> flights) {
-    return dataNotice(
+  static String dataNotice(
+      List<SearchResDTO.OfferFlight> flights, List<SearchResDTO.AiPickStay> aiStays) {
+    return dataNotice(sources(flights, aiStays));
+  }
+
+  private static Stream<String> sources(
+      List<SearchResDTO.OfferFlight> flights, List<SearchResDTO.AiPickStay> aiStays) {
+    return Stream.concat(
         flights.stream()
             .flatMap(flight ->
                 Stream.concat(
                     Stream.of(flight.source()),
                     Stream.concat(flight.stays().stream(), flight.moreStays().stream())
-                        .map(SearchResDTO.OfferStay::source))));
+                        .map(SearchResDTO.OfferStay::source))),
+        aiStays.stream().map(SearchResDTO.AiPickStay::source));
   }
 
   /**
-   * {@link #dataNotice(List)}에 더해, 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를 덧붙인다.
+   * {@link #dataNotice(List, List)}에 더해, 대안에 들어간 출처도 말하고 외화 요금을 원화로 바꾼 값이 있으면 {@link #FX_NOTICE}를
+   * 덧붙인다.
    *
    * @param converted 화면에 보여 주는 항공·숙소 중 원화가 아닌 요금이 하나라도 있으면 true.
    */
-  static String dataNotice(List<SearchResDTO.OfferFlight> flights, boolean converted) {
-    return converted ? dataNotice(flights) + " " + FX_NOTICE : dataNotice(flights);
+  static String dataNotice(
+      List<SearchResDTO.OfferFlight> flights,
+      List<SearchResDTO.AiPickStay> aiStays,
+      List<SearchResDTO.Alternative> alternatives,
+      boolean converted) {
+    String notice =
+        dataNotice(
+            Stream.concat(
+                sources(flights, aiStays),
+                alternatives.stream()
+                    .flatMap(a -> Stream.of(a.flight().source(), a.stay().source()))));
+    return converted ? notice + " " + FX_NOTICE : notice;
   }
 
   /**
@@ -339,11 +438,14 @@ final class SearchResponseMapper {
   }
 
   static boolean breakfastIncluded(SearchStayOffer stay) {
-    String boardType = stay.getBoardType();
+    return breakfastIncluded(stay.getBoardType(), stay.getBoardName());
+  }
+
+  /** 식사 코드로 먼저 보고, 모르는 코드면 식사 이름으로 본다. */
+  static boolean breakfastIncluded(String boardType, String boardName) {
     if (boardType != null && BREAKFAST_BOARDS.contains(boardType.toUpperCase(Locale.ROOT))) {
       return true;
     }
-    String boardName = stay.getBoardName();
     if (boardName == null) {
       return false;
     }

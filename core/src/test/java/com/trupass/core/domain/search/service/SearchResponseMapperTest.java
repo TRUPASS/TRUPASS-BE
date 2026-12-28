@@ -82,9 +82,9 @@ class SearchResponseMapperTest {
         List.of(
             offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of(offerStay("LiteAPI"))));
 
-    assertThat(SearchResponseMapper.dataNotice(flights))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of()))
         .isEqualTo(TripRecommendationService.DATA_NOTICE);
-    assertThat(SearchResponseMapper.dataNotice(List.of()))
+    assertThat(SearchResponseMapper.dataNotice(List.of(), List.of()))
         .isEqualTo(TripRecommendationService.DATA_NOTICE);
   }
 
@@ -92,10 +92,10 @@ class SearchResponseMapperTest {
   void 외화를_원화로_바꾼_요금이_있으면_환율_문장을_덧붙인다() {
     var flights = List.of(offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(flights, true))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), List.of(), true))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " 외화 요금은 환율을 적용해 원화로 바꾼 참고 금액입니다.")
         .endsWith(SearchResponseMapper.FX_NOTICE);
-    assertThat(SearchResponseMapper.dataNotice(flights, false))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of(), List.of(), false))
         .isEqualTo(TripRecommendationService.DATA_NOTICE);
   }
 
@@ -108,8 +108,20 @@ class SearchResponseMapperTest {
             offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()),
             offerFlight("Kiwi.com", List.of(), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(flights))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of()))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " Kiwi.com·마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
+  }
+
+  @Test
+  void AI_추천에만_있는_숙소의_출처도_안내한다() {
+    var flights = List.of(offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()));
+    var aiStay =
+        new SearchResDTO.AiPickStay(
+            1L, "마이리얼트립", "h1", "숲 온천 료칸", null, null, null, null, null, null, null, false, null,
+            null, null, null, 2, 500_000, null);
+
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of(aiStay)))
+        .isEqualTo(TripRecommendationService.DATA_NOTICE + " 마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
   }
 
   @Test
@@ -119,7 +131,7 @@ class SearchResponseMapperTest {
             offerFlight("Duffel", List.of(offerStay("LiteAPI")), List.of()),
             offerFlight("Ignav", List.of(offerStay("LiteAPI")), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(flights))
+    assertThat(SearchResponseMapper.dataNotice(flights, List.of()))
         .isEqualTo(TripRecommendationService.DATA_NOTICE + " Ignav 요금은 조회 시점의 참고 가격입니다.");
   }
 
@@ -138,10 +150,10 @@ class SearchResponseMapperTest {
     var serpOnlyStays =
         List.of(offerFlight("Duffel", List.of(offerStay("Google Hotels(SerpApi)")), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(mixed))
+    assertThat(SearchResponseMapper.dataNotice(mixed, List.of()))
         .isEqualTo(
             TripRecommendationService.DATA_NOTICE + " Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
-    assertThat(SearchResponseMapper.dataNotice(serpOnlyStays))
+    assertThat(SearchResponseMapper.dataNotice(serpOnlyStays, List.of()))
         .isEqualTo(
             "항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다. Google Hotels(SerpApi) 요금은 조회 시점의 참고 가격입니다.");
   }
@@ -157,11 +169,11 @@ class SearchResponseMapperTest {
     // 항공 · 숙소 모두 마이리얼트립 요금
     var myRealTripOnly = List.of(offerFlight("마이리얼트립", List.of(offerStay("마이리얼트립")), List.of()));
 
-    assertThat(SearchResponseMapper.dataNotice(kiwiFlights))
+    assertThat(SearchResponseMapper.dataNotice(kiwiFlights, List.of()))
         .isEqualTo("숙소는 LiteAPI 샌드박스 데이터라 가격이 실제 판매가가 아닙니다. Kiwi.com 요금은 조회 시점의 참고 가격입니다.");
-    assertThat(SearchResponseMapper.dataNotice(myRealTripStays))
+    assertThat(SearchResponseMapper.dataNotice(myRealTripStays, List.of()))
         .isEqualTo("항공은 Duffel 테스트 모드 데이터라 가격이 실제 판매가가 아닙니다. 마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
-    assertThat(SearchResponseMapper.dataNotice(myRealTripOnly))
+    assertThat(SearchResponseMapper.dataNotice(myRealTripOnly, List.of()))
         .isEqualTo("마이리얼트립 요금은 조회 시점의 참고 가격입니다.");
   }
 

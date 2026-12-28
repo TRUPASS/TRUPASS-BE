@@ -2,15 +2,20 @@ package com.trupass.core.domain.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -31,24 +36,31 @@ import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.client.dto.SearchClientReqDTO;
 import com.trupass.core.domain.search.client.dto.SearchClientResDTO;
 import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchActivityRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.SearchQueryService;
 import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
+import com.trupass.core.domain.search.service.UnansweredSearchExpirer;
 import com.trupass.core.domain.trip.client.AgentClient;
 import com.trupass.core.domain.trip.client.dto.AgentClientReqDTO;
 import com.trupass.core.domain.trip.client.dto.AgentClientResDTO;
+import com.trupass.core.domain.trip.exception.TripErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -110,8 +122,10 @@ class SearchFlowTest {
 
   @Autowired MockMvc mockMvc;
   @Autowired StaleSearchCleaner staleSearchCleaner;
+  @Autowired UnansweredSearchExpirer unansweredSearchExpirer;
   @Autowired SearchQueryService searchQueryService;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
+  @Autowired SearchActivityRepository activityRepository;
   @Autowired JdbcTemplate jdbc;
 
   @MockitoBean GoogleAuthClient googleAuthClient;
@@ -201,6 +215,9 @@ class SearchFlowTest {
     assertThat(progress.read("$.result.providerNames", List.class).isEmpty()).isTrue();
     assertThat(progress.read("$.result.failureCode", String.class)).isNull();
     assertThat(progress.read("$.result.experienceSentence", String.class)).isEmpty();
+    // 넓힌 날짜에서 항공을 찾지 못했어도 찾아 본 범위를 알린다
+    assertThat(progress.<List<String>>read("$.result.activities[*].text"))
+        .contains("요청한 날짜의 항공편이 적어 앞뒤 3일까지 넓혀 찾았습니다.");
 
     version(token, searchId)
         .andExpect(status().isOk())
@@ -349,6 +366,107 @@ class SearchFlowTest {
   }
 
   @Test
+  void AI가_고른_취향_숙소는_저장하고_조합으로_고를_수_있지만_화면_순위에는_넣지_않는다() throws Exception {
+    // 온천 료칸은 평점도 가격도 뒤라서 추천 · 더보기 10곳에 들지 못한다. 관심사가 휴양이라 취향 후보로만 넘어간다.
+    List<SearchClientResDTO.StayOffer> stays = new ArrayList<>();
+    for (int i = 1; i <= 40; i++) {
+      stays.add(stay("lp" + i, 200_000 + 1_000L * i, "RO", "Room Only"));
+    }
+    stays.add(renamed(stay("ryokan", 500_000, "HB", "Half Board"), "숲 온천 료칸"));
+    willReturn(stays).given(staySearchClient).search(any());
+    willAnswer(
+            invocation -> {
+              AgentClientReqDTO.Recommend request = invocation.getArgument(0);
+              return new AgentClientResDTO.Recommend(
+                  "쉬기 좋은 조합입니다.",
+                  List.of(
+                      new AgentClientResDTO.Option(
+                          request.flights().getFirst().key(),
+                          request.stays().getLast().key(),
+                          "온천형",
+                          "온천에서 쉬기 좋습니다.")),
+                  true,
+                  100,
+                  20);
+            })
+        .given(agentClient)
+        .recommend(any());
+    String token = accessToken("sub-search-taste");
+    mockMvc
+        .perform(
+            put("/users/me/profile")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"nickname":"온천여행자","birthYear":1994,"interests":["RELAXATION"],
+                     "agreements":{"termsOfService":true,"privacyCollection":true}}
+                    """))
+        .andExpect(status().isOk());
+
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    ArgumentCaptor<AgentClientReqDTO.Recommend> sent =
+        ArgumentCaptor.forClass(AgentClientReqDTO.Recommend.class);
+    verify(agentClient, atLeastOnce()).recommend(sent.capture());
+    assertThat(sent.getValue().stays()).hasSize(11);
+    assertThat(sent.getValue().stays().getLast().name()).isEqualTo("숲 온천 료칸");
+
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    DocumentContext result = JsonPath.parse(offers);
+    List<String> rankedHotels = result.read("$.result.flights..hotelId");
+    assertThat(rankedHotels).contains("lp1").doesNotContain("ryokan");
+    assertThat(result.read("$.result.aiPicks.combinations[0].stay.hotelName", String.class))
+        .isEqualTo("숲 온천 료칸");
+    long flightId = id(offers, "$.result.flights[0].flightOfferId");
+    combination(token, searchId)
+        .andExpect(
+            jsonPath("$.result.stay.stayOfferId")
+                .value(id(offers, "$.result.flights[0].stays[0].stayOfferId")));
+
+    long ryokanId = id(offers, "$.result.aiPicks.combinations[0].stay.stayOfferId");
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":" + flightId + ",\"stayOfferId\":" + ryokanId + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.stayAmount").value(500_000))
+        .andExpect(
+            jsonPath("$.result.totalAmount")
+                .value(id(offers, "$.result.aiPicks.combinations[0].totalAmount")));
+  }
+
+  private static SearchClientResDTO.StayOffer renamed(
+      SearchClientResDTO.StayOffer offer, String name) {
+    return new SearchClientResDTO.StayOffer(
+        offer.source(),
+        offer.hotelId(),
+        offer.offerId(),
+        name,
+        offer.stars(),
+        offer.reviewScore(),
+        offer.reviewCount(),
+        offer.address(),
+        offer.latitude(),
+        offer.longitude(),
+        offer.roomName(),
+        offer.boardType(),
+        offer.boardName(),
+        offer.refundable(),
+        offer.taxesIncluded(),
+        offer.price(),
+        offer.photoUrl(),
+        null);
+  }
+
+  @Test
   void 결과_화면은_항공_순위마다_그_일정의_숙소_순위를_주고_기본_선택은_1순위끼리다() throws Exception {
     // 요청일 항공 2개로는 3순위를 못 채워 하루 뒤 JL도 찾는다(가장 싸지만 날짜가 달라 3순위)
     List<SearchClientResDTO.FlightOffer> flights =
@@ -380,6 +498,7 @@ class SearchFlowTest {
     String results =
         offers(token, searchId)
             .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.notices").value(not(hasItem(containsString("AI 추천")))))
             .andExpect(jsonPath("$.result.status").value("COMPLETED"))
             .andExpect(jsonPath("$.result.adultCount").value(2))
             .andExpect(jsonPath("$.result.budgetAmount").value(BUDGET))
@@ -770,6 +889,9 @@ class SearchFlowTest {
     Thread.sleep(300);
     progress(token, searchId)
         .andExpect(jsonPath("$.result.status").value("CANCELED"))
+        // 취소한 뒤에는 과정을 더 적지 않는다
+        .andExpect(
+            jsonPath("$.result.activities[?(@.text != '문장에서 여행 조건을 찾는 중입니다.')]").value(empty()))
         .andExpect(jsonPath("$.result.flightOfferCount").isEmpty());
     combination(token, searchId)
         .andExpect(status().isNotFound())
@@ -807,6 +929,343 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.status").value("FAILED"))
         .andExpect(jsonPath("$.result.flights").value(empty()));
     combination(token, searchId).andExpect(jsonPath("$.code").value("COMBINATION404_1"));
+  }
+
+  @Test
+  void AI_조합_추천이_실패해도_기본_추천으로_검색을_끝내고_안내한다() throws Exception {
+    willThrow(new GeneralException(TripErrorCode.AGENT_TIMEOUT))
+        .given(agentClient)
+        .recommend(any());
+    String token = accessToken("sub-search-no-ai-pick");
+    holdPlan();
+    long searchId = startedId(token);
+    long autoPaymentId = autoPayment(searchId);
+    planGate.countDown();
+
+    assertCompletedWithoutAiPick(token, searchId);
+    // 자동 결제에도 실패가 아니라 완료로 알린다(이 서버는 기능을 꺼 두어 견적 없이 끝난다).
+    assertThat(awaitAutoPayment(autoPaymentId)).isEqualTo("SKIPPED FEATURE_OFF true");
+  }
+
+  @Test
+  void AI가_후보에_없는_조합만_고르거나_예상_못한_오류가_나도_검색을_끝낸다() throws Exception {
+    String token = accessToken("sub-search-bad-ai-pick");
+    willReturn(
+            new AgentClientResDTO.Recommend(
+                "없는 조합입니다.",
+                List.of(new AgentClientResDTO.Option("F99", "S99", "없는 조합", "-")),
+                true,
+                100,
+                20))
+        .given(agentClient)
+        .recommend(any());
+    assertCompletedWithoutAiPick(token, startedId(token));
+
+    willThrow(new IllegalStateException("bug")).given(agentClient).recommend(any());
+    assertCompletedWithoutAiPick(token, startedId(token));
+  }
+
+  @Test
+  void AI_추천_조합은_이유와_합계를_주고_끝나기_전에는_없다() throws Exception {
+    // 숙소를 비싸게 해서 예산 100만 원을 넘긴다
+    willReturn(List.of(stay("lp1", 700_000, "BI", "Breakfast Included")))
+        .given(staySearchClient)
+        .search(any());
+    String token = accessToken("sub-search-ai-picks");
+    holdPlan();
+    long searchId = startedId(token);
+    offers(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.aiPicks").value(nullValue()));
+    planGate.countDown();
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    String offers =
+        offers(token, searchId)
+            .andExpect(jsonPath("$.result.aiPicks.status").value("READY"))
+            .andExpect(jsonPath("$.result.aiPicks.summary").value("오사카 2박 조합입니다."))
+            .andExpect(jsonPath("$.result.aiPicks.combinations.length()").value(1))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].rank").value(1))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].title").value("가성비 조합"))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].reason").value("가장 싼 항공과 숙소입니다."))
+            .andExpect(
+                jsonPath("$.result.aiPicks.combinations[0].stay.breakfastIncluded").value(true))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].totalAmount").value(1_080_000))
+            .andExpect(jsonPath("$.result.aiPicks.combinations[0].budgetGap").value(-80_000))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    assertThat(id(offers, "$.result.aiPicks.combinations[0].flightOfferId"))
+        .isEqualTo(id(offers, "$.result.flights[0].flightOfferId"));
+
+    // 상태 칸이 생기기 전에 끝난 버전은 저장된 조합으로 상태를 정한다
+    jdbc.update("UPDATE search_versions SET ai_pick_status = NULL WHERE search_id = ?", searchId);
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("READY"));
+    jdbc.update(
+        "DELETE FROM search_options WHERE search_version_id IN"
+            + " (SELECT id FROM search_versions WHERE search_id = ?)",
+        searchId);
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("FAILED"));
+  }
+
+  @Test
+  void 취향_정보가_없으면_AI를_부르지_않고_나중에_관심사를_등록해도_상태가_그대로다() throws Exception {
+    given(agentClient.plan(any())).willReturn(plan(null, null, null, List.of()));
+    String token = accessToken("sub-search-no-taste");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    verify(agentClient, never()).recommend(any());
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(2))
+        .andExpect(jsonPath("$.result.notices").value(not(hasItem(containsString("AI 추천")))))
+        .andExpect(jsonPath("$.result.aiPicks.status").value("NO_TASTE"))
+        .andExpect(jsonPath("$.result.aiPicks.combinations").value(empty()));
+    combination(token, searchId).andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            put("/users/me/profile")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"nickname":"나중여행자","birthYear":1994,"interests":["RELAXATION"],
+                     "agreements":{"termsOfService":true,"privacyCollection":true}}
+                    """))
+        .andExpect(status().isOk());
+    offers(token, searchId).andExpect(jsonPath("$.result.aiPicks.status").value("NO_TASTE"));
+  }
+
+  /** 요청한 날은 예산(100만 원)을 넘고, 하루 뒤에 떠나면 40만 원짜리 항공이 있다. 요청한 날 항공이 셋이라 날짜를 넓혀 찾지는 않는다. */
+  private void overBudgetUntilNextDay() {
+    List<SearchClientResDTO.FlightOffer> flights =
+        List.of(
+            flight("NH", "NH862", 920_000),
+            flight("KE", "KE703", 900_000),
+            flight("OZ", "OZ112", 910_000),
+            flight("LJ", "LJ201", 400_000, 31));
+    willAnswer(
+            invocation -> {
+              SearchClientReqDTO.Flight request = invocation.getArgument(0);
+              return flights.stream()
+                  .filter(offer ->
+                      offer
+                          .slices()
+                          .getFirst()
+                          .departingAt()
+                          .toLocalDate()
+                          .equals(request.departureDate()))
+                  .toList();
+            })
+        .given(flightSearchClient)
+        .search(any());
+  }
+
+  @Test
+  void 예산을_넘으면_하루_옮긴_대안을_주고_고르면_조합이_바뀐다() throws Exception {
+    overBudgetUntilNextDay();
+    given(agentClient.nextActions(any()))
+        .willThrow(new GeneralException(TripErrorCode.AGENT_UNAVAILABLE));
+    String token = accessToken("sub-search-alternative");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(31);
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            // 대안은 순위 목록에 섞이지 않는다
+            .andExpect(jsonPath("$.result.flights.length()").value(3))
+            .andExpect(jsonPath("$.result.moreFlights").value(empty()))
+            .andExpect(jsonPath("$.result.alternatives.length()").value(1))
+            .andExpect(jsonPath("$.result.alternativesNotice").value(containsString("날짜를 조정하면")))
+            // 모두 예산을 넘으면 가장 싼 숙소가 1순위다
+            .andExpect(jsonPath("$.result.flights[0].stays[0].hotelId").value("lp2"))
+            .andExpect(jsonPath("$.result.alternatives[0].rank").value(1))
+            .andExpect(jsonPath("$.result.alternatives[0].kind").value("DEPART_LATER"))
+            .andExpect(jsonPath("$.result.alternatives[0].title").value("하루 늦게 떠나면 예산 안입니다."))
+            .andExpect(
+                jsonPath("$.result.alternatives[0].flight.outbound.flightNo").value("LJ 201"))
+            .andExpect(jsonPath("$.result.alternatives[0].flight.priceAmount").value(400_000))
+            .andExpect(
+                jsonPath("$.result.alternatives[0].stay.checkIn").value(departure.toString()))
+            .andExpect(jsonPath("$.result.alternatives[0].stay.nights").value(2))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    long total = id(offers, "$.result.alternatives[0].totalAmount");
+    assertThat(total)
+        .isEqualTo(400_000 + id(offers, "$.result.alternatives[0].stay.priceAmount"))
+        .isLessThanOrEqualTo(BUDGET);
+    assertThat(id(offers, "$.result.alternatives[0].budgetGap")).isEqualTo(BUDGET - total);
+
+    // 고르기 전에는 요청한 날짜의 1순위가 기본 조합이다
+    combination(token, searchId)
+        .andExpect(
+            jsonPath("$.result.flight.flightOfferId")
+                .value(id(offers, "$.result.flights[0].flightOfferId")));
+    changeCombination(
+            token,
+            searchId,
+            "{\"flightOfferId\":"
+                + id(offers, "$.result.alternatives[0].flight.flightOfferId")
+                + ",\"stayOfferId\":"
+                + id(offers, "$.result.alternatives[0].stay.stayOfferId")
+                + "}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.totalAmount").value(total));
+  }
+
+  @Test
+  void 검색하는_동안_한_일을_진행_상태로_차례로_준다() throws Exception {
+    overBudgetUntilNextDay();
+    given(agentClient.nextActions(any()))
+        .willReturn(new AgentClientResDTO.NextActions(List.of("DEPART_LATER")));
+    String token = accessToken("sub-search-activity");
+    DocumentContext done = awaitFinished(token, startedId(token));
+
+    List<String> texts = done.read("$.result.activities[*].text");
+    assertThat(texts)
+        .startsWith("문장에서 여행 조건을 찾는 중입니다.")
+        .containsSubsequence(
+            "항공편 3개를 찾았습니다. 숙소를 확인하는 중입니다.",
+            "예산 안 조합이 없어 날짜를 바꿔도 되는지 확인하는 중입니다.",
+            "하루 늦게 떠나는 일정을 찾는 중입니다.",
+            "날짜를 바꿔 예산 안 조합 1개를 찾았습니다.")
+        .contains("AI가 취향에 맞는 조합을 고르는 중입니다.");
+    assertThat(texts.get(1)).endsWith("까지 항공과 숙소를 찾는 중입니다.");
+    List<String> times = done.read("$.result.activities[*].at");
+    assertThat(times).hasSameSizeAs(texts).doesNotContainNull();
+  }
+
+  @Test
+  void 과정을_읽지_못해도_진행_상태는_준다() throws Exception {
+    String token = accessToken("sub-search-activity-unreadable");
+    long searchId = startedId(token);
+    awaitFinished(token, searchId);
+
+    jdbc.execute("ALTER TABLE search_activities RENAME TO search_activities_hidden");
+    try {
+      progress(token, searchId)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.result.status").value("COMPLETED"))
+          .andExpect(jsonPath("$.result.destinationCity").value("오사카"))
+          .andExpect(jsonPath("$.result.activities").value(empty()));
+    } finally {
+      jdbc.execute("ALTER TABLE search_activities_hidden RENAME TO search_activities");
+    }
+  }
+
+  @Test
+  void 취소와_겹친_과정은_취소가_끝난_뒤_저장하지_않는다() throws Exception {
+    holdPlan();
+    long searchId = startedId(accessToken("sub-search-activity-cancel"));
+    Long versionId =
+        jdbc.queryForObject(
+            "SELECT id FROM search_versions WHERE search_id = ?", Long.class, searchId);
+
+    CompletableFuture<Integer> inserting;
+    try (Connection cancel = jdbc.getDataSource().getConnection();
+        Statement statement = cancel.createStatement()) {
+      cancel.setAutoCommit(false);
+      statement.execute("SELECT 1 FROM search_versions WHERE id = " + versionId + " FOR UPDATE");
+      statement.execute(
+          "UPDATE search_versions SET status = 'CANCELED', completed_at = now() WHERE id = "
+              + versionId);
+      inserting =
+          CompletableFuture.supplyAsync(
+              () -> activityRepository.insertIfInProgress(versionId, "늦은 과정", Instant.now()));
+      Thread.sleep(300);
+      assertThat(inserting).isNotDone();
+      cancel.commit();
+      cancel.setAutoCommit(true);
+    }
+
+    assertThat(inserting.get(5, TimeUnit.SECONDS)).isZero();
+  }
+
+  @Test
+  void AI가_날짜를_바꾸면_안_된다고_하면_대안을_주지_않는다() throws Exception {
+    overBudgetUntilNextDay();
+    given(agentClient.nextActions(any())).willReturn(new AgentClientResDTO.NextActions(List.of()));
+    String token = accessToken("sub-search-alternative-fixed");
+    long searchId = startedId(token);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(3))
+        .andExpect(jsonPath("$.result.alternatives").value(empty()));
+
+    ArgumentCaptor<AgentClientReqDTO.NextActions> request =
+        ArgumentCaptor.forClass(AgentClientReqDTO.NextActions.class);
+    verify(agentClient).nextActions(request.capture());
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    assertThat(request.getValue().prompt()).isNotBlank();
+    assertThat(request.getValue().departureDate()).isEqualTo(departure.toString());
+    assertThat(request.getValue().options())
+        .extracting(
+            AgentClientReqDTO.ActionOption::action, AgentClientReqDTO.ActionOption::departureDate)
+        .containsExactly(
+            tuple("DEPART_EARLIER", departure.minusDays(1).toString()),
+            tuple("DEPART_LATER", departure.plusDays(1).toString()),
+            tuple("ONE_NIGHT_LESS", departure.toString()));
+  }
+
+  @Test
+  void 자동_결제를_켠_검색은_예산을_넘어도_대안을_찾지_않는다() throws Exception {
+    overBudgetUntilNextDay();
+    holdPlan();
+    String token = accessToken("sub-search-alternative-auto");
+    long searchId = startedId(token);
+    autoPayment(searchId);
+    planGate.countDown();
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+
+    offers(token, searchId)
+        .andExpect(jsonPath("$.result.flights.length()").value(3))
+        .andExpect(jsonPath("$.result.alternatives").value(empty()))
+        .andExpect(jsonPath("$.result.alternativesNotice").value(nullValue()));
+  }
+
+  /** 순위와 기본 조합은 AI가 성공했을 때와 같고, AI 추천 조합과 요약만 없다. */
+  private void assertCompletedWithoutAiPick(String token, long searchId) throws Exception {
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+    String offers =
+        offers(token, searchId)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.result.flights.length()").value(2))
+            .andExpect(jsonPath("$.result.notices").value(hasItem(containsString("AI 추천을 만들지 못해"))))
+            .andExpect(jsonPath("$.result.aiPicks.status").value("FAILED"))
+            .andExpect(jsonPath("$.result.aiPicks.summary").value(nullValue()))
+            .andExpect(jsonPath("$.result.aiPicks.combinations").value(empty()))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    combination(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.result.flight.flightOfferId")
+                .value(id(offers, "$.result.flights[0].flightOfferId")))
+        .andExpect(
+            jsonPath("$.result.stay.stayOfferId")
+                .value(id(offers, "$.result.flights[0].stays[0].stayOfferId")));
+    assertThat(
+            jdbc.queryForObject(
+                """
+                SELECT (SELECT count(*) FROM search_options o WHERE o.search_version_id = v.id)
+                       || ' ' || (v.summary IS NULL)::text
+                FROM search_versions v WHERE v.search_id = ?
+                """,
+                String.class,
+                searchId))
+        .isEqualTo("0 true");
   }
 
   @Test
@@ -1107,7 +1566,23 @@ class SearchFlowTest {
         });
   }
 
+  /** 목적지와 날짜, 인원을 말하지 않은 문장의 해석. */
+  private static AgentClientResDTO.Plan vaguePlan() {
+    return new AgentClientResDTO.Plan(
+        "prompt_1",
+        new AgentClientResDTO.Requirements(
+            "서울", null, null, null, null, BUDGET, "휴식", null, null, null, null, null, null, null),
+        true,
+        100,
+        20);
+  }
+
   private static AgentClientResDTO.Plan plan() {
+    return plan("휴식", "맛집", "편하게", List.of("역 근처"));
+  }
+
+  private static AgentClientResDTO.Plan plan(
+      String purpose, String goal, String satisfaction, List<String> stayPreferences) {
     LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
     return new AgentClientResDTO.Plan(
         "prompt_1",
@@ -1118,11 +1593,11 @@ class SearchFlowTest {
             departure.plusDays(2),
             2,
             BUDGET,
-            "휴식",
-            "맛집",
-            "편하게",
+            purpose,
+            goal,
+            satisfaction,
             null,
-            List.of("역 근처"),
+            stayPreferences,
             List.of(),
             "morning",
             List.of()),
@@ -1252,6 +1727,279 @@ class SearchFlowTest {
         offer.fetchedAt());
   }
 
+  // ---- 되묻기 ----
+
+  private static final String ASK_BACK_START =
+      """
+      {"flightSentence":"여행 가고 싶어","staySentence":"","experienceSentence":"","askBack":true}
+      """;
+
+  private long askedSearch(String token) throws Exception {
+    given(agentClient.plan(any())).willReturn(vaguePlan());
+    long searchId = startedId(token, ASK_BACK_START);
+    assertThat(awaitFinished(token, searchId).read("$.result.status", String.class))
+        .isEqualTo("NEEDS_INPUT");
+    return searchId;
+  }
+
+  @Test
+  void 되묻기를_켜면_부족한_조건을_질문하고_검색하지_않는다() throws Exception {
+    String token = accessToken("ask-back");
+    long searchId = askedSearch(token);
+
+    progress(token, searchId)
+        .andExpect(jsonPath("$.result.progressStep").value("PARSING"))
+        .andExpect(jsonPath("$.result.failureCode").value(nullValue()))
+        .andExpect(jsonPath("$.result.completedAt").value(nullValue()))
+        .andExpect(jsonPath("$.result.providerNames").value(empty()))
+        .andExpect(
+            jsonPath("$.result.questions[*].kind")
+                .value(contains("DESTINATION", "DATES", "TRAVELERS")))
+        .andExpect(jsonPath("$.result.questions[0].choices[*].destinationCityCode", hasItem("OSA")))
+        .andExpect(jsonPath("$.result.questions[1].choices", hasSize(3)))
+        .andExpect(jsonPath("$.result.questions[1].choices[0].departureDate").isNotEmpty())
+        .andExpect(jsonPath("$.result.questions[2].choices[1].travelers").value(2));
+    offers(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"))
+        .andExpect(jsonPath("$.result.flights").value(empty()));
+    verify(flightSearchClient, never()).search(any());
+    verify(agentClient, never()).recommend(any());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT pending_requirements FROM search_versions WHERE search_id = ?",
+                String.class,
+                searchId))
+        .contains("휴식");
+  }
+
+  @Test
+  void 되묻기를_켜지_않으면_지금처럼_실패로_끝난다() throws Exception {
+    String token = accessToken("ask-back-off");
+    given(agentClient.plan(any())).willReturn(vaguePlan());
+    DocumentContext progress = awaitFinished(token, startedId(token));
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("FAILED");
+    assertThat(progress.read("$.result.failureCode", String.class))
+        .isEqualTo(SearchErrorCode.DESTINATION_REQUIRED.getCode());
+    assertThat(progress.read("$.result.questions.length()", Integer.class)).isZero();
+  }
+
+  @Test
+  void 되묻기를_켜도_조건이_충분하면_바로_검색한다() throws Exception {
+    String token = accessToken("ask-back-enough");
+    long searchId = startedId(token, ASK_BACK_START);
+    DocumentContext progress = awaitFinished(token, searchId);
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.questions.length()", Integer.class)).isZero();
+  }
+
+  @Test
+  void 답을_기다리는_검색은_취소할_수_있고_서버가_다시_떠도_남는다() throws Exception {
+    String token = accessToken("ask-back-cancel");
+    long searchId = askedSearch(token);
+
+    staleSearchCleaner.failInterruptedSearches();
+    progress(token, searchId).andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"));
+
+    cancel(token, searchId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.status").value("CANCELED"));
+    progress(token, searchId).andExpect(jsonPath("$.result.questions").value(empty()));
+    cancel(token, searchId).andExpect(jsonPath("$.code").value("SEARCH409_2"));
+  }
+
+  @Test
+  void 답을_기다리는_동안_새_검색을_시작할_수_있고_수정_요청을_보내면_기다리던_버전은_취소된다() throws Exception {
+    String token = accessToken("ask-back-revise");
+    long searchId = askedSearch(token);
+
+    given(agentClient.plan(any())).willReturn(plan());
+    assertThat(awaitFinished(token, startedId(token)).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+    progress(token, searchId).andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"));
+
+    revise(token, searchId, "{\"revisionRequest\":\"오사카로 다음 달에\"}").andExpect(status().isOk());
+    assertThat(awaitFinished(token, searchId, 2).read("$.result.status", String.class))
+        .isEqualTo("COMPLETED");
+    progress(token, searchId).andExpect(jsonPath("$.result.status").value("CANCELED"));
+  }
+
+  // ---- 되묻기 답변 ----
+
+  @Test
+  void 답하면_문장을_다시_해석하지_않고_같은_버전으로_검색을_끝낸다() throws Exception {
+    String token = accessToken("answer");
+    long searchId = askedSearch(token);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+
+    answer(token, searchId, answerBody("OSA", departure, departure.plusDays(2), 2))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result.versionNo").value(1))
+        .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
+    DocumentContext progress = awaitFinished(token, searchId);
+    assertThat(progress.<List<String>>read("$.result.activities[*].text"))
+        .startsWith("문장에서 여행 조건을 찾는 중입니다.", "답해 주신 조건으로 검색을 이어 갑니다.");
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.destinationCity", String.class)).isEqualTo("오사카");
+    assertThat(progress.read("$.result.adultCount", Integer.class)).isEqualTo(2);
+    assertThat(progress.read("$.result.questions.length()", Integer.class)).isZero();
+    offers(token, searchId).andExpect(jsonPath("$.result.budgetAmount").value(BUDGET));
+    verify(agentClient, times(1)).plan(any());
+
+    answer(token, searchId, answerBody("OSA", departure, null, 2))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SEARCH409_3"));
+  }
+
+  @Test
+  void 답이_틀리면_거절하고_계속_기다린다() throws Exception {
+    String token = accessToken("answer-invalid");
+    long searchId = askedSearch(token);
+    LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+    LocalDate departure = today.plusDays(30);
+
+    refuseAnswer(token, searchId, "{}", "SEARCH422_4");
+    refuseAnswer(token, searchId, answerBody("PAR", departure, null, 2), "SEARCH422_1");
+    refuseAnswer(token, searchId, answerBody("SEL", departure, null, 2), "SEARCH422_5");
+    refuseAnswer(token, searchId, answerBody("OSA", null, null, 2), "SEARCH422_2");
+    refuseAnswer(token, searchId, answerBody("OSA", today.minusDays(1), null, 2), "SEARCH422_3");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, departure, 2), "SEARCH422_3");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 10), "SEARCH422_6");
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 0), "COMMON400_1");
+
+    progress(token, searchId)
+        .andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"))
+        .andExpect(jsonPath("$.result.questions", hasSize(3)));
+    answer(accessToken("answer-other"), searchId, answerBody("OSA", departure, null, 2))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("SEARCH404_1"));
+  }
+
+  @Test
+  void 다른_검색이_진행_중이면_답할_수_없다() throws Exception {
+    String token = accessToken("answer-busy");
+    long searchId = askedSearch(token);
+    willAnswer(
+            invocation -> {
+              planGate.await(10, TimeUnit.SECONDS);
+              return plan();
+            })
+        .given(agentClient)
+        .plan(any());
+    long running = startedId(token);
+
+    refuseAnswer(
+        token,
+        searchId,
+        answerBody("OSA", LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30), null, 2),
+        "SEARCH409_1");
+    planGate.countDown();
+    awaitFinished(token, running);
+  }
+
+  @Test
+  void 답은_하루_횟수에_세지_않고_비운_값은_기본값으로_검색한다() throws Exception {
+    String token = accessToken("answer-limit");
+    long searchId = 0;
+    for (int i = 0; i < 3; i++) { // 하루 한도 3번을 모두 쓴다
+      searchId = askedSearch(token);
+    }
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+
+    answer(token, searchId, answerBody("OSA", departure, null, null)).andExpect(status().isOk());
+    DocumentContext progress = awaitFinished(token, searchId);
+
+    assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    assertThat(progress.read("$.result.nights", Integer.class)).isEqualTo(2);
+    assertThat(progress.read("$.result.adultCount", Integer.class)).isEqualTo(1);
+  }
+
+  @Test
+  void 답한_뒤_수정_요청을_보내면_답한_조건도_함께_해석한다() throws Exception {
+    String token = accessToken("answer-revise");
+    long searchId = askedSearch(token);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    answer(token, searchId, answerBody("OSA", departure, departure.plusDays(2), 2))
+        .andExpect(status().isOk());
+    awaitFinished(token, searchId);
+
+    given(agentClient.plan(any())).willReturn(plan());
+    revise(token, searchId, "{\"revisionRequest\":\"예산은 150만 원으로\"}").andExpect(status().isOk());
+    awaitFinished(token, searchId, 2);
+
+    ArgumentCaptor<AgentClientReqDTO.Plan> plans =
+        ArgumentCaptor.forClass(AgentClientReqDTO.Plan.class);
+    verify(agentClient, times(2)).plan(plans.capture());
+    assertThat(plans.getValue().prompt())
+        .contains("여행 가고 싶어", "목적지 오사카, 출발일 " + departure, "인원 2명", "1. 예산은 150만 원으로");
+  }
+
+  @Test
+  void 답을_기다리는_검색은_최근_검색에서_다시_열_수_있다() throws Exception {
+    String token = accessToken("answer-recent");
+    long searchId = askedSearch(token);
+
+    mockMvc
+        .perform(get("/searches").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.result[0].searchId").value(searchId))
+        .andExpect(jsonPath("$.result[0].status").value("NEEDS_INPUT"));
+  }
+
+  @Test
+  void 삼십_분_동안_답이_없으면_실패로_끝낸다() throws Exception {
+    String token = accessToken("answer-expired");
+    long searchId = askedSearch(token);
+
+    askedMinutesAgo(searchId, 29);
+    unansweredSearchExpirer.expire();
+    progress(token, searchId).andExpect(jsonPath("$.result.status").value("NEEDS_INPUT"));
+
+    askedMinutesAgo(searchId, 31);
+    LocalDate departure = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
+    refuseAnswer(token, searchId, answerBody("OSA", departure, null, 2), "SEARCH410_1");
+    unansweredSearchExpirer.expire();
+    progress(token, searchId)
+        .andExpect(jsonPath("$.result.status").value("FAILED"))
+        .andExpect(jsonPath("$.result.failureCode").value("SEARCH410_1"))
+        .andExpect(jsonPath("$.result.failureReason").isNotEmpty())
+        .andExpect(jsonPath("$.result.completedAt").isNotEmpty())
+        .andExpect(jsonPath("$.result.questions").value(empty()));
+  }
+
+  private void askedMinutesAgo(long searchId, int minutes) {
+    jdbc.update(
+        "UPDATE search_versions SET asked_at = now() - make_interval(mins => ?) WHERE search_id = ?",
+        minutes,
+        searchId);
+  }
+
+  private void refuseAnswer(String token, long searchId, String body, String code)
+      throws Exception {
+    answer(token, searchId, body).andExpect(jsonPath("$.code").value(code));
+  }
+
+  private static String answerBody(
+      String city, LocalDate departure, LocalDate returnDate, Integer travelers) {
+    return "{\"destinationCityCode\":\"%s\",\"departureDate\":%s,\"returnDate\":%s,\"travelers\":%s}"
+        .formatted(city, quoted(departure), quoted(returnDate), travelers);
+  }
+
+  private static String quoted(LocalDate date) {
+    return date == null ? null : "\"" + date + "\"";
+  }
+
+  private ResultActions answer(String token, long searchId, String body) throws Exception {
+    return mockMvc.perform(
+        post(versionPath(searchId) + "/answers")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
+  }
+
   // ---- 요청 ----
 
   private DocumentContext awaitFinished(String token, long searchId) throws Exception {
@@ -1299,8 +2047,12 @@ class SearchFlowTest {
   }
 
   private long startedId(String token) throws Exception {
+    return startedId(token, START);
+  }
+
+  private long startedId(String token, String request) throws Exception {
     String body =
-        start(token, START)
+        start(token, request)
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()

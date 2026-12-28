@@ -29,6 +29,8 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 dist/
+# 추천 품질 평가 결과(evals/README.md)
+/agent/trupass-ai/evals/results/
 
 # --- IDE / OS ---
 .idea/

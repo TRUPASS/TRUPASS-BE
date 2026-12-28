@@ -3,17 +3,22 @@ package com.trupass.core.domain.search.service;
 import com.trupass.core.domain.search.client.FlightSearchClient;
 import com.trupass.core.domain.search.client.StaySearchClient;
 import com.trupass.core.domain.search.dto.SearchResDTO;
+import com.trupass.core.domain.search.entity.SearchAlternative;
 import com.trupass.core.domain.search.entity.SearchCombination;
 import com.trupass.core.domain.search.entity.SearchFlightOffer;
 import com.trupass.core.domain.search.entity.SearchFlightStay;
+import com.trupass.core.domain.search.entity.SearchOption;
 import com.trupass.core.domain.search.entity.SearchStayOffer;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
+import com.trupass.core.domain.search.repository.SearchAlternativeRepository;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.repository.SearchFlightStayRepository;
+import com.trupass.core.domain.search.repository.SearchOptionRepository;
 import com.trupass.core.domain.search.repository.SearchStayOfferRepository;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
@@ -36,6 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class SearchQueryService {
   private static final String CURRENCY = "KRW";
 
+  /** 요청한 날짜의 조합 아래, 대안 위에 보여 줄 안내. */
+  private static final String ALTERNATIVES_NOTICE =
+      "요청한 날짜에는 예산 안 조합이 없습니다. 날짜를 조정하면 예산에 맞출 수 있습니다.";
+
   /** 지원 도시가 있는 나라만. 도시 목록(CityCatalog)과 같이 늘린다. 해외 나라는 여행 정보 조회 표에도 넣는다. */
   static final Map<String, String> COUNTRY_NAMES =
       Map.of(
@@ -49,7 +58,7 @@ public class SearchQueryService {
 
   /** 최근 검색에서 다시 열 수 있는 버전의 상태. 실패 · 취소한 버전은 열 화면이 없다. */
   private static final List<SearchStatus> REOPENABLE =
-      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS);
+      List.of(SearchStatus.COMPLETED, SearchStatus.IN_PROGRESS, SearchStatus.NEEDS_INPUT);
 
   private final SearchVersionFinder finder;
   private final SearchConditionRepository conditionRepository;
@@ -57,6 +66,9 @@ public class SearchQueryService {
   private final SearchFlightOfferRepository flightOfferRepository;
   private final SearchStayOfferRepository stayOfferRepository;
   private final SearchFlightStayRepository flightStayRepository;
+  private final SearchOptionRepository optionRepository;
+  private final SearchAlternativeRepository alternativeRepository;
+  private final SearchActivityLog activities;
   private final SearchVersionRepository versionRepository;
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
@@ -71,6 +83,9 @@ public class SearchQueryService {
       SearchFlightOfferRepository flightOfferRepository,
       SearchStayOfferRepository stayOfferRepository,
       SearchFlightStayRepository flightStayRepository,
+      SearchOptionRepository optionRepository,
+      SearchAlternativeRepository alternativeRepository,
+      SearchActivityLog activities,
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
@@ -83,6 +98,9 @@ public class SearchQueryService {
     this.flightOfferRepository = flightOfferRepository;
     this.stayOfferRepository = stayOfferRepository;
     this.flightStayRepository = flightStayRepository;
+    this.optionRepository = optionRepository;
+    this.alternativeRepository = alternativeRepository;
+    this.activities = activities;
     this.versionRepository = versionRepository;
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
@@ -91,7 +109,12 @@ public class SearchQueryService {
     this.stayGeocoder = stayGeocoder;
   }
 
-  /** 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다. */
+  /**
+   * 검색 중 화면이 1.5초마다 읽는다. 문장 해석이 끝나기 전에는 조건 칸이 null이다.
+   *
+   * <p>과정({@code activities})을 읽지 못해도 상태는 준다. 그 실패가 전체를 되돌리지 않게 트랜잭션 없이 저장소마다 따로 읽는다.
+   */
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public SearchResDTO.Progress progress(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
     Optional<CityCatalog.City> origin = cities.byCode(v.getOriginCityCode());
@@ -126,7 +149,19 @@ public class SearchQueryService {
         v.getFailureCode(),
         v.getFailureReason(),
         v.getStartedAt(),
-        v.getCompletedAt());
+        v.getCompletedAt(),
+        questions(v),
+        activities.list(v.getId()).stream()
+            .map(a -> new SearchResDTO.Activity(a.getText(), a.getCreatedAt()))
+            .toList());
+  }
+
+  private static List<SearchResDTO.Question> questions(SearchVersion v) {
+    return v.needsInput()
+        ? PendingInputJson.questions(v.getPendingQuestions()).stream()
+            .map(SearchResponseMapper::question)
+            .toList()
+        : List.of();
   }
 
   /** 결과 화면의 요청 표. */
@@ -259,7 +294,8 @@ public class SearchQueryService {
 
   /**
    * 결과 화면 한 장. 추천 항공 1–3순위와, 항공마다 그 일정에 맞춘 추천 숙소 1–3순위. 그 뒤 순위는 더보기({@code moreFlights}, {@code
-   * moreStays})로 나눠 준다. 지금 고른 조합은 {@code GET …/combination}으로 읽는다. 끝나기 전에는 항공 목록이 비어 있다(에러가 아니다).
+   * moreStays})로 나눠 준다. AI 추천 조합은 {@code aiPicks}에, 예산에 맞춘 대안은 {@code alternatives}에 따로 준다. 지금 고른
+   * 조합은 {@code GET …/combination}으로 읽는다. 끝나기 전에는 항공 목록이 비어 있다(에러가 아니다).
    */
   public SearchResDTO.Offers offers(Long userId, Long searchId, int versionNo) {
     SearchVersion v = finder.version(userId, searchId, versionNo).version();
@@ -268,6 +304,9 @@ public class SearchQueryService {
             ? rankedFlights(v.getId(), previousHotelIds(searchId, versionNo))
             : RankedView.EMPTY;
     List<SearchResDTO.OfferFlight> ranked = view.flights();
+    AiPicksView ai = v.getStatus() == SearchStatus.COMPLETED ? aiPicks(v) : AiPicksView.NONE;
+    AlternativesView alternatives =
+        v.getStatus() == SearchStatus.COMPLETED ? alternatives(v) : AlternativesView.EMPTY;
     return new SearchResDTO.Offers(
         searchId,
         v.getVersionNo(),
@@ -277,10 +316,86 @@ public class SearchQueryService {
         v.getBudgetAmount(),
         CURRENCY,
         v.getPriceCheckedAt(),
-        SearchResponseMapper.dataNotice(ranked, view.converted()),
+        SearchResponseMapper.dataNotice(
+            ranked,
+            ai.stays(),
+            alternatives.alternatives(),
+            view.converted() || ai.converted() || alternatives.converted()),
         v.getNotices(),
         ranked.stream().filter(flight -> flight.rank() <= ResultRanker.FLIGHT_RANKS).toList(),
-        ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList());
+        ranked.stream().filter(flight -> flight.rank() > ResultRanker.FLIGHT_RANKS).toList(),
+        ai.picks(),
+        alternatives.alternatives(),
+        alternatives.alternatives().isEmpty() ? null : ALTERNATIVES_NOTICE);
+  }
+
+  private AlternativesView alternatives(SearchVersion v) {
+    List<SearchAlternative> saved =
+        alternativeRepository.findBySearchVersionIdOrderByRankAsc(v.getId());
+    if (saved.isEmpty()) {
+      return AlternativesView.EMPTY;
+    }
+    Map<Long, SearchFlightOffer> flights =
+        flightOfferRepository
+            .findAllById(saved.stream().map(SearchAlternative::getFlightOfferId).toList())
+            .stream()
+            .collect(Collectors.toMap(SearchFlightOffer::getId, Function.identity()));
+    Map<Long, SearchStayOffer> stays =
+        stayOfferRepository
+            .findAllById(saved.stream().map(SearchAlternative::getStayOfferId).toList())
+            .stream()
+            .collect(Collectors.toMap(SearchStayOffer::getId, Function.identity()));
+    return new AlternativesView(
+        saved.stream()
+            .map(a ->
+                SearchResponseMapper.alternative(
+                    v, a, flights.get(a.getFlightOfferId()), stays.get(a.getStayOfferId())))
+            .toList(),
+        flights.values().stream().anyMatch(f -> !CURRENCY.equals(f.getPriceCurrency()))
+            || stays.values().stream().anyMatch(s -> !CURRENCY.equals(s.getPriceCurrency())));
+  }
+
+  /** 예산에 맞춘 대안과, 그 항공 · 숙소 중 환율로 원화로 바꾼 요금이 있는지. */
+  private record AlternativesView(List<SearchResDTO.Alternative> alternatives, boolean converted) {
+    static final AlternativesView EMPTY = new AlternativesView(List.of(), false);
+  }
+
+  /** 저장해 둔 AI 추천 조합. 상태 칸이 생기기 전에 끝난 버전은 조합이 있는지로 상태를 정한다. */
+  private AiPicksView aiPicks(SearchVersion v) {
+    List<SearchOption> options = optionRepository.findBySearchVersionIdOrderByRankAsc(v.getId());
+    Map<Long, SearchStayOffer> stays =
+        stayOfferRepository
+            .findAllById(options.stream().map(SearchOption::getStayOfferId).distinct().toList())
+            .stream()
+            .collect(Collectors.toMap(SearchStayOffer::getId, Function.identity()));
+    AiPickStatus status = v.getAiPickStatus();
+    if (status == null) {
+      status = options.isEmpty() ? AiPickStatus.FAILED : AiPickStatus.READY;
+    }
+    return new AiPicksView(
+        new SearchResDTO.AiPicks(
+            status,
+            v.getSummary(),
+            options.stream()
+                .map(option ->
+                    SearchResponseMapper.aiPick(v, option, stays.get(option.getStayOfferId())))
+                .toList()),
+        stays.values().stream().anyMatch(stay -> !CURRENCY.equals(stay.getPriceCurrency())));
+  }
+
+  /**
+   * AI 추천 조합과, 그 숙소 중 환율로 원화로 바꾼 요금이 있는지. 항공은 모두 순위에 있어 {@link RankedView}가 본다.
+   *
+   * @param picks 끝난 버전이 아니면 null.
+   */
+  private record AiPicksView(SearchResDTO.AiPicks picks, boolean converted) {
+    static final AiPicksView NONE = new AiPicksView(null, false);
+
+    List<SearchResDTO.AiPickStay> stays() {
+      return picks == null
+          ? List.of()
+          : picks.combinations().stream().map(SearchResDTO.AiPick::stay).toList();
+    }
   }
 
   /** 결과 화면 오른쪽 검색 기록. 최신 버전부터. */

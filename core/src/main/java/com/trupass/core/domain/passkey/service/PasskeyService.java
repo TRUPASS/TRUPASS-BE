@@ -173,8 +173,11 @@ public class PasskeyService {
    *
    * <p>첫 패스키인데 예전 카드가 남아 있으면(마지막 패스키를 지운 회원) 저장하기 전에 카드와 결제 권한을 없애고({@link OldCardRemover}) 메일로
    * 알린다. 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다. 같은 회원의 등록이 겹치면 하나만 저장한다({@link PasskeyRegistrationStore}).
+   *
+   * @param deviceName 목록과 권한 증명서에 보여 줄 기기 이름. 검증한 값이 아니므로 표시에만 쓴다
    */
-  public PasskeyResDTO.Item verifyRegistration(Long userId, JsonNode credential) {
+  public PasskeyResDTO.Item verifyRegistration(
+      Long userId, JsonNode credential, @Nullable String deviceName) {
     requireConfigured();
     userService.getMe(userId);
     // 형식이 틀린 요청은 challenge를 소모하지 않는다.
@@ -222,6 +225,7 @@ public class PasskeyService {
                   registered.backupEligible(),
                   registered.backedUp(),
                   registered.transports(),
+                  deviceName,
                   clock.instant()),
               challenge.gate());
     } catch (DataIntegrityViolationException e) {

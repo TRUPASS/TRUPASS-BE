@@ -166,6 +166,7 @@ public class MandateRegisterService {
                     signingRequest.signedPayload(),
                     verified.assertionJson(),
                     verified.passkeyId(),
+                    verified.deviceName(),
                     stored.location(),
                     stored.sha256(),
                     now)));

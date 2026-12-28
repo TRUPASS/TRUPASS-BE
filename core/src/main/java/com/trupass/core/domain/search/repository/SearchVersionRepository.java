@@ -3,12 +3,14 @@ package com.trupass.core.domain.search.repository;
 import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -41,6 +43,24 @@ public interface SearchVersionRepository extends JpaRepository<SearchVersion, Lo
   boolean existsByUserIdAndStatus(Long userId, SearchStatus status);
 
   List<SearchVersion> findByStatus(SearchStatus status);
+
+  /** {@code askedUntil}까지 질문하고 답을 받지 못한 버전을 실패로 끝낸다. 그사이 답했거나 취소한 버전은 바꾸지 않는다. */
+  @Modifying(clearAutomatically = true)
+  @Query(
+      """
+      update SearchVersion v
+      set v.status = com.trupass.core.domain.search.entity.enums.SearchStatus.FAILED,
+          v.failureCode = :code,
+          v.failureReason = :reason,
+          v.completedAt = :now
+      where v.status = com.trupass.core.domain.search.entity.enums.SearchStatus.NEEDS_INPUT
+        and v.askedAt <= :askedUntil
+      """)
+  int failUnanswered(
+      @Param("askedUntil") Instant askedUntil,
+      @Param("code") String code,
+      @Param("reason") String reason,
+      @Param("now") Instant now);
 
   /** 행을 잠그고 읽는다. 취소와 검색 단계 저장이 같은 행을 동시에 바꾸지 않게 해서, 취소한 검색이 완료로 덮어써지지 않게 한다. */
   @Lock(LockModeType.PESSIMISTIC_WRITE)

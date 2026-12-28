@@ -147,6 +147,11 @@ public class SearchCriteriaResolver {
         List.copyOf(assumptions));
   }
 
+  /** 문장에서 찾은 출발지. 없으면 서울이다. */
+  City origin(AgentClientResDTO.Requirements requirements) {
+    return resolveOrigin(requirements.origin(), null, new ArrayList<>());
+  }
+
   private City resolveOrigin(String origin, String originHint, List<String> assumptions) {
     // AI가 originHint를 그대로 출발지로 돌려주는 경우가 많다. 같은 글자는 한 번만 찾고 한 번만 알린다.
     Set<String> tried = new HashSet<>();

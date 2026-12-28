@@ -17,11 +17,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,6 +54,9 @@ public class ResultSearcher {
    */
   static final int MAX_STAY_DATES = 6;
 
+  /** {@link #findOnOtherDates}에서 숙소를 찾는 일정 수 상한. 밤 비행기처럼 도착일이 다른 항공까지 본다. */
+  static final int MAX_OTHER_STAY_DATES = 2;
+
   private final FlightSearchClient flightSearchClient;
   private final StaySearchClient staySearchClient;
   private final ResultRanker ranker;
@@ -72,17 +77,24 @@ public class ResultSearcher {
    * @param ranked 항공 1순위부터. 비어 있지 않다.
    * @param flightOfferCount 받아 온 항공 운임 수(넓힌 날짜 포함).
    * @param stayOfferCount 받아 온 숙소 수(모든 일정 합).
+   * @param searchedDayShift 항공을 앞뒤 며칠까지 넓혀 찾았는지. 넓히지 않았으면 0. 결과에 남은 항공의 날짜 차이({@link
+   *     RankedResults#widenedDays()})와 다를 수 있다.
    */
-  public record SearchedResults(RankedResults ranked, int flightOfferCount, int stayOfferCount) {}
+  public record SearchedResults(
+      RankedResults ranked, int flightOfferCount, int stayOfferCount, int searchedDayShift) {}
 
   /**
+   * @param taste 숙소 취향. AI에게 넘길 취향 숙소를 고르는 데 쓴다.
    * @param onFlightsDone 항공 검색(넓힌 날짜 포함)이 끝나면 받아 온 운임 수로 부른다. 진행 단계를 FLIGHT → STAY로 넘기는 데 쓴다. 예외를
    *     던지면(예: 사용자가 취소함) 숙소 검색을 취소하고 그 예외를 그대로 던진다.
    * @throws GeneralException 맞는 항공이 없으면 {@code NO_FLIGHT_FOUND}, 어느 항공 일정에도 숙소가 없으면 {@code
    *     NO_STAY_FOUND}.
    */
   SearchedResults search(
-      SearchCriteria criteria, Map<String, Long> timings, IntConsumer onFlightsDone) {
+      SearchCriteria criteria,
+      StayTaste taste,
+      Map<String, Long> timings,
+      IntConsumer onFlightsDone) {
     StayDates requested = new StayDates(criteria.departureDate(), criteria.returnDate());
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       Future<Timed<List<StayOffer>>> baseStays =
@@ -90,6 +102,7 @@ public class ResultSearcher {
 
       List<FlightOffer> flights;
       List<FlightPick> picks;
+      int searchedDayShift;
       try {
         Timed<List<FlightOffer>> base =
             await(
@@ -99,7 +112,7 @@ public class ResultSearcher {
                             criteria, criteria.departureDate(), criteria.returnDate(), true))));
         timings.put("flightSearch", base.millis());
         flights = new ArrayList<>(base.value());
-        widen(criteria, flights, executor, timings);
+        searchedDayShift = widen(criteria, flights, executor, timings);
 
         onFlightsDone.accept(flights.size());
         if (flights.isEmpty()) {
@@ -120,25 +133,65 @@ public class ResultSearcher {
       staysByDates.put(requested, base.value());
       searchMissingStays(criteria, picks, staysByDates, executor, timings);
 
-      RankedResults ranked = ranker.assemble(picks, staysByDates, criteria);
+      RankedResults ranked = ranker.assemble(picks, staysByDates, criteria, taste);
       if (ranked.flights().isEmpty()) {
         throw new GeneralException(SearchErrorCode.NO_STAY_FOUND);
       }
       int stayOfferCount = staysByDates.values().stream().mapToInt(List::size).sum();
-      return new SearchedResults(ranked, flights.size(), stayOfferCount);
+      return new SearchedResults(ranked, flights.size(), stayOfferCount, searchedDayShift);
     }
   }
 
-  /** 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. */
-  private void widen(
+  /**
+   * 사용자가 말한 날짜가 아닌 날짜에서 조합 하나를 찾는다. 날짜를 더 넓히지 않고, 유료 공급사는 저장해 둔 결과만 쓴다.
+   *
+   * <p>도착일이 다른 항공이 섞이면 숙소 일정이 여럿이다. 순위가 앞선 항공의 일정부터 하나씩 숙소를 찾고, {@code pick}이 고르면 바로 멈춘다. 다음 일정을
+   * 찾다가 실패하거나 시간이 지나 이미 찾은 조합을 잃지 않기 위해서다. 한 일정의 숙소 검색이 실패하면 그 일정만 건너뛴다.
+   *
+   * @param criteria 찾을 날짜를 넣은 조건.
+   * @param pick 한 일정의 결과에서 조합을 고른다. 맞는 것이 없으면 비어 있다.
+   */
+  <T> Optional<T> findOnOtherDates(
+      SearchCriteria criteria, Function<RankedResults, Optional<T>> pick) {
+    List<FlightPick> picks =
+        ranker.rankFlights(
+            searchFlights(criteria, criteria.departureDate(), criteria.returnDate(), false),
+            criteria);
+    List<StayDates> stayDates =
+        picks.stream().map(FlightPick::dates).distinct().limit(MAX_OTHER_STAY_DATES).toList();
+    for (StayDates dates : stayDates) {
+      List<StayOffer> stays;
+      try {
+        stays = searchStays(criteria, dates, false);
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw e;
+        }
+        log.warn("stay search {} (other dates) failed, skipping: {}", dates, e.toString());
+        continue;
+      }
+      Optional<T> found =
+          pick.apply(ranker.assemble(picks, Map.of(dates, stays), criteria, StayTaste.NONE));
+      if (found.isPresent()) {
+        return found;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * 요청을 지킨 항공이 모자라면 앞뒤로 하루씩 넓혀 가며 찾아 {@code flights}에 더한다. 같은 거리의 앞·뒤 날짜는 동시에 찾는다. 며칠까지 넓혔는지 돌려준다.
+   */
+  private int widen(
       SearchCriteria criteria,
       List<FlightOffer> flights,
       ExecutorService executor,
       Map<String, Long> timings) {
     if (ranker.matchingFlightCount(flights, criteria) >= ResultRanker.FLIGHT_RANKS) {
-      return;
+      return 0;
     }
     long started = System.nanoTime();
+    int searched = 0;
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
     for (int days = 1;
         days <= ResultRanker.MAX_DAY_SHIFT
@@ -152,12 +205,14 @@ public class ResultSearcher {
         }
         LocalDate returning = criteria.returnDate().plusDays(shift);
         round.add(executor.submit(() -> searchFlights(criteria, departure, returning, false)));
+        searched = days;
       }
       for (Future<List<FlightOffer>> future : round) {
         flights.addAll(bestEffort(future, "flight search (widened dates)"));
       }
     }
     timings.put("widenSearch", millisSince(started));
+    return searched;
   }
 
   /**

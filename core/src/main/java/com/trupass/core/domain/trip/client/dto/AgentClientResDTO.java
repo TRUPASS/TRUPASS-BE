@@ -59,4 +59,8 @@ public final class AgentClientResDTO {
       @JsonProperty("stay_key") String stayKey,
       String title,
       String reason) {}
+
+  /** {@code NextActionsResponse}. {@code actions}는 먼저 해 볼 순서이고, 빈 목록이면 바꿔도 되는 것이 없다는 뜻이다. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record NextActions(List<String> actions) {}
 }

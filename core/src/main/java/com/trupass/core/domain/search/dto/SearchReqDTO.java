@@ -3,10 +3,12 @@ package com.trupass.core.domain.search.dto;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -35,12 +37,15 @@ public final class SearchReqDTO {
    * @param staySentence 숙소 문장. 빈 문자열은 되지만 null은 안 된다.
    * @param experienceSentence 체험 문장. 빈 문자열은 되지만 null은 안 된다. 체험 검색은 아직 하지 않고 추천 이유에만 쓴다.
    * @param autoPayment 자동 결제. 켜지 않으면 보내지 않는다.
+   * @param askBack true면 목적지나 여행 날짜를 알 수 없을 때 실패로 끝내지 않고 질문을 준다. 보내지 않으면 false다. 자동 결제를 켜면 적용하지
+   *     않는다.
    */
   public record Start(
       @NotBlank @Size(max = 500) String flightSentence,
       @NotNull @Size(max = 500) String staySentence,
       @NotNull @Size(max = 500) String experienceSentence,
-      @Valid @Nullable AutoPayment autoPayment) {}
+      @Valid @Nullable AutoPayment autoPayment,
+      @Nullable Boolean askBack) {}
 
   /**
    * 검색이 끝나면 1순위 조합을 메일로 알리고 3분 뒤 자동으로 결제한다.
@@ -59,6 +64,20 @@ public final class SearchReqDTO {
       return travelerIds == null || new HashSet<>(travelerIds).size() == travelerIds.size();
     }
   }
+
+  /**
+   * {@code POST …/answers}. 되묻기 질문의 답. 선택지의 값을 그대로 보내거나 직접 고른 값을 보낸다.
+   *
+   * @param destinationCityCode 지원 도시 코드(예: {@code OSA}).
+   * @param departureDate 출발일. 오늘 이후여야 한다.
+   * @param returnDate 돌아오는 날. 비우면 2박 3일로 검색한다.
+   * @param travelers 인원. 비우면 문장에서 찾은 인원, 그것도 없으면 1명으로 검색한다.
+   */
+  public record Answer(
+      @Nullable @Size(max = 10) String destinationCityCode,
+      @Nullable LocalDate departureDate,
+      @Nullable LocalDate returnDate,
+      @Nullable @Min(1) Integer travelers) {}
 
   /**
    * {@code PUT …/combination}. 검색 결과 후보 중 다른 항공·숙소로 바꾼다. 금액은 보내지 않는다(서버가 후보 금액으로 다시 계산한다).

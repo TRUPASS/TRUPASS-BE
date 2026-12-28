@@ -180,6 +180,17 @@ public class StepUpTestSupport {
     return ((Number) JsonPath.read(registered, "$.result.passkeyId")).longValue();
   }
 
+  /** {@link #registrationVerify(Session, String)}에 기기 이름을 더해 보낸다. */
+  public ResultActions registrationVerify(Session session, String credentialJson, String deviceName)
+      throws Exception {
+    return mockMvc.perform(
+        post("/passkeys/registration/verify")
+            .header("Authorization", session.bearer())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                "{\"credential\":" + credentialJson + ",\"deviceName\":\"" + deviceName + "\"}"));
+  }
+
   /** {@code POST /step-up/options}. */
   public ResultActions stepUpOptions(
       Session session, StepUpAction action, @Nullable String targetId) throws Exception {
@@ -266,6 +277,7 @@ public class StepUpTestSupport {
         false,
         false,
         List.of(),
+        null,
         clock.instant());
   }
 }

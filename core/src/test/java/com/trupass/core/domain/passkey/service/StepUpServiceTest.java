@@ -319,6 +319,7 @@ class StepUpServiceTest {
             false,
             false,
             List.of(),
+            null,
             createdAt);
     ReflectionTestUtils.setField(passkey, "id", id);
     return passkey;
