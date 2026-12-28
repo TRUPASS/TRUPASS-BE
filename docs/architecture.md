@@ -142,7 +142,7 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
-| `search` | `SearchController`(`POST·GET /searches`, `…/versions/{no}`와 그 아래 `progress` · `cancel` · `offers` · `combination`), `SearchCommandService`(검색 · 수정 요청 시작), `SearchRunner`(조건 읽기 → 검색 → 순위 → 조합), `ResultSearcher` · `ResultRanker`(후보와 순위), `TripRecommendationService`(AI에게 고르게 하기), `FlightSearchClient` · `StaySearchClient`(Duffel · Kiwi · 마이리얼트립 · Ignav / LiteAPI · 마이리얼트립 · SerpApi), `FxRateClient`, `TravelInfoClient`(외교부), `SearchErrorCode` | |
+| `search` | `SearchController`(`POST·GET /searches`, `…/versions/{no}`와 그 아래 `progress` · `answers` · `cancel` · `offers` · `combination`), `SearchCommandService`(검색 · 수정 요청 시작), `SearchRunner`(조건 읽기 → 검색 → 순위 → 조합), `ResultSearcher` · `ResultRanker`(후보와 순위), `TripRecommendationService` · `StayTaste`(AI에게 고르게 하기), `SearchQuestionPlanner` · `UnansweredSearchExpirer`(되묻기, V44), `BudgetAlternativeFinder`(예산 대안, V46), `SearchActivityLog`(진행 과정, V47), `FlightSearchClient` · `StaySearchClient`(Duffel · Kiwi · 마이리얼트립 · Ignav / LiteAPI · 마이리얼트립 · SerpApi), `FxRateClient`, `TravelInfoClient`(외교부), `SearchErrorCode` | |
 | `passkey` | `PasskeyController`(`/passkeys`, `/passkeys/reset`), `StepUpController`(`/step-up`: 본인 재확인), `PasskeyService`, `PasskeyResetService`(V29), `StepUpService`, `OldCardRemover`, `WebAuthnVerifier` → `Webauthn4jVerifier`, `PasskeyErrorCode` | |
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
@@ -483,11 +483,12 @@ agent/
 ├── pyproject.toml         의존성 (uv로 관리)
 ├── src/trupass_agent/     실행 입구 (`trupass_agent.main:app`), 문장을 읽는 ADK 에이전트, 환경 변수
 ├── trupass-ai/app/        실제로 일하는 코드
-│   ├── api/               HTTP 입구 (여행 문장 · 조합 추천 · 장소 선정)
+│   ├── api/               HTTP 입구 (여행 문장 · 조합 추천 · 바꿀 조건 고르기 · 장소 선정)
 │   ├── services/          모델 호출(Gemini · Claude), 넘기기, 추천, 예산 계산
 │   ├── prompts/           모델에 주는 지시문 (Markdown)
 │   ├── domain/            입출력 형식과 검증 규칙
-│   └── core/              설정, 캐시, 문장 보관
+│   └── core/              설정, 캐시, 제한 시간, 문장 보관
+├── trupass-ai/evals/      추천 품질 평가 (손으로 실행한다. CI에서는 모델을 부르지 않는다)
 └── tests/                 (`trupass-ai/tests`에도 있다)
 ```
 
@@ -498,7 +499,8 @@ agent/
 | core가 부르는 곳 | 하는 일 | 실패하면 |
 | --- | --- | --- |
 | `POST /api/v1/trips/plan` (`search`) | 세 문장을 검색 조건으로 바꾼다 | 검색을 실패로 끝낸다 |
-| `POST /api/v1/trips/recommend` (`search`) | core가 추린 후보 안에서 조합을 고르고 이유를 적는다 | 검색을 실패로 끝낸다 |
+| `POST /api/v1/trips/recommend` (`search`) | core가 추린 후보 안에서 취향에 맞는 조합을 고르고 이유를 적는다 | 추천 조합 없이 검색을 끝낸다. 순위와 기본 조합은 core 규칙으로 정한다 |
+| `POST /api/v1/trips/next-actions` (`search`) | 예산 안 조합이 없을 때 바꿔도 되는 조건(하루 일찍 · 하루 늦게 · 1박 줄이기)을 고른다 | 하루 앞뒤로 옮기기 → 1박 줄이기 순서로 찾는다 |
 | `POST /api/v1/places/select` (`place`) | core가 추린 장소 가운데 고르고 한 줄 이유를 적는다 | 점수 순으로 고른다 |
 
 - agent는 **외부 상품 · 결제 API(Duffel, 토스 등)를 부르지 않는다.** 모델(Gemini · Claude)만 부르고, 상품은 core가 찾아서 넘긴다.
