@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -81,15 +82,22 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
     int before = searches();
     clock.advance(Duration.ofHours(12));
     CountDownLatch go = new CountDownLatch(1);
+    List<Future<Boolean>> started = new ArrayList<>();
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       for (int i = 0; i < 8; i++) {
-        pool.submit(() -> {
-          go.await();
-          return watchStore.advance(watchId);
-        });
+        started.add(
+            pool.submit(() -> {
+              go.await();
+              return watchStore.advance(watchId);
+            }));
       }
       go.countDown();
     }
+    int winners = 0;
+    for (Future<Boolean> one : started) {
+      winners += one.get() ? 1 : 0;
+    }
+    assertThat(winners).isEqualTo(1);
     assertThat(searches()).isEqualTo(before + 1);
     assertThat(watch(watchId)).containsEntry("round_count", 1);
   }
