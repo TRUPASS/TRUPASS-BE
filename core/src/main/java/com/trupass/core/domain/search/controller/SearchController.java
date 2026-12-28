@@ -78,7 +78,8 @@ public class SearchController {
       summary = "검색 진행 상태",
       description =
           "검색 중 화면이 1.5초마다 읽는다. status 가 IN_PROGRESS 가 아니면 폴링을 멈춘다. COMPLETED 면 결과 화면으로, "
-              + "FAILED 면 failureReason 을, NEEDS_INPUT 이면 questions 를 보여 준다. 문장 해석(PARSING)이 끝나기 전에는 조건 칸이 null 이다.")
+              + "FAILED 면 failureReason 을, NEEDS_INPUT 이면 questions 를 보여 준다. 문장 해석(PARSING)이 끝나기 전에는 조건 칸이 null 이다. "
+              + "activities 는 지금까지 한 일을 오래된 것부터 준다. text 를 그대로 보여 준다.")
   public ApiResponse<SearchResDTO.Progress> progress(
       @LoginUserId Long userId, @PathVariable Long searchId, @PathVariable int versionNo) {
     return ApiResponse.onSuccess(queryService.progress(userId, searchId, versionNo));

@@ -881,6 +881,9 @@ class SearchFlowTest {
     Thread.sleep(300);
     progress(token, searchId)
         .andExpect(jsonPath("$.result.status").value("CANCELED"))
+        // 취소한 뒤에는 과정을 더 적지 않는다
+        .andExpect(
+            jsonPath("$.result.activities[?(@.text != '문장에서 여행 조건을 찾는 중입니다.')]").value(empty()))
         .andExpect(jsonPath("$.result.flightOfferCount").isEmpty());
     combination(token, searchId)
         .andExpect(status().isNotFound())
@@ -1107,6 +1110,28 @@ class SearchFlowTest {
                 + "}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.result.totalAmount").value(total));
+  }
+
+  @Test
+  void 검색하는_동안_한_일을_진행_상태로_차례로_준다() throws Exception {
+    overBudgetUntilNextDay();
+    given(agentClient.nextActions(any()))
+        .willReturn(new AgentClientResDTO.NextActions(List.of("DEPART_LATER")));
+    String token = accessToken("sub-search-activity");
+    DocumentContext done = awaitFinished(token, startedId(token));
+
+    List<String> texts = done.read("$.result.activities[*].text");
+    assertThat(texts)
+        .startsWith("문장에서 여행 조건을 찾는 중입니다.")
+        .containsSubsequence(
+            "항공편 3개를 찾았습니다. 숙소를 확인하는 중입니다.",
+            "예산 안 조합이 없어 날짜를 바꿔도 되는지 확인하는 중입니다.",
+            "하루 늦게 떠나는 일정을 찾는 중입니다.",
+            "날짜를 바꿔 예산 안 조합 1개를 찾았습니다.")
+        .contains("AI가 취향에 맞는 조합을 고르는 중입니다.");
+    assertThat(texts.get(1)).endsWith("까지 항공과 숙소를 찾는 중입니다.");
+    List<String> times = done.read("$.result.activities[*].at");
+    assertThat(times).hasSameSizeAs(texts).doesNotContainNull();
   }
 
   @Test
@@ -1760,6 +1785,8 @@ class SearchFlowTest {
         .andExpect(jsonPath("$.result.versionNo").value(1))
         .andExpect(jsonPath("$.result.status").value("IN_PROGRESS"));
     DocumentContext progress = awaitFinished(token, searchId);
+    assertThat(progress.<List<String>>read("$.result.activities[*].text"))
+        .startsWith("문장에서 여행 조건을 찾는 중입니다.", "답해 주신 조건으로 검색을 이어 갑니다.");
 
     assertThat(progress.read("$.result.status", String.class)).isEqualTo("COMPLETED");
     assertThat(progress.read("$.result.destinationCity", String.class)).isEqualTo("오사카");

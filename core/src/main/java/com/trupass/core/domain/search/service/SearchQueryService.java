@@ -13,6 +13,7 @@ import com.trupass.core.domain.search.entity.SearchVersion;
 import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.exception.CombinationErrorCode;
+import com.trupass.core.domain.search.repository.SearchActivityRepository;
 import com.trupass.core.domain.search.repository.SearchAlternativeRepository;
 import com.trupass.core.domain.search.repository.SearchCombinationRepository;
 import com.trupass.core.domain.search.repository.SearchConditionRepository;
@@ -68,6 +69,7 @@ public class SearchQueryService {
   private final SearchFlightStayRepository flightStayRepository;
   private final SearchOptionRepository optionRepository;
   private final SearchAlternativeRepository alternativeRepository;
+  private final SearchActivityRepository activityRepository;
   private final SearchVersionRepository versionRepository;
   private final CityCatalog cities;
   private final FlightSearchClient flightSearchClient;
@@ -84,6 +86,7 @@ public class SearchQueryService {
       SearchFlightStayRepository flightStayRepository,
       SearchOptionRepository optionRepository,
       SearchAlternativeRepository alternativeRepository,
+      SearchActivityRepository activityRepository,
       SearchVersionRepository versionRepository,
       CityCatalog cities,
       FlightSearchClient flightSearchClient,
@@ -98,6 +101,7 @@ public class SearchQueryService {
     this.flightStayRepository = flightStayRepository;
     this.optionRepository = optionRepository;
     this.alternativeRepository = alternativeRepository;
+    this.activityRepository = activityRepository;
     this.versionRepository = versionRepository;
     this.cities = cities;
     this.flightSearchClient = flightSearchClient;
@@ -142,7 +146,10 @@ public class SearchQueryService {
         v.getFailureReason(),
         v.getStartedAt(),
         v.getCompletedAt(),
-        questions(v));
+        questions(v),
+        activityRepository.findBySearchVersionIdOrderByIdAsc(v.getId()).stream()
+            .map(a -> new SearchResDTO.Activity(a.getText(), a.getCreatedAt()))
+            .toList());
   }
 
   private static List<SearchResDTO.Question> questions(SearchVersion v) {
