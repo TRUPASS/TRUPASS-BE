@@ -64,6 +64,7 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
 
   @Autowired AutoPaymentPayer payer;
+  @Autowired AutoPaymentStore paymentStore;
   @Autowired AutoPaymentResultMailer resultMailer;
   @Autowired PriceWatchService service;
   @MockitoSpyBean PaymentClient paymentClient;
@@ -101,7 +102,9 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
   void 여러_서버가_동시에_결제하려_해도_한_번만_결제한다() throws Exception {
     long watchId = buying();
     clock.advance(Duration.ofMinutes(3));
-    together(8, i -> payer.payDue());
+    var due = paymentStore.due();
+    assertThat(due).hasSize(1);
+    together(8, i -> payer.pay(due.getFirst()));
     awaitWatch(watchId, "COMPLETED");
     assertPaid(500_000L);
   }
