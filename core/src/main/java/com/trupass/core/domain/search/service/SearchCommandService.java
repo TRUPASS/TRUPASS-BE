@@ -4,6 +4,7 @@ import com.trupass.core.domain.search.dto.SearchReqDTO;
 import com.trupass.core.domain.search.dto.SearchResDTO;
 import com.trupass.core.domain.search.entity.Search;
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchOrigin;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.event.SearchChangedEvent;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
@@ -69,7 +70,7 @@ public class SearchCommandService {
    */
   @Transactional
   public SearchResDTO.Started start(Long userId, SearchReqDTO.Start request) {
-    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+    if (searching(userId)) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
     }
     if (request.autoPayment() != null) {
@@ -121,7 +122,7 @@ public class SearchCommandService {
   @Transactional
   public SearchResDTO.Started revise(Long userId, Long searchId, SearchReqDTO.Revise request) {
     Search search = finder.search(userId, searchId);
-    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+    if (searching(userId)) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
     }
     rateLimiter.acquire(userId);
@@ -170,7 +171,7 @@ public class SearchCommandService {
     if (UnansweredSearchExpirer.expired(version.getAskedAt(), now)) {
       throw new GeneralException(SearchErrorCode.ANSWER_EXPIRED);
     }
-    if (versionRepository.existsByUserIdAndStatus(userId, SearchStatus.IN_PROGRESS)) {
+    if (searching(userId)) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
     }
 
@@ -211,5 +212,11 @@ public class SearchCommandService {
     version.cancel(clock.instant());
     events.publishEvent(new SearchFinishedEvent(searchId, versionNo, version.getStatus()));
     return new SearchResDTO.Canceled(searchId, versionNo, version.getStatus().name());
+  }
+
+  /** 사용자가 직접 시작한 검색이 돌고 있는가. 조건부 자동 결제가 뒤에서 하는 검색은 세지 않는다. */
+  private boolean searching(Long userId) {
+    return versionRepository.existsByUserIdAndStatusAndOrigin(
+        userId, SearchStatus.IN_PROGRESS, SearchOrigin.USER);
   }
 }

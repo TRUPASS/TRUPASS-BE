@@ -1,6 +1,7 @@
 package com.trupass.core.domain.search.repository;
 
 import com.trupass.core.domain.search.entity.SearchVersion;
+import com.trupass.core.domain.search.entity.enums.SearchOrigin;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
@@ -21,7 +22,8 @@ public interface SearchVersionRepository extends JpaRepository<SearchVersion, Lo
   List<SearchVersion> findBySearchIdOrderByVersionNoDesc(Long searchId);
 
   /**
-   * 한 사용자의 검색마다 버전 하나: 상태가 {@code statuses}인 버전 중 번호가 가장 큰 것. 그런 버전이 없는 검색은 나오지 않는다. 최근에 시작한 것부터.
+   * 한 사용자의 검색마다 버전 하나: 상태가 {@code statuses}인 버전 중 번호가 가장 큰 것. 그런 버전이 없는 검색과 조건부 자동 결제가 돌린 검색은 나오지
+   * 않는다. 최근에 시작한 것부터.
    *
    * <p>내 검색은 {@code idx_searches_user_id}로, 검색의 버전은 {@code (search_id, version_no)} 유니크 인덱스로 찾는다.
    */
@@ -30,6 +32,7 @@ public interface SearchVersionRepository extends JpaRepository<SearchVersion, Lo
       select v from SearchVersion v
       where v.searchId in (select s.id from Search s where s.userId = :userId)
         and v.status in :statuses
+        and v.origin = com.trupass.core.domain.search.entity.enums.SearchOrigin.USER
         and v.versionNo = (
           select max(o.versionNo) from SearchVersion o
           where o.searchId = v.searchId and o.status in :statuses)
@@ -40,7 +43,7 @@ public interface SearchVersionRepository extends JpaRepository<SearchVersion, Lo
       @Param("statuses") Collection<SearchStatus> statuses,
       Limit limit);
 
-  boolean existsByUserIdAndStatus(Long userId, SearchStatus status);
+  boolean existsByUserIdAndStatusAndOrigin(Long userId, SearchStatus status, SearchOrigin origin);
 
   List<SearchVersion> findByStatus(SearchStatus status);
 

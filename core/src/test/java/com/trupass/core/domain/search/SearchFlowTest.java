@@ -17,9 +17,11 @@ import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -39,6 +41,7 @@ import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchActivityRepository;
 import com.trupass.core.domain.search.repository.SearchFlightOfferRepository;
 import com.trupass.core.domain.search.service.SearchQueryService;
+import com.trupass.core.domain.search.service.SearchWatchService;
 import com.trupass.core.domain.search.service.SelectedTrip;
 import com.trupass.core.domain.search.service.StaleSearchCleaner;
 import com.trupass.core.domain.search.service.UnansweredSearchExpirer;
@@ -76,6 +79,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -124,6 +128,8 @@ class SearchFlowTest {
   @Autowired StaleSearchCleaner staleSearchCleaner;
   @Autowired UnansweredSearchExpirer unansweredSearchExpirer;
   @Autowired SearchQueryService searchQueryService;
+  @Autowired SearchWatchService searchWatchService;
+  @Autowired TransactionTemplate transaction;
   @Autowired SearchFlightOfferRepository flightOfferRepository;
   @Autowired SearchActivityRepository activityRepository;
   @Autowired JdbcTemplate jdbc;
@@ -1998,6 +2004,129 @@ class SearchFlowTest {
             .header("Authorization", "Bearer " + token)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+  }
+
+  // ---- 저장한 조건으로 다시 검색(조건부 자동 결제) ----
+
+  @Test
+  void 저장한_조건으로_다시_검색하면_문장을_다시_해석하지_않고_AI도_부르지_않는다() throws Exception {
+    String token = accessToken("sub-watch-criteria");
+    long sourceId = startedId(token);
+    awaitFinished(token, sourceId);
+    // 날이 지나 같은 문장이 다른 날짜로 읽히더라도 처음 정한 날짜로 찾아야 한다.
+    clearInvocations(agentClient);
+
+    long watchId = watchSearch(token, sourceId, 700_000);
+    DocumentContext watched = awaitFinished(token, watchId);
+
+    assertThat(watched.read("$.result.status", String.class)).isEqualTo("COMPLETED");
+    DocumentContext source = awaitFinished(token, sourceId);
+    for (String field : List.of("departDateFrom", "returnDate", "adultCount", "destinationCity")) {
+      Object expected = source.read("$.result." + field);
+      Object actual = watched.read("$.result." + field);
+      assertThat(actual).as(field).isEqualTo(expected);
+    }
+    version(token, watchId).andExpect(jsonPath("$.result.budgetAmount").value(700_000));
+    verifyNoInteractions(agentClient);
+  }
+
+  @Test
+  void 다시_검색하는_동안에도_새_검색을_시작할_수_있고_최근_검색에는_나오지_않는다() throws Exception {
+    String token = accessToken("sub-watch-parallel");
+    long sourceId = startedId(token);
+    awaitFinished(token, sourceId);
+    CountDownLatch gate = new CountDownLatch(1);
+    willAnswer(
+            invocation -> {
+              gate.await(10, TimeUnit.SECONDS);
+              return List.of(flight("KE", "KE703", 380_000));
+            })
+        .given(flightSearchClient)
+        .search(any());
+    try {
+      long watchId = watchSearch(token, sourceId, 700_000);
+      start(token, START).andExpect(status().isOk());
+      start(token, START).andExpect(jsonPath("$.code").value("SEARCH409_1"));
+      gate.countDown();
+      awaitFinished(token, watchId);
+
+      String recent =
+          mockMvc
+              .perform(get("/searches").header("Authorization", "Bearer " + token))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse()
+              .getContentAsString(StandardCharsets.UTF_8);
+      assertThat(recent)
+          .contains("\"searchId\":" + sourceId)
+          .doesNotContain("\"searchId\":" + watchId + ",");
+    } finally {
+      gate.countDown();
+    }
+  }
+
+  @Test
+  void 목표가_이하의_조합이_있으면_골라_두고_없으면_가장_싼_가격만_알려_준다() throws Exception {
+    String token = accessToken("sub-watch-choose");
+    long sourceId = startedId(token);
+    awaitFinished(token, sourceId);
+
+    // 가장 싼 조합은 항공 38만 원 + 숙소 25만 원이다.
+    long exact = watchSearch(token, sourceId, 630_000);
+    awaitFinished(token, exact);
+    assertThat(choose(exact, 630_000))
+        .isEqualTo(new SearchWatchService.Match(Money.krw(630_000), true));
+    combination(token, exact).andExpect(jsonPath("$.result.totalAmount").value(630_000));
+
+    long tooLow = watchSearch(token, sourceId, 629_999);
+    awaitFinished(token, tooLow);
+    assertThat(choose(tooLow, 629_999))
+        .isEqualTo(new SearchWatchService.Match(Money.krw(630_000), false));
+  }
+
+  @Test
+  void 날짜를_넓혀_찾은_항공편은_목표가보다_싸도_고르지_않는다() throws Exception {
+    String token = accessToken("sub-watch-dates");
+    long sourceId = startedId(token);
+    awaitFinished(token, sourceId);
+    long watchId = watchSearch(token, sourceId, 700_000);
+    awaitFinished(token, watchId);
+    // 결과 화면이 하루 뒤 항공편을 보여 준 것과 같은 상태.
+    jdbc.update(
+        "UPDATE search_flight_offers SET outbound_departing_at = outbound_departing_at + interval '1 day'"
+            + " WHERE search_version_id = (SELECT id FROM search_versions WHERE search_id = ?)",
+        watchId);
+
+    assertThat(choose(watchId, 700_000)).isEqualTo(new SearchWatchService.Match(null, false));
+  }
+
+  @Test
+  void 원하는_시간대나_리뷰_점수를_지키지_못한_후보도_고르지_않는다() throws Exception {
+    String token = accessToken("sub-watch-conditions");
+    long sourceId = startedId(token);
+    awaitFinished(token, sourceId);
+    long watchId = watchSearch(token, sourceId, 700_000);
+    awaitFinished(token, watchId);
+
+    jdbc.update(
+        "UPDATE search_versions SET depart_time_from = '00:00', depart_time_to = '00:01' WHERE search_id = ?",
+        watchId);
+    assertThat(choose(watchId, 700_000).matched()).isFalse();
+    jdbc.update(
+        "UPDATE search_versions SET depart_time_from = NULL, depart_time_to = NULL,"
+            + " min_review_score = 10 WHERE search_id = ?",
+        watchId);
+    assertThat(choose(watchId, 700_000).matched()).isFalse();
+  }
+
+  private long watchSearch(String token, long sourceId, long target) throws Exception {
+    long userId = userId(token);
+    return transaction.execute(
+        tx -> searchWatchService.start(userId, sourceId, 1, Money.krw(target)));
+  }
+
+  private SearchWatchService.Match choose(long searchId, long target) {
+    return transaction.execute(tx -> searchWatchService.choose(searchId, 1, Money.krw(target)));
   }
 
   // ---- 요청 ----

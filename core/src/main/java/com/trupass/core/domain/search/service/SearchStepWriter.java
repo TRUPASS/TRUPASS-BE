@@ -120,6 +120,7 @@ public class SearchStepWriter {
         criteria.departureTimeFrom(),
         criteria.departureTimeTo(),
         criteria.assumptions());
+    version.fixCriteria(PendingInputJson.write(FixedCriteria.of(criteria)));
     conditionRepository.saveAll(SearchConditionBuilder.build(versionId, criteria));
     version.moveTo(ProgressStep.FLIGHT);
     return true;

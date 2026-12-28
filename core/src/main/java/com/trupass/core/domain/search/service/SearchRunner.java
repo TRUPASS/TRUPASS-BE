@@ -155,10 +155,14 @@ public class SearchRunner implements DisposableBean {
 
     // 1. 문장 해석. 출발지는 문장에서만 찾는다(없으면 resolver가 서울로 채우고 안내를 남긴다).
     // 수정 요청으로 만든 버전이면 지금까지 반영된 수정 요청을 항공 문장 뒤에 붙인다.
+    // 조건부 자동 결제가 다시 하는 검색이면 처음 정한 조건을 그대로 쓴다. 다시 해석하면 "다음 주" 같은 말의 날짜가 바뀐다.
     // 되묻기에 답한 검색이면 답을 합쳐 저장해 둔 조건을 쓰고 AI를 부르지 않는다.
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
     AgentClientResDTO.Requirements requirements;
-    if (version.getAnswerText() != null) {
+    if (version.isWatch()) {
+      activities.record(versionId, "정해 둔 조건으로 가격을 다시 확인하는 중입니다.");
+      requirements = PendingInputJson.requirements(version.getFixedCriteria());
+    } else if (version.getAnswerText() != null) {
       activities.record(versionId, "답해 주신 조건으로 검색을 이어 갑니다.");
       requirements = PendingInputJson.requirements(version.getPendingRequirements());
     } else {
@@ -209,7 +213,11 @@ public class SearchRunner implements DisposableBean {
         startAlternatives(version, criteria, ranked);
 
     // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
-    AiPicks picks = aiPicks(version, criteria, ranked.forAgent(), preference);
+    // 다시 하는 검색은 가격만 보므로 AI를 부르지 않는다.
+    AiPicks picks =
+        version.isWatch()
+            ? AiPicks.NO_TASTE
+            : aiPicks(version, criteria, ranked.forAgent(), preference);
 
     // 4. 저장하고 끝낸다.
     List<BudgetAlternative> alternatives = searchingAlternatives.join();
@@ -242,11 +250,15 @@ public class SearchRunner implements DisposableBean {
             MONTH_DAY.format(criteria.returnDate()));
   }
 
-  /** 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지 진행한다. */
+  /**
+   * 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가고 조건부 자동 결제는 조건을 바꾸지 않으므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지
+   * 진행한다.
+   */
   private CompletableFuture<List<BudgetAlternative>> startAlternatives(
       SearchVersion version, SearchCriteria criteria, RankedResults ranked) {
     try {
-      if (!autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
+      if (!version.isWatch()
+          && !autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
         return alternativeFinder.start(
             criteria,
             ranked,
