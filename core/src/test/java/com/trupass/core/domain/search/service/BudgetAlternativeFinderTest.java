@@ -54,6 +54,7 @@ class BudgetAlternativeFinderTest {
 
   private final ResultRanker ranker = new ResultRanker(usd1400());
   private final List<SearchClientReqDTO.Flight> flightRequests = new CopyOnWriteArrayList<>();
+  private final List<String> activities = new CopyOnWriteArrayList<>();
   private final List<SearchClientReqDTO.Stay> stayRequests = new CopyOnWriteArrayList<>();
 
   @Test
@@ -146,6 +147,32 @@ class BudgetAlternativeFinderTest {
             Map.entry(AlternativeKind.DEPART_LATER, DEPARTURE.plusDays(1)),
             Map.entry(AlternativeKind.ONE_NIGHT_LESS, DEPARTURE));
     assertThat(flightRequests).isEmpty();
+  }
+
+  @Test
+  void 하는_일을_차례로_알린다() {
+    find(budget(), 900_000, Map.of(SHORTER, 600_000L));
+
+    assertThat(activities)
+        .containsExactly(
+            "예산 안 조합이 없어 날짜를 바꿔도 되는지 확인하는 중입니다.",
+            "하루 일찍 떠나는 일정과 하루 늦게 떠나는 일정을 찾는 중입니다.",
+            "1박 줄인 일정을 찾는 중입니다.",
+            "날짜를 바꿔 예산 안 조합 1개를 찾았습니다.");
+
+    activities.clear();
+    chooser = possible -> List.of(AlternativeKind.ONE_NIGHT_LESS);
+    find(budget(), 900_000, Map.of());
+    assertThat(activities).last().isEqualTo("날짜를 바꿔도 예산 안 조합을 찾지 못했습니다.");
+
+    activities.clear();
+    chooser = possible -> List.of();
+    find(budget(), 900_000, Map.of());
+    assertThat(activities).last().isEqualTo("바꿔도 되는 날짜가 없어 요청한 날짜의 조합만 보여 드립니다.");
+
+    activities.clear();
+    find(budget(), 100_000, Map.of());
+    assertThat(activities).isEmpty();
   }
 
   @Test
@@ -280,7 +307,7 @@ class BudgetAlternativeFinderTest {
             timeLimit,
             Duration.ofMillis(300));
     try {
-      return finder.start(criteria, ranked, chooser).join();
+      return finder.start(criteria, ranked, chooser, activities::add).join();
     } finally {
       finder.destroy();
     }

@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,9 +59,11 @@ public class SearchRunner implements DisposableBean {
   static final int MAX_CONCURRENT_SEARCHES = 20;
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final int MAX_REVISIONS = 4;
+  private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("M월 d일");
 
   private final SearchVersionRepository versionRepository;
   private final SearchStepWriter writer;
+  private final SearchActivityLog activities;
   private final TripRecommendationService recommendationService;
   private final AgentClient agentClient;
   private final SearchCriteriaResolver resolver;
@@ -75,6 +78,7 @@ public class SearchRunner implements DisposableBean {
   public SearchRunner(
       SearchVersionRepository versionRepository,
       SearchStepWriter writer,
+      SearchActivityLog activities,
       TripRecommendationService recommendationService,
       AgentClient agentClient,
       SearchCriteriaResolver resolver,
@@ -86,6 +90,7 @@ public class SearchRunner implements DisposableBean {
       Clock clock) {
     this.versionRepository = versionRepository;
     this.writer = writer;
+    this.activities = activities;
     this.recommendationService = recommendationService;
     this.agentClient = agentClient;
     this.resolver = resolver;
@@ -154,8 +159,10 @@ public class SearchRunner implements DisposableBean {
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
     AgentClientResDTO.Requirements requirements;
     if (version.getAnswerText() != null) {
+      activities.record(versionId, "답해 주신 조건으로 검색을 이어 갑니다.");
       requirements = PendingInputJson.requirements(version.getPendingRequirements());
     } else {
+      activities.record(versionId, "문장에서 여행 조건을 찾는 중입니다.");
       requirements = interpret(version);
       if (version.isAskBack()) {
         List<SearchQuestion> questions = questionPlanner.plan(requirements, today);
@@ -171,6 +178,7 @@ public class SearchRunner implements DisposableBean {
     }
     SearchCriteria criteria = resolver.resolve(requirements, null, today);
     proceed(writer.saveCriteria(versionId, criteria));
+    activities.record(versionId, searchingText(criteria));
 
     // 회원 성향(연령대 · 관심사)은 문장 조건을 보조하는 근거로만 쓴다. 숙소 후보를 고를 때와 AI 추천에 함께 쓴다.
     UserResDTO.TravelPreference preference = travelPreference(version.getUserId());
@@ -181,10 +189,19 @@ public class SearchRunner implements DisposableBean {
             criteria,
             StayTaste.of(criteria, preference == null ? null : preference.interests()),
             timings,
-            flightCount -> proceed(writer.flightsDone(versionId, flightCount)));
+            flightCount -> {
+              proceed(writer.flightsDone(versionId, flightCount));
+              if (flightCount > 0) {
+                activities.record(versionId, "항공편 " + flightCount + "개를 찾았습니다. 숙소를 확인하는 중입니다.");
+              }
+            });
     Instant priceCheckedAt = clock.instant();
     proceed(writer.staysDone(versionId, searched.stayOfferCount()));
     RankedResults ranked = searched.ranked();
+    if (ranked.widenedDays() > 0) {
+      activities.record(versionId, "요청한 날짜의 항공편이 적어 앞뒤 " + ranked.widenedDays() + "일까지 넓혀 찾았습니다.");
+    }
+    activities.record(versionId, "숙소 " + searched.stayOfferCount() + "개를 찾았습니다.");
 
     // 예산 안 조합이 없으면 날짜를 바꿔 다시 찾는다. AI 추천과 동시에 돌려 기다리는 시간을 줄인다.
     CompletableFuture<List<BudgetAlternative>> searchingAlternatives =
@@ -216,13 +233,24 @@ public class SearchRunner implements DisposableBean {
         timings);
   }
 
+  private static String searchingText(SearchCriteria criteria) {
+    return "%s, %s부터 %s까지 항공과 숙소를 찾는 중입니다."
+        .formatted(
+            criteria.destination().nameKo(),
+            MONTH_DAY.format(criteria.departureDate()),
+            MONTH_DAY.format(criteria.returnDate()));
+  }
+
   /** 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지 진행한다. */
   private CompletableFuture<List<BudgetAlternative>> startAlternatives(
       SearchVersion version, SearchCriteria criteria, RankedResults ranked) {
     try {
       if (!autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
         return alternativeFinder.start(
-            criteria, ranked, possible -> chooseKinds(version, criteria, possible));
+            criteria,
+            ranked,
+            possible -> chooseKinds(version, criteria, possible),
+            text -> activities.record(version.getId(), text));
       }
     } catch (RuntimeException e) {
       log.error("search {} budget alternatives skipped", version.getId(), e);
@@ -303,6 +331,7 @@ public class SearchRunner implements DisposableBean {
     if (!hasTaste(criteria, preference)) {
       return AiPicks.NO_TASTE;
     }
+    activities.record(version.getId(), "AI가 취향에 맞는 조합을 고르는 중입니다.");
     try {
       AgentClientResDTO.Recommend recommendation =
           agentClient.recommend(
