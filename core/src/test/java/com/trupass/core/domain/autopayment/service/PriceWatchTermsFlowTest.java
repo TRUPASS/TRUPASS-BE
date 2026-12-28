@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -172,12 +174,7 @@ class PriceWatchTermsFlowTest extends PriceWatchFlowSupport {
             jdbc.queryForObject(
                 "SELECT reason FROM auto_payments WHERE price_watch_id = ?", String.class, watchId))
         .isEqualTo("NIGHT_NOT_AGREED");
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM checkouts WHERE user_id = ? AND approved_at IS NOT NULL",
-                Integer.class,
-                userId))
-        .isZero();
+    assertNotApproved();
   }
 
   @Test
@@ -192,7 +189,50 @@ class PriceWatchTermsFlowTest extends PriceWatchFlowSupport {
     awaitWatch(watchId, "COMPLETED");
   }
 
+  // ---------------------------------------------------------------- 서명한 조건
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "UPDATE price_watches SET target_amount = 900000 WHERE id = ?",
+        "UPDATE price_watches SET deadline_at = deadline_at + interval '1 day' WHERE id = ?",
+        "UPDATE price_watches SET wait_minutes = 4 WHERE id = ?",
+        "UPDATE price_watches SET night_payment_agreed = true WHERE id = ?",
+        "UPDATE price_watches SET check_hour = 10 WHERE id = ?",
+        "UPDATE price_watches SET traveler_ids = traveler_ids[1:1] WHERE id = ?",
+        "UPDATE price_watches SET signed_payload = NULL WHERE id = ?",
+        "UPDATE price_watches SET target_amount = 900000,"
+            + " signed_payload = replace(signed_payload, '500000', '900000') WHERE id = ?",
+        "UPDATE auto_payments SET amount = 500001 WHERE price_watch_id = ?",
+        "UPDATE auto_payments SET traveler_ids = '{}' WHERE price_watch_id = ?",
+        "UPDATE auto_payments SET notice_sent_at = notice_sent_at + interval '1 minute'"
+            + " WHERE price_watch_id = ?",
+      })
+  void 서명한_조건과_하나라도_다르면_결제하지_않고_끝낸다(String tamper) throws Exception {
+    long watchId = registered();
+    startRound(watchId);
+    reachTarget(watchId);
+    awaitStatus(roundSearch(watchId), "SCHEDULED");
+    jdbc.update(tamper, watchId);
+
+    clock.advance(Duration.ofMinutes(3));
+    payer.payDue();
+    assertThat(watch(watchId))
+        .containsEntry("status", "FAILED")
+        .containsEntry("reason", "TERMS_NOT_SIGNED");
+    assertNotApproved();
+  }
+
   // ---------------------------------------------------------------- 도우미
+
+  private void assertNotApproved() {
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM checkouts WHERE user_id = ? AND approved_at IS NOT NULL",
+                Integer.class,
+                userId))
+        .isZero();
+  }
 
   private void at(String seoulTime) {
     clock.set(seoul(seoulTime));

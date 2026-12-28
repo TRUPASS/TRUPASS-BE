@@ -32,6 +32,8 @@ public enum AutoPaymentReason {
   QUOTE_TOO_SHORT,
   /** 밤(23시~8시)에 결제하게 되는데 사용자가 동의하지 않았다. */
   NIGHT_NOT_AGREED,
+  /** 저장된 조건이 사용자가 서명한 조건과 다르거나 서명한 기록이 없다. */
+  TERMS_NOT_SIGNED,
   /** 기한 안에 안내 메일을 보내지 못했다. */
   NOTICE_NOT_SENT,
   /** 서버에서 자동 결제를 껐다. */

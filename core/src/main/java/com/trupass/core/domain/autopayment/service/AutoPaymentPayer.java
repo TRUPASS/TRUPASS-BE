@@ -9,7 +9,6 @@ import com.trupass.core.domain.mandate.exception.MandateErrorCode;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.global.apiPayload.code.BaseErrorCode;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
-import java.time.Clock;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
@@ -55,20 +54,17 @@ class AutoPaymentPayer {
   private final AutoPaymentPolicy policy;
   private final CheckoutService checkoutService;
   private final CheckoutTripService checkoutTripService;
-  private final Clock clock;
   private final AtomicBoolean running = new AtomicBoolean();
 
   AutoPaymentPayer(
       AutoPaymentStore store,
       AutoPaymentPolicy policy,
       CheckoutService checkoutService,
-      CheckoutTripService checkoutTripService,
-      Clock clock) {
+      CheckoutTripService checkoutTripService) {
     this.store = store;
     this.policy = policy;
     this.checkoutService = checkoutService;
     this.checkoutTripService = checkoutTripService;
-    this.clock = clock;
   }
 
   @Scheduled(
@@ -129,13 +125,15 @@ class AutoPaymentPayer {
     if (checkoutTripService.overlapsBooked(payment.getUserId(), checkoutId)) {
       throw new NotPayableException(AutoPaymentReason.DATE_CONFLICT);
     }
-    // 예정 시각은 낮이었어도 서버가 꺼져 있다가 밤에 다시 떴을 수 있다.
-    if (store.nightBlocked(payment, clock.instant())) {
-      throw new NotPayableException(AutoPaymentReason.NIGHT_NOT_AGREED);
-    }
     if (!store.startPaying(payment.getId())) {
       // 그사이 사용자가 멈췄다. 승인을 되돌린다. 이미 끝났으므로 이 까닭은 남지 않는다.
       throw new NotPayableException(AutoPaymentReason.PAYMENT_FAILED);
     }
+    // 줄을 잠근 뒤에 본다. 막히면 승인과 함께 되돌린다.
+    store
+        .refusedByWatch(payment.getId())
+        .ifPresent(reason -> {
+          throw new NotPayableException(reason);
+        });
   }
 }

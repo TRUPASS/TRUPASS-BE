@@ -137,6 +137,39 @@ class PriceWatchStore {
   }
 
   /**
+   * 결제 직전에, 사용자가 서명한 조건대로 결제하는지 본다. 승인 트랜잭션 안에서 자동 결제 줄을 잠근 뒤 부른다. 검색할 때 켠 자동 결제는 보지 않는다.
+   *
+   * @return 결제하면 안 되는 까닭
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<AutoPaymentReason> refusal(AutoPayment payment) {
+    if (payment.getPriceWatchId() == null) {
+      return Optional.empty();
+    }
+    PriceWatch watch = repository.findByIdForUpdate(payment.getPriceWatchId()).orElseThrow();
+    Instant now = clock.instant();
+    if (!PriceWatchPayload.signedAsIs(watch) || !within(watch, payment, now)) {
+      log.error("price watch {} does not match the signed terms, not paying", watch.getId());
+      return Optional.of(AutoPaymentReason.TERMS_NOT_SIGNED);
+    }
+    // 예정 시각은 낮이었어도 서버가 꺼져 있다가 밤에 다시 떴을 수 있다.
+    return watch.nightBlocked(now)
+        ? Optional.of(AutoPaymentReason.NIGHT_NOT_AGREED)
+        : Optional.empty();
+  }
+
+  /** 금액 · 여행자 · 기다린 시간이 서명한 조건 안에 있는가. */
+  private static boolean within(PriceWatch watch, AutoPayment payment, Instant now) {
+    return payment.getAmount() != null
+        && payment.getAmount() <= watch.getTarget().amount()
+        && watch.getTarget().currency().equals(payment.getCurrency())
+        && payment.getTravelerIds().equals(watch.getTravelerIds())
+        && payment.getNoticeSentAt() != null
+        && !now.isBefore(
+            payment.getNoticeSentAt().plus(Duration.ofMinutes(watch.getWaitMinutes())));
+  }
+
+  /**
    * 차례가 된 예약의 다음 일을 한다. 기한이 지났으면 끝내고, 끝나지 않는 회차는 포기하고, 아니면 이번 회차의 검색을 시작한다.
    *
    * <p>줄을 잠그고 차례를 다시 보므로 서버 여러 대가 함께 불러도 한 대만 시작한다. 검색과 회차를 한 트랜잭션에 적어, 어디서 꺼져도 회차 없는 검색이나 검색 없는

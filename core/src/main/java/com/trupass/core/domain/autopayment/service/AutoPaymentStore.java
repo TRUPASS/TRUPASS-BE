@@ -119,6 +119,12 @@ class AutoPaymentStore {
     return true;
   }
 
+  /** 조건부 자동 결제가 서명한 조건과 맞지 않아 결제하면 안 되는 까닭. {@link #startPaying}으로 줄을 잠근 트랜잭션에서 부른다. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<AutoPaymentReason> refusedByWatch(Long autoPaymentId) {
+    return priceWatches.refusal(repository.findByIdForUpdate(autoPaymentId).orElseThrow());
+  }
+
   /** 결제 직전 확인에서 막혀 끝낸다. 그사이 끝났거나 결제를 시작했으면 아무것도 하지 않는다. */
   @Transactional
   public void notPaid(Long autoPaymentId, AutoPaymentReason reason) {
