@@ -138,6 +138,18 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
+  void 제한_시각에_온_결과는_포기하기_전이어도_쓰지_않는다() throws Exception {
+    long watchId = registered();
+    startRound(watchId);
+    clock.advance(PriceWatchPolicy.ROUND_LIMIT);
+    watchFixtures.finish(roundSearch(watchId), 200_000, 100_000);
+    assertThat(watch(watchId))
+        .containsEntry("status", "WATCHING")
+        .containsEntry("last_amount", null);
+    assertThat(autoPayments()).isZero();
+  }
+
+  @Test
   void 기한이_지나면_검색하지_않고_끝내고_알린다() throws Exception {
     long watchId = registered();
     int before = searches();

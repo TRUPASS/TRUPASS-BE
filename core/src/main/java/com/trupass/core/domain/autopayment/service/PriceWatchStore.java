@@ -207,7 +207,8 @@ class PriceWatchStore {
       return;
     }
     Instant now = clock.instant();
-    if (event.status() == SearchStatus.COMPLETED) {
+    // 제한 시각이 지났으면 아직 포기했다고 적기 전이어도 결과를 쓰지 않는다.
+    if (event.status() == SearchStatus.COMPLETED && !watch.due(now)) {
       SearchWatchService.Match match =
           searchWatchService.choose(event.searchId(), event.versionNo(), watch.getTarget());
       watch.checked(match.lowest() == null ? null : match.lowest().amount(), now);
