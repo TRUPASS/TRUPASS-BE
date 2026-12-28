@@ -174,6 +174,16 @@ class PriceWatchStore {
     return true;
   }
 
+  /** 회차를 조금 미룬다. 차례에서 빼 두어야 뒤의 예약이 밀리지 않는다. */
+  @Transactional
+  public void postpone(Long priceWatchId) {
+    PriceWatch watch = repository.findByIdForUpdate(priceWatchId).orElseThrow();
+    Instant now = clock.instant();
+    if (watch.getStatus() == PriceWatchStatus.WATCHING && watch.due(now)) {
+      watch.postpone(now.plus(PriceWatchPolicy.POSTPONE), now);
+    }
+  }
+
   /** 기다려도 결제할 수 없게 돼 끝낸다. 그사이 상태가 바뀌었으면 아무것도 하지 않는다. */
   @Transactional
   public void fail(Long priceWatchId, AutoPaymentReason reason) {

@@ -95,7 +95,8 @@ class PriceWatchRunner {
         return false;
       }
       if (autoPayments.active(userId).isPresent()) {
-        // 직접 켠 자동 결제가 끝날 때까지 미룬다. 차례는 그대로라 다음 주기에 다시 본다.
+        // 직접 켠 자동 결제가 끝날 때까지 미룬다.
+        store.postpone(priceWatchId);
         return false;
       }
     }

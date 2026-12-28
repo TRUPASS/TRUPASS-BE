@@ -158,6 +158,13 @@ public class PriceWatch {
     this.updatedAt = now;
   }
 
+  /** 지금은 검색할 수 없어 회차를 시작하지 않고 조금 뒤에 다시 본다. */
+  public void postpone(Instant until, Instant now) {
+    requireStatus(PriceWatchStatus.WATCHING);
+    this.nextCheckAt = untilDeadline(until);
+    this.updatedAt = now;
+  }
+
   /** 이번 회차에 본 가격. 조건을 지킨 조합이 없었으면 null이다. */
   public void checked(@Nullable Long amount, Instant now) {
     requireStatus(PriceWatchStatus.SEARCHING);

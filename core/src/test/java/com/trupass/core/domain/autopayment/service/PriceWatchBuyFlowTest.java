@@ -191,6 +191,16 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
     runner.runDue();
     assertThat(searches()).isEqualTo(searches);
     assertThat(watchStatus(watchId)).isEqualTo("WATCHING");
+    runner.runDue();
+    assertThat(watchStatus(watchId)).as("차례에서 빠져 뒤의 예약을 막지 않는다").isEqualTo("WATCHING");
+    assertThat(((java.sql.Timestamp) watch(watchId).get("next_check_at")).toInstant())
+        .isEqualTo(clock.instant().plus(PriceWatchPolicy.POSTPONE));
+    jdbc.update(
+        "UPDATE auto_payments SET status = 'CANCELLED', finished_at = now() WHERE user_id = ?",
+        userId);
+    clock.advance(PriceWatchPolicy.POSTPONE);
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");
 
     // 검색하는 사이에 켠 것이어도 하나만 결제한다.
     setUp();
