@@ -4,9 +4,12 @@ import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -31,18 +34,26 @@ class PriceWatchPolicy {
           AutoPaymentReason.QUOTE_TOO_SHORT,
           AutoPaymentReason.NOTICE_NOT_SENT);
 
-  private final Duration interval;
+  /** 하루 중 다시 검색하는 시각(한국 시간). 이른 것부터. */
+  private final List<LocalTime> checkTimes;
 
-  PriceWatchPolicy(@Value("${trupass.auto-payment.price-watch.interval:12h}") Duration interval) {
-    if (!interval.isPositive()) {
-      throw new IllegalArgumentException("price watch interval must be positive: " + interval);
+  PriceWatchPolicy(
+      @Value("${trupass.auto-payment.price-watch.check-times:09:00,21:00}")
+          List<String> checkTimes) {
+    if (checkTimes.isEmpty()) {
+      throw new IllegalArgumentException("price watch check-times must not be empty");
     }
-    this.interval = interval;
+    this.checkTimes = checkTimes.stream().map(LocalTime::parse).sorted().toList();
   }
 
-  /** 다음 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */
+  /** 지금보다 뒤인 가장 가까운 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */
   Instant nextRound(Instant now) {
-    return now.plus(interval);
+    LocalDate today = LocalDate.ofInstant(now, SEOUL);
+    return Stream.of(today, today.plusDays(1))
+        .flatMap(day -> checkTimes.stream().map(time -> day.atTime(time).atZone(SEOUL).toInstant()))
+        .filter(round -> round.isAfter(now))
+        .findFirst()
+        .orElseThrow();
   }
 
   static boolean waitsForNextRound(AutoPaymentReason reason) {

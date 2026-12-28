@@ -54,7 +54,7 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
   @Autowired TransactionTemplate transaction;
 
   @Test
-  void 걸면_조건과_목표가를_저장하고_12시간_뒤에_처음_확인한다() throws Exception {
+  void 걸면_조건과_목표가를_저장하고_오후_9시에_처음_확인한다() throws Exception {
     long watchId = registered();
 
     watches()
