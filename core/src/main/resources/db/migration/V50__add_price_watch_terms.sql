@@ -15,3 +15,16 @@ ALTER TABLE price_watches
 -- 검색할 때 켠 자동 결제는 언제나 3분이다.
 ALTER TABLE auto_payments
     ADD COLUMN wait_minutes SMALLINT NOT NULL DEFAULT 3 CHECK (wait_minutes BETWEEN 3 AND 7);
+
+-- 위 조건 전체에 패스키로 서명한 기록. 결제 직전에 지금 조건과 대조하고, 서명한 기록이 없거나 다르면 결제하지 않는다.
+-- signed_payload는 서명한 원문이고 challenge는 그 SHA-256이다. 원본은 감사 보관소(audit_location)에도 있다.
+ALTER TABLE price_watches
+    ADD COLUMN signing_request_id VARCHAR(64),
+    ADD COLUMN signed_payload     TEXT,
+    ADD COLUMN assertion          TEXT,
+    ADD COLUMN passkey_id         BIGINT,
+    ADD COLUMN audit_location     VARCHAR(512),
+    ADD COLUMN audit_sha256       VARCHAR(64);
+
+-- 서명 하나로 예약을 두 번 만들지 못한다.
+CREATE UNIQUE INDEX uk_price_watches_signing_request ON price_watches (signing_request_id);

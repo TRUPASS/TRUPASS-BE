@@ -89,6 +89,23 @@ public class PriceWatch {
   @Column(name = "night_payment_agreed", nullable = false)
   private boolean nightPaymentAgreed;
 
+  @Column(name = "signing_request_id", length = 64)
+  private @Nullable String signingRequestId;
+
+  @Column(name = "signed_payload")
+  private @Nullable String signedPayload;
+
+  @Column private @Nullable String assertion;
+
+  @Column(name = "passkey_id")
+  private @Nullable Long passkeyId;
+
+  @Column(name = "audit_location", length = 512)
+  private @Nullable String auditLocation;
+
+  @Column(name = "audit_sha256", length = 64)
+  private @Nullable String auditSha256;
+
   @Column(name = "next_check_at")
   private @Nullable Instant nextCheckAt;
 
@@ -118,45 +135,71 @@ public class PriceWatch {
 
   protected PriceWatch() {}
 
-  /** 다시 검색할 여행. 날짜는 바뀌지 않는다. */
-  public record Trip(
-      Long searchId,
-      int versionNo,
-      String destination,
-      LocalDate departureDate,
-      LocalDate returnDate) {}
+  /**
+   * 조건에 패스키로 서명한 기록.
+   *
+   * @param signedPayload 서명한 원문
+   * @param assertion 검증한 서명 값(credential JSON)
+   * @param auditLocation 원본을 보관한 위치
+   */
+  public record Signature(
+      String signingRequestId,
+      String signedPayload,
+      String assertion,
+      Long passkeyId,
+      String auditLocation,
+      String auditSha256) {}
 
   /** 여행자 정보 제공에 동의한 시각은 지금이다. 첫 회차는 일정에서 지금 다음으로 오는 때다. */
-  public PriceWatch(
-      Long userId,
-      Trip trip,
-      Money target,
-      Instant deadlineAt,
-      List<Long> travelerIds,
-      PriceWatchSchedule schedule,
-      int waitMinutes,
-      boolean nightPaymentAgreed,
-      Instant now) {
+  public PriceWatch(Long userId, PriceWatchTerms terms, Signature signature, Instant now) {
     this.userId = userId;
-    this.sourceSearchId = trip.searchId();
-    this.sourceVersionNo = trip.versionNo();
-    this.destination = trip.destination();
-    this.departureDate = trip.departureDate();
-    this.returnDate = trip.returnDate();
-    this.targetAmount = target.amount();
-    this.currency = target.currency();
-    this.deadlineAt = deadlineAt;
-    this.travelerIds = List.copyOf(travelerIds);
+    this.sourceSearchId = terms.searchId();
+    this.sourceVersionNo = terms.versionNo();
+    this.destination = terms.destination();
+    this.departureDate = terms.departureDate();
+    this.returnDate = terms.returnDate();
+    this.targetAmount = terms.targetAmount();
+    this.currency = terms.currency();
+    this.deadlineAt = terms.deadlineAt();
+    this.travelerIds = terms.travelerIds();
     this.personalInfoAgreedAt = now;
     this.status = PriceWatchStatus.WATCHING;
-    this.intervalHours = (short) schedule.intervalHours();
-    this.checkHour = (short) schedule.hour();
-    this.checkMinute = (short) schedule.minute();
-    this.waitMinutes = (short) waitMinutes;
-    this.nightPaymentAgreed = nightPaymentAgreed;
-    this.nextCheckAt = schedule.nextAfter(now);
+    this.intervalHours = (short) terms.schedule().intervalHours();
+    this.checkHour = (short) terms.schedule().hour();
+    this.checkMinute = (short) terms.schedule().minute();
+    this.waitMinutes = (short) terms.waitMinutes();
+    this.nightPaymentAgreed = terms.nightPaymentAgreed();
+    this.signingRequestId = signature.signingRequestId();
+    this.signedPayload = signature.signedPayload();
+    this.assertion = signature.assertion();
+    this.passkeyId = signature.passkeyId();
+    this.auditLocation = signature.auditLocation();
+    this.auditSha256 = signature.auditSha256();
+    this.nextCheckAt = terms.schedule().nextAfter(now);
     this.createdAt = now;
     this.updatedAt = now;
+  }
+
+  /** 지금 저장된 조건. 서명한 원문과 대조할 때 쓴다. */
+  public PriceWatchTerms getTerms() {
+    return new PriceWatchTerms(
+        sourceSearchId,
+        sourceVersionNo,
+        destination,
+        departureDate,
+        returnDate,
+        targetAmount,
+        currency,
+        getDeadline(),
+        travelerIds,
+        getSchedule(),
+        waitMinutes,
+        nightPaymentAgreed);
+  }
+
+  /** 기한으로 고른 날. 저장한 시각은 그 다음 날 0시다. */
+  public LocalDate getDeadline() {
+    return LocalDate.ofInstant(deadlineAt, PriceWatchSchedule.SEOUL).minusDays(1);
   }
 
   /** 회차를 시작하거나, 끝나지 않는 회차를 포기할 차례인가. */
@@ -326,6 +369,18 @@ public class PriceWatch {
 
   public PriceWatchSchedule getSchedule() {
     return new PriceWatchSchedule(intervalHours, checkHour, checkMinute);
+  }
+
+  public @Nullable String getSigningRequestId() {
+    return signingRequestId;
+  }
+
+  public @Nullable String getSignedPayload() {
+    return signedPayload;
+  }
+
+  public @Nullable String getAssertion() {
+    return assertion;
   }
 
   public int getWaitMinutes() {

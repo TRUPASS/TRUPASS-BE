@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -15,14 +16,15 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 public final class PriceWatchReqDTO {
   private static final int DEFAULT_HOUR = 9;
 
   private PriceWatchReqDTO() {}
 
-  /** 조건부 자동 결제 걸기. */
-  public record Register(
+  /** 서명할 조건({@code POST /price-watches/signing-options}). */
+  public record Terms(
       @Schema(description = "조건을 가져올 끝난 검색") @NotNull Long searchId,
       @NotNull @Positive Integer versionNo,
       @Schema(description = "항공 + 숙소 합계가 이 금액(원) 이하일 때 결제한다", example = "450000") @NotNull @Positive
@@ -81,4 +83,18 @@ public final class PriceWatchReqDTO {
       return travelerIds == null || new HashSet<>(travelerIds).size() == travelerIds.size();
     }
   }
+
+  /**
+   * 조건부 자동 결제 걸기({@code POST /price-watches}).
+   *
+   * @param signingRequestId 서명 준비가 준 값
+   * @param credential 브라우저의 {@code navigator.credentials.get()} 결과(AuthenticationResponseJSON) 그대로
+   */
+  public record Register(
+      @NotBlank @Size(max = 64) String signingRequestId,
+      @Schema(
+              type = "object",
+              description = "startAuthentication() 이 돌려준 AuthenticationResponseJSON 그대로")
+          @NotNull
+          JsonNode credential) {}
 }

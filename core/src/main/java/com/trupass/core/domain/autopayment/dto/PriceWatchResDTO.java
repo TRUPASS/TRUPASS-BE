@@ -1,9 +1,10 @@
 package com.trupass.core.domain.autopayment.dto;
 
 import com.trupass.core.domain.autopayment.entity.PriceWatch;
-import com.trupass.core.domain.autopayment.entity.PriceWatchSchedule;
+import com.trupass.core.domain.autopayment.entity.PriceWatchTerms;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
+import com.trupass.core.domain.passkey.dto.StepUpResDTO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,6 +14,50 @@ import org.jspecify.annotations.Nullable;
 
 public final class PriceWatchResDTO {
   private PriceWatchResDTO() {}
+
+  /** 서명 준비. {@code publicKey}를 startAuthentication()에 그대로 넘긴다. */
+  public record SigningOptions(
+      String signingRequestId,
+      Terms terms,
+      @Schema(description = "서명 원문(정규화한 JSON). challenge는 이 원문 UTF-8 바이트의 SHA-256이다")
+          String signedPayload,
+      StepUpResDTO.RequestOptions publicKey,
+      Instant expiresAt) {}
+
+  @Schema(description = "서명할 조건. 화면에 그대로 보여 준다")
+  public record Terms(
+      Long searchId,
+      int versionNo,
+      String destination,
+      LocalDate departureDate,
+      LocalDate returnDate,
+      long targetAmount,
+      String currency,
+      LocalDate deadline,
+      List<Long> travelerIds,
+      int intervalHours,
+      @Schema(description = "매일 다시 검색하는 시각(한국 시간). 분은 서버가 정한다", example = "[\"09:17\", \"21:17\"]")
+          List<String> checkTimes,
+      @Schema(description = "안내 메일을 보낸 뒤 이만큼(분) 멈추지 않으면 결제한다") int waitMinutes,
+      @Schema(description = "밤(23시~8시)에도 결제하는 데 동의했는지") boolean nightPaymentAgreed) {
+
+    public static Terms of(PriceWatchTerms t) {
+      return new Terms(
+          t.searchId(),
+          t.versionNo(),
+          t.destination(),
+          t.departureDate(),
+          t.returnDate(),
+          t.targetAmount(),
+          t.currency(),
+          t.deadline(),
+          t.travelerIds(),
+          t.schedule().intervalHours(),
+          t.schedule().times().stream().map(LocalTime::toString).toList(),
+          t.waitMinutes(),
+          t.nightPaymentAgreed());
+    }
+  }
 
   @Schema(description = "조건부 자동 결제 한 건")
   public record PriceWatchInfo(
@@ -66,8 +111,7 @@ public final class PriceWatchResDTO {
           w.getReturnDate(),
           w.getTarget().amount(),
           w.getTarget().currency(),
-          // 저장한 시각은 고른 날의 다음 날 0시다.
-          LocalDate.ofInstant(w.getDeadlineAt(), PriceWatchSchedule.SEOUL).minusDays(1),
+          w.getDeadline(),
           w.getSchedule().intervalHours(),
           w.getSchedule().times().stream().map(LocalTime::toString).toList(),
           w.getWaitMinutes(),

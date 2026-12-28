@@ -55,11 +55,6 @@ class PriceWatchPolicy {
     return NEXT_ROUND.contains(reason);
   }
 
-  /** 고른 날이 끝나는 시각. 이때부터는 결제를 시작하지 않는다. */
-  static Instant endOf(LocalDate deadline) {
-    return deadline.plusDays(1).atStartOfDay(PriceWatchSchedule.SEOUL).toInstant();
-  }
-
   static boolean deadlineAllowed(LocalDate deadline, LocalDate departure, Instant now) {
     LocalDate today = LocalDate.ofInstant(now, PriceWatchSchedule.SEOUL);
     return deadline.isAfter(today)

@@ -8,11 +8,18 @@ import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
+import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.support.AutoPaymentFixtures;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.LocalDate;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,35 +86,108 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
-  void 패스키로_확인하지_않으면_걸_수_없다() throws Exception {
+  void 서명한_조건_전체와_서명_원본을_남긴다() throws Exception {
+    long watchId = registered(",\"waitMinutes\":5,\"checkHour\":10");
+    Map<String, Object> row = watch(watchId);
+    String payload = (String) row.get("signed_payload");
+    assertThat(JsonPath.<Integer>read(payload, "$.targetAmount")).isEqualTo(500_000);
+    assertThat(JsonPath.<String>read(payload, "$.deadline")).isEqualTo("2026-12-10");
+    assertThat(JsonPath.<List<String>>read(payload, "$.checkTimes"))
+        .containsExactly("10:00", "22:00");
+    assertThat(JsonPath.<Integer>read(payload, "$.waitMinutes")).isEqualTo(5);
+    assertThat(JsonPath.<Boolean>read(payload, "$.nightPaymentAgreed")).isFalse();
+    assertThat(JsonPath.<List<Integer>>read(payload, "$.travelerIds")).hasSize(2);
+
+    // 보관소의 그 위치에 같은 원문이 있고 해시가 DB와 맞는다.
+    String location = (String) row.get("audit_location");
+    int offset = Integer.parseInt(location.substring(location.lastIndexOf('#') + 1));
+    String line =
+        Files.readString(Path.of(location.substring(0, location.lastIndexOf('#'))))
+            .substring(offset)
+            .lines()
+            .findFirst()
+            .orElseThrow();
+    byte[] stored = Base64.getDecoder().decode(JsonPath.<String>read(line, "$.payload"));
+    assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(stored)))
+        .isEqualTo(row.get("audit_sha256"));
+    assertThat(JsonPath.<String>read(new String(stored, StandardCharsets.UTF_8), "$.signedPayload"))
+        .isEqualTo(payload);
+  }
+
+  @Test
+  void 패스키가_없으면_서명을_준비할_수_없다() throws Exception {
+    autoMandate();
+    jdbc.update("DELETE FROM passkey_credentials WHERE user_id = ?", userId);
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    prepare(searchId, TARGET, "2026-12-10", travelers(2), "")
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("PASSKEY403_1"));
+  }
+
+  @Test
+  void 다른_조건에_한_서명으로는_걸_수_없고_그_서명_요청은_버린다() throws Exception {
     autoMandate();
     long searchId = watchFixtures.source(userId, 380_000, 220_000);
-    register(searchId, TARGET, "2026-12-10", travelers(2), "", "")
-        .andExpect(status().isForbidden());
+    List<Long> travelers = travelers(2);
+    String cheap = body(prepare(searchId, 400_000, "2026-12-10", travelers, ""));
+    String signedCheap = device.assertWith(cheap);
+    String expensive = body(prepare(searchId, TARGET, "2026-12-10", travelers, ""));
 
-    // 다른 검색에 확인한 토큰은 쓸 수 없다.
-    String other = stepUp.tokenFor(session, StepUpAction.PRICE_WATCH_REGISTER, "999999");
-    register(searchId, TARGET, "2026-12-10", travelers(2), other, "")
-        .andExpect(jsonPath("$.code").value("PASSKEY403_3"));
+    submit(expensive, signedCheap).andExpect(jsonPath("$.code").value("AUTOPAY400_1"));
+    submit(expensive, device.assertWith(expensive))
+        .andExpect(status().isGone())
+        .andExpect(jsonPath("$.code").value("AUTOPAY410_1"));
+    submit(cheap, signedCheap).andExpect(jsonPath("$.code").value("AUTOPAY410_1"));
     assertThat(count()).isZero();
   }
 
   @Test
-  void 동시에_여러_번_걸어도_하나만_걸린다() throws Exception {
+  void 형식이_틀린_서명은_서명_요청을_쓰지_않는다() throws Exception {
     autoMandate();
     long searchId = watchFixtures.source(userId, 380_000, 220_000);
-    List<Long> travelers = travelers(2);
+    String prepared = body(prepare(searchId, TARGET, "2026-12-10", travelers(2), ""));
+    submit(prepared, "{\"id\":\"x\"}").andExpect(jsonPath("$.code").value("AUTOPAY400_1"));
+    submit(prepared, device.assertWith(prepared)).andExpect(status().isOk());
+  }
+
+  @Test
+  void 다른_로그인_세션에서는_걸_수_없다() throws Exception {
+    autoMandate();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    String prepared = body(prepare(searchId, TARGET, "2026-12-10", travelers(2), ""));
+    String sub =
+        jdbc.queryForObject("SELECT google_sub FROM users WHERE id = ?", String.class, userId);
+    session = stepUp.verifiedLogin(sub);
+    assertThat(session.userId()).isEqualTo(userId);
+    submit(prepared, device.assertWith(prepared))
+        .andExpect(jsonPath("$.code").value("AUTOPAY410_1"));
+    assertThat(count()).isZero();
+  }
+
+  @Test
+  void 서명한_뒤_걸_수_없게_됐으면_저장하지_않는다() throws Exception {
+    long mandateId = autoMandate();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    String prepared = body(prepare(searchId, TARGET, "2026-12-10", travelers(2), ""));
+    revoke(mandateId);
+    submit(prepared, device.assertWith(prepared))
+        .andExpect(jsonPath("$.code").value("MANDATE404_2"));
+    assertThat(count()).isZero();
+  }
+
+  @Test
+  void 같은_서명을_동시에_여러_번_보내도_하나만_걸린다() throws Exception {
+    autoMandate();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    String prepared = body(prepare(searchId, TARGET, "2026-12-10", travelers(2), ""));
+    String credential = device.assertWith(prepared);
     AtomicInteger created = new AtomicInteger();
     AtomicInteger refused = new AtomicInteger();
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       for (int i = 0; i < 8; i++) {
         pool.submit(() -> {
-          int result =
-              register(searchId, TARGET, "2026-12-10", travelers)
-                  .andReturn()
-                  .getResponse()
-                  .getStatus();
-          (result == 200 ? created : result == 409 ? refused : new AtomicInteger())
+          int result = submit(prepared, credential).andReturn().getResponse().getStatus();
+          (result == 200 ? created : result == 410 ? refused : new AtomicInteger())
               .incrementAndGet();
           return null;
         });
@@ -116,6 +196,15 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
     assertThat(created).hasValue(1);
     assertThat(refused).hasValue(7);
     assertThat(count()).isEqualTo(1);
+  }
+
+  @Test
+  void 이미_걸었으면_서명을_준비할_수_없다() throws Exception {
+    registered();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    prepare(searchId, TARGET, "2026-12-10", travelers(2), "")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("AUTOPAY409_3"));
   }
 
   @Test

@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
-import com.trupass.core.global.common.Money;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -14,18 +13,25 @@ import org.junit.jupiter.api.Test;
 
 class PriceWatchTest {
   private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
-  private static final Instant DEADLINE = NOW.plus(Duration.ofDays(1));
+  private static final Instant DEADLINE = Instant.parse("2026-12-02T15:00:00Z");
 
   private final PriceWatch watch =
       new PriceWatch(
           1L,
-          new PriceWatch.Trip(10L, 1, "도쿄", LocalDate.of(2026, 12, 18), LocalDate.of(2026, 12, 20)),
-          Money.krw(450_000),
-          DEADLINE,
-          List.of(3L),
-          new PriceWatchSchedule(12, 9, 0),
-          3,
-          false,
+          new PriceWatchTerms(
+              10L,
+              1,
+              "도쿄",
+              LocalDate.of(2026, 12, 18),
+              LocalDate.of(2026, 12, 20),
+              450_000,
+              "KRW",
+              LocalDate.of(2026, 12, 2),
+              List.of(3L),
+              new PriceWatchSchedule(12, 9, 0),
+              3,
+              false),
+          new PriceWatch.Signature("pws_1", "{}", "{}", 5L, "file#0", "00"),
           NOW);
 
   @Test
