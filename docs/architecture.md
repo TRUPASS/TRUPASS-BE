@@ -8,14 +8,18 @@
 - **외부 API는 `client/`에 인터페이스 + 구현체로** 둔다. Mock과 실제 서비스(Duffel, 토스)를 설정 한 줄로 바꿀 수 있다.
 - **Java 백엔드(`core`)와 AI 에이전트(`agent`)는 한 레포에** 있고, 서로 HTTP로만 통신한다.
 
-구조를 이렇게 정한 배경은 [ADR-0004](adr/0004-domain-layered-structure.md).
+구조를 이렇게 정한 배경은 [ADR-0004](adr/0004-domain-layered-structure.md). 서버를 준비하고 배포하는 방법은 [운영 안내](operations.md), 로컬에서 기능을 확인하는 방법은 [개발 안내](development.md)에 있다.
+
+![운영 아키텍처. AWS 서울 리전의 EC2 한 대에서 Caddy, core, agent, 가상 판매자, PostgreSQL, Redis, DB 백업이 Docker Compose로 돌고, core가 IAM 역할로 Amazon SES에 메일을 보낸다](diagrams/architecture.png)
 
 ## 사용자 흐름
 
-1. 사용자가 자연어로 여행을 요청한다.
-2. core(`trip`)가 AI 에이전트(`agent`)에게 패키지 조합을 요청한다. agent는 core의 내부 도구 API로 항공·숙소·체험 상품을 모아 패키지 2~3안을 만든다.
-3. 사용자가 패스키로 **한 번** 서명한다. 이것이 AP2 Mandate다.
+1. 사용자가 항공 · 숙소 · 체험을 세 문장으로 적는다. core(`search`)가 AI 에이전트(`agent`)에게 보내 검색 조건으로 바꾼다.
+2. core가 항공 · 숙소를 찾아 규칙으로 후보를 추린다. agent는 그 후보 안에서 조합을 고르고 이유를 적는다. 금액은 core가 정한다.
+3. 사용자가 결제 권한(한도 · 항목 · 기간)에 패스키로 **한 번** 서명한다. AI 결제 프로토콜 AP2의 Mandate(서명한 위임) 방식을 따른다.
 4. core(`checkout`)가 여러 판매자에 걸친 주문을 HOLD → COLLECT → PAY → CONFIRM 순서로 진행하고, 실패하면 되돌린다.
+
+![문장 세 개를 agent가 조건으로 바꾸고, core가 상품을 찾아 규칙으로 추리고, agent가 그 안에서 고르는 순서](diagrams/search.png)
 
 ## 1. 레포 전체
 
@@ -29,17 +33,15 @@ TRUPASS-BE/
 └── .github/         CI, 이슈·PR 템플릿
 ```
 
-`docker compose -f infra/docker-compose.yml up` 한 줄로 core, agent, mock-merchant, DB가 같이 뜬다.
+`docker compose -f infra/docker-compose.yml up` 한 줄로 core, agent, mock-merchant, DB, Redis가 같이 뜬다.
 
 ```
-FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (또는 Duffel · LiteAPI)
-                                  │  ▲            Mock PG (→ 토스페이먼츠)
-                                  │  │
-                          /compose│  │/internal/tools/*
-                                  ▼  │
-                               agent:8001
-                                  
-                           core ──▶ postgres:5432
+FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001  예약 (설정으로 Duffel · LiteAPI)
+                                  │
+                                  ├──▶ agent:8001           문장 읽기 · 조합 고르기 · 장소 고르기
+                                  ├──▶ postgres:5432
+                                  ├──▶ redis:6379
+                                  └──▶ 외부 API             항공 · 숙소 검색, 결제(Mock PG 또는 토스페이먼츠), 메일
 ```
 
 ## 2. 사용 기술과 버전
@@ -49,12 +51,12 @@ FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (�
 | 기술 | 버전 | 비고 |
 | --- | --- | --- |
 | Java | 25 (LTS) | Gradle이 로컬에 없으면 자동으로 내려받는다 |
-| Spring Boot | 4.1.2 | Web MVC, Validation, Actuator, Data JPA, Flyway |
+| Spring Boot | 4.1.4 | Web MVC, Validation, Actuator, Data JPA, Flyway |
 | Gradle | 9.9.0 | Wrapper(`./gradlew`)로 실행 |
 | PostgreSQL | 18 (`pgvector/pgvector:0.8.7-pg18`) | 로컬 compose와 테스트가 같은 이미지를 쓴다 |
-| Redis | 8.12.0 (`redis:8.12.0-alpine`) | access token 폐기 기준 시각만 둔다. 운영은 AOF로 재시작에도 남긴다 |
+| Redis | 8.12.0 (`redis:8.12.0-alpine`) | 잠깐 쓰는 값만 둔다(access token 폐기 시각, 방금 로그인한 표시, 패스키 challenge · 재확인 토큰, 서명 요청, 하루 검색 횟수, 장소 추천 잠금). 운영은 AOF로 재시작에도 남긴다 |
 | springdoc-openapi | 3.2.0 | Swagger UI, FE 타입 생성용 OpenAPI |
-| 테스트 | JUnit 5, Testcontainers, ArchUnit 1.5.1 |  |
+| 테스트 | JUnit 6, Testcontainers, ArchUnit 1.5.1 |  |
 | 포맷 | Spotless 8.11.0 + google-java-format 2.0.0 | 2칸 들여쓰기, 100자 |
 
 ### agent (Python)
@@ -67,8 +69,8 @@ FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (�
 | google-genai | 2.34.0 | Gemini API (모델 이름은 환경 변수 `GEMINI_MODEL`) |
 | FastAPI | 0.162.2 |  |
 | pydantic | 2.12.5 | AP2 SDK가 요구하는 버전에 맞춤 |
-| AP2 SDK | GitHub 커밋 고정 | PyPI의 `ap2`는 공식 패키지가 아니라 쓰지 않는다 |
-| 품질 도구 | ruff 0.17.4, mypy 2.4.1 (strict), pytest 9.0.2 |  |
+| AP2 SDK | GitHub 커밋 고정 | PyPI의 `ap2`는 공식 패키지가 아니라 쓰지 않는다. 의존성으로만 두었고 아직 코드에서 부르지 않는다 |
+| 품질 도구 | ruff 0.17.4, mypy 2.4.1 (strict), pytest 9.0.3 |  |
 
 ### 버전을 적어 두는 곳
 
@@ -81,7 +83,9 @@ FE(Vercel / localhost:5173) ──▶ core:8080 ──▶ mock-merchant:9001 (�
 ```
 core/src/main/java/com/trupass/core/
 ├── domain/
-│   ├── trip/        여행 요청 → AI에게 패키지 조합 요청 → 패키지 후보 저장
+│   ├── search/      세 문장 → 조건 → 항공 · 숙소 검색 → 규칙으로 추리기 → AI가 고른 조합
+│   ├── place/       숙소 주변 장소 추천: 장소 DB · 웹 근거 · 점수 · AI 선정
+│   ├── trip/        내 여행: 목록 · 일정 · 캘린더 · 공유 링크 · 출발 전 안내
 │   ├── merchant/    판매자 연동: 상품 검색, 자리 잡기·대금 지급·예약 확정·취소
 │   ├── checkout/    주문 진행: HOLD → COLLECT → PAY → CONFIRM, 실패 시 되돌리기
 │   ├── autopayment/ AI 자동 결제: 검색이 끝나면 조합을 메일로 알리고 3분 뒤 결제
@@ -90,9 +94,11 @@ core/src/main/java/com/trupass/core/
 │   ├── ledger/      원장: 돈이 어디서 어디로 얼마 움직였는지 기록
 │   ├── reconciliation/ 결제사 기록과 원장을 하루 단위로 맞춰 보기
 │   ├── document/    여행 문서(영수증 · 확정서 PDF)와 예약 확정 메일
+│   ├── notification/ 화면 알림
 │   ├── ops/         운영 알림: 확인이 필요한 일을 팀 메신저로 보내기
 │   ├── user/        사용자 (Google 계정으로 가입)
 │   ├── traveler/    여행자(탑승객 · 투숙객): 예약에 넘길 영문 이름 · 생년월일 · 여권
+│   ├── passkey/     패스키 등록 · 삭제 · 초기화, 중요한 일 앞의 본인 재확인
 │   └── auth/        Google 로그인, access/refresh token 발급
 └── global/
     ├── apiPayload/  공통 응답(ApiResponse), 에러 코드, 전역 예외 처리
@@ -136,6 +142,8 @@ payment/
 
 | 도메인 | 들어 있는 것 | 아직 없는 것 (담당자가 추가) |
 | --- | --- | --- |
+| `search` | `SearchController`(`POST·GET /searches`, `…/versions/{no}`와 그 아래 `progress` · `answers` · `cancel` · `offers` · `combination`), `SearchCommandService`(검색 · 수정 요청 시작), `SearchRunner`(조건 읽기 → 검색 → 순위 → 조합), `ResultSearcher` · `ResultRanker`(후보와 순위), `TripRecommendationService` · `StayTaste`(AI에게 고르게 하기), `SearchQuestionPlanner` · `UnansweredSearchExpirer`(되묻기, V44), `BudgetAlternativeFinder`(예산 대안, V46), `SearchActivityLog`(진행 과정, V47), `FlightSearchClient` · `StaySearchClient`(Duffel · Kiwi · 마이리얼트립 · Ignav / LiteAPI · 마이리얼트립 · SerpApi), `FxRateClient`, `TravelInfoClient`(외교부), `SearchErrorCode` | |
+| `passkey` | `PasskeyController`(`/passkeys`, `/passkeys/reset`), `StepUpController`(`/step-up`: 본인 재확인), `PasskeyService`, `PasskeyResetService`(V29), `StepUpService`, `OldCardRemover`, `WebAuthnVerifier` → `Webauthn4jVerifier`, `PasskeyErrorCode` | |
 | `trip` | `TripController`(`GET /trips`, `GET /trips/{tripId}`, `GET …/calendar`), `TripService`(내 여행: 목록 · 일정표 · 결제 요약), `DepartureReminder`(출발 전 안내, V34), `TripShareController`(`GET·POST·DELETE /trips/{tripId}/share`, 로그인 없는 `GET /shared-trips/{token}`) · `TripShareService`(V37), `AgentClient` → `HttpAgentClient`(agent), `TripErrorCode` | |
 | `merchant` | `InternalToolController`(`/internal/tools/search-offers`), `MerchantService`, `MerchantClient` → `MockMerchantClient` / `SupplierMerchantClient`(`DuffelMerchantClient` 항공 · `LiteApiMerchantClient` 숙소), `MerchantErrorCode` | |
 | `checkout` | `CheckoutController`(`POST /checkouts`, `POST /checkouts/{id}/approve`, `GET /checkouts/{id}`, `GET·POST /checkouts/{id}/cancellation`), `CheckoutDraftService`(조합 → 견적 · 결제 권한 · 여행자 → 초안), `CheckoutService`(승인 · 진행 조회), `CheckoutCancellationService`(취소 견적 · 취소 시작), 주문 진행 엔진(`CheckoutRunner` · `CheckoutResumer`), 주문 · 항목 · 단계 · 여행자 · 여행 엔티티(V21 · V22 · V25 · V27), `CheckoutTripService`(예약이 끝난 주문을 내 여행에 준다), `PaymentHistoryController`(`GET /payments`) · `PaymentHistoryService`(결제 내역) | |
@@ -304,7 +312,7 @@ Google 로그인 때 계정이 먼저 생기고(`newUser = true`), FE 회원 정
 3. `POST /passkeys/reset/complete`: 7일 안에 다시 로그인해 끝낸다. 결제 권한 폐기 → 카드 삭제(결제사 포함) → 패스키 삭제 순이다. 결제사가 실패하면 패스키는 남고 다시 부르면 된다.
 
 - 본인 확인은 Google 로그인뿐이다. Google 계정을 빼앗은 사람도 72시간 뒤에는 초기화할 수 있으므로, 예전 카드로 결제할 수 없게 카드와 결제 권한을 함께 없앤다. 예약 취소(환불은 원래 카드로 간다)와 탈퇴는 할 수 있게 된다.
-- 마지막 패스키를 직접 지운 뒤 새로 등록할 때도 같은 규칙이다. 패스키가 하나도 없으면 방금 한 Google 로그인만으로 첫 패스키를 만들 수 있다. 그래서 저장하기 전에 남아 있는 결제 권한과 카드를 없애고 메일로 알린다(`OldCardRemover`). 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다.
+- 마지막 패스키를 직접 지운 뒤 새로 등록할 때도 같은 규칙이다. 패스키가 하나도 없으면 방금 한 Google 로그인만으로 첫 패스키를 만들 수 있다. 그래서 저장하기 전에 남아 있는 결제 권한과 카드를 없애고 메일로 알린다(`OldCardRemover`). 결제사가 카드를 지우지 못하면 패스키도 만들지 않는다. 메일은 보내지 못해도 등록은 그대로 두고 다시 보내지 않는다.
 - 같은 회원의 등록이 겹치면 하나만 된다(`PasskeyRegistrationStore`). 지울 카드를 고를 때와 저장할 때 회원 행을 잠그고 패스키 유무를 다시 본다. 결제사 호출은 잠금 밖에서 한다. 그사이 다른 등록이 끝났거나, 재확인에 쓴 패스키까지 모두 지워졌으면 `PASSKEY400_1`이다.
 - 메일이 실제로 나가지 않는 설정(`clients.mail=mock`)에서는 주인이 알 길이 없어 닫혀 있다(`PASSKEY503_3`, `available=false`). local 프로필에서만 열고 1분만 기다린다.
 - 요청 · 취소 · 완료는 `passkey_resets`(V29)에 남는다.
@@ -449,7 +457,7 @@ LLM은 장소를 지어내지 않고 core가 보낸 후보 안에서만 고른�
 | 외부 상대가 바뀐다 (Mock 판매자 → Duffel, Mock PG → 토스, 로컬 파일 → S3) | `client/` 인터페이스. 설정만 바꾸면 구현체가 바뀌고 service 코드는 그대로 |
 | 품절·타임아웃 같은 실패 경로를 테스트해야 한다 | 일부러 실패하는 Mock 구현체를 끼워서, 실제 API 없이 되돌리기 로직을 검증 |
 | 사용자 결제와 판매자 정산은 상대도, 실패 방식도 다르다 | `payment`(사용자 ↔ Trupass)와 `merchant`(Trupass ↔ 판매자)로 분리 |
-| AI 응답은 느리고 불안정하다 | `trip`에서만 AI를 부르고, 결제 흐름(`checkout`)과 분리 |
+| AI 응답은 느리고 불안정하다 | `search`와 `place`에서만 AI를 부르고, 결제 흐름(`checkout`)과 분리 |
 
 ### client 설정
 
@@ -473,27 +481,33 @@ trupass:
 ```
 agent/
 ├── pyproject.toml         의존성 (uv로 관리)
-├── src/trupass_agent/
-│   ├── main.py            FastAPI 입구. core가 "패키지 만들어 줘"라고 부르는 곳 (/compose)
-│   ├── agent.py           ADK 에이전트 정의, 프롬프트
-│   ├── tools/             에이전트가 쓰는 도구. core의 /internal/tools API를 호출
-│   ├── schemas.py         입출력 형식 (패키지, 상품 참조)
-│   └── config.py          환경 변수 (Gemini 모델, core 주소)
-└── tests/
+├── src/trupass_agent/     실행 입구 (`trupass_agent.main:app`), 문장을 읽는 ADK 에이전트, 환경 변수
+├── trupass-ai/app/        실제로 일하는 코드
+│   ├── api/               HTTP 입구 (여행 문장 · 조합 추천 · 바꿀 조건 고르기 · 장소 선정)
+│   ├── services/          모델 호출(Gemini · Claude), 넘기기, 추천, 예산 계산
+│   ├── prompts/           모델에 주는 지시문 (Markdown)
+│   ├── domain/            입출력 형식과 검증 규칙
+│   └── core/              설정, 캐시, 제한 시간, 문장 보관
+├── trupass-ai/evals/      추천 품질 평가 (손으로 실행한다. CI에서는 모델을 부르지 않는다)
+└── tests/                 (`trupass-ai/tests`에도 있다)
 ```
 
 ### core와 agent가 주고받는 것
 
-```
-core (trip)     ──▶  agent /compose            "이 요청으로 패키지 2~3안 만들어 줘"
-agent (tools)   ──▶  core /internal/tools/*    "이 조건으로 상품 검색해 줘"
-```
+부르는 쪽은 언제나 core다. agent는 core를 부르지 않는다.
 
-- agent는 **외부 API(Duffel, 토스 등)를 직접 부르지 않는다.** 항상 core를 통한다.
-- agent는 **금액을 만들거나 바꾸지 않는다.** 상품 ID를 조합하고, 금액은 core가 확정한다.
-- `/internal/**`은 agent 전용이다. core가 agent를 부를 때 쓰는 것과 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 보내야 하고, 서버에 키가 없으면 모두 거절한다. local만 키 없이 연다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
-- core 응답은 `ApiResponse` 형식이라 agent의 `CoreClient`가 `result`를 꺼내 쓰고, 실패면 `CoreApiError`(core 에러 코드 포함)를 던진다.
-- JSON 필드는 양쪽 모두 camelCase다.
+| core가 부르는 곳 | 하는 일 | 실패하면 |
+| --- | --- | --- |
+| `POST /api/v1/trips/plan` (`search`) | 세 문장을 검색 조건으로 바꾼다 | 검색을 실패로 끝낸다 |
+| `POST /api/v1/trips/recommend` (`search`) | core가 추린 후보 안에서 취향에 맞는 조합을 고르고 이유를 적는다 | 추천 조합 없이 검색을 끝낸다. 순위와 기본 조합은 core 규칙으로 정한다 |
+| `POST /api/v1/trips/next-actions` (`search`) | 예산 안 조합이 없을 때 바꿔도 되는 조건(하루 일찍 · 하루 늦게 · 1박 줄이기)을 고른다 | 하루 앞뒤로 옮기기 → 1박 줄이기 순서로 찾는다 |
+| `POST /api/v1/places/select` (`place`) | core가 추린 장소 가운데 고르고 한 줄 이유를 적는다 | 점수 순으로 고른다 |
+
+- agent는 **외부 상품 · 결제 API(Duffel, 토스 등)를 부르지 않는다.** 모델(Gemini · Claude)만 부르고, 상품은 core가 찾아서 넘긴다.
+- agent는 **금액을 만들거나 바꾸지 않는다.** 후보의 번호를 고르고, 금액은 core가 확정한다.
+- 두 서버는 같은 키(`INTERNAL_API_KEY`)를 `X-Internal-API-Key` 헤더로 확인한다. core의 `/internal/**`도 이 키가 있어야 하고, 서버에 키가 없으면 모두 거절한다. local만 키 없이 연다. 운영 환경에서는 외부에 열지 않는다(`infra/caddy/Caddyfile`).
+- agent의 `CoreClient`(`src/trupass_agent/tools`)와 core의 `/internal/tools/*`는 agent가 상품을 직접 찾게 할 때를 위해 남겨 둔 것이다. 지금은 테스트에서만 쓴다.
+- agent가 주고받는 JSON 필드는 snake_case다. core는 `AgentClientReqDTO` · `AgentClientResDTO` · `PlaceClientReqDTO` · `PlaceClientResDTO`의 `@JsonProperty`로 맞춘다. core가 화면에 주는 응답은 camelCase다.
 
 ## 6. 규칙
 
@@ -779,8 +793,8 @@ ORDER BY d.found_at;
 
 ## 배포 단계
 
-| 단계 | 형태 | 이번 세팅 범위 |
+| 단계 | 형태 | 상태 |
 | --- | --- | --- |
 | 0 | 로컬 `docker compose` (`infra/docker-compose.yml`) | ✅ |
-| 1 | EC2 한 대 + docker compose + Caddy 자동 TLS (`infra/docker-compose.prod.yml`). FE는 Vercel | ✅ 초안 |
+| 1 | EC2 한 대 + docker compose + Caddy 자동 TLS (`infra/docker-compose.prod.yml`), 메일은 Amazon SES. FE는 Vercel | ✅ 운영 중. [운영 안내](operations.md) |
 | 2~3 | ECS/EKS | ❌ |
