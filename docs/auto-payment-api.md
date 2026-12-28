@@ -15,6 +15,9 @@
 | `GET /searches/{searchId}/versions/{versionNo}/auto-payment` | 필요 | 그 검색의 자동 결제 상태 |
 | `POST /auto-payments/{autoPaymentId}/cancel` | 필요 | 화면에서 멈춘다 |
 | `POST /auto-payments/cancel-by-token` | 없음 | 메일 링크의 토큰으로 멈춘다 |
+| `POST /price-watches` | 필요 + 패스키 | 조건부 자동 결제를 건다(9장) |
+| `GET /price-watches` | 필요 | 내 조건부 자동 결제 목록 |
+| `POST /price-watches/{priceWatchId}/cancel` | 필요 | 조건부 자동 결제를 멈춘다 |
 | `POST /mandates/signing-options` | 필요 | `approvalMode`에 `AUTO_AFTER_NOTICE`를 받는다 |
 | `GET /checkouts/{checkoutId}` | 필요 | 응답에 `autoPaid`가 더해진다 |
 
@@ -78,6 +81,7 @@
 | `TRAVELER_CHANGED` | 고른 여행자를 지웠거나 여권 정보를 지웠다 |
 | `PASSPORT_EXPIRES` | 여행이 끝나기 전에 만료되는 여권이 있다 |
 | `OVER_BUDGET` | 확정 금액이 적은 예산을 넘는다 |
+| `OVER_TARGET` | 확정 금액이 조건부 자동 결제의 목표가를 넘는다 |
 | `OVER_PAYMENT_LIMIT` | 결제 권한의 1회 한도를 넘는다 |
 | `OVER_MONTHLY_LIMIT` | 결제 권한의 월 한도를 넘는다 |
 | `MANDATE_UNAVAILABLE` | 결제 권한이 폐기 · 만료됐거나 자동 결제를 허락하지 않는다 |
@@ -260,3 +264,83 @@
 사용자가 멈춘 경우(`CANCELLED`)에는 메일을 보내지 않는다. 메일에 여권 정보와 여행자 이름은 넣지 않는다.
 
 `SKIPPED`이거나 결제를 시작하지 못한 `FAILED`면 화면 알림(`GET /notifications`)에 새 종류 `AUTO_PAYMENT_NOT_PAID`가 온다. 이 알림은 `checkoutId`가 null이고 새 칸 `searchId`가 있다(다른 알림은 `searchId`가 null). 누르면 그 검색의 결과 화면으로 보낸다. `subject`는 주문 이름이고, 견적을 받기 전에 끝났으면 "AI 자동 결제"다. 결제를 시작한 뒤의 결과는 지금 있는 `BOOKING_CONFIRMED` · `BOOKING_FAILED` · `BOOKING_UNDER_REVIEW`로 온다.
+
+## 9. 조건부 자동 결제 — `/price-watches`
+
+끝난 검색의 조건으로 12시간마다 다시 검색하고, 항공 + 숙소 합계가 목표가 이하가 되면 조합을 메일로 알리고 3분 뒤 결제한다. 한 사람에 하나만 걸 수 있다.
+
+### 걸기 — `POST /price-watches`
+
+먼저 패스키 확인을 받는다: `/step-up/options` · `/step-up/verify`에 `action = PRICE_WATCH_REGISTER`, `targetId = searchId`. 받은 토큰을 `X-Step-Up-Token` 헤더에 싣는다.
+
+```json
+{
+  "searchId": 120,
+  "versionNo": 1,
+  "targetAmount": 500000,
+  "deadline": "2026-12-10",
+  "travelerIds": [7, 8],
+  "personalInfoAgreed": true
+}
+```
+
+`deadline`은 한국 날짜이고 그날까지 찾는다. 응답은 아래 한 건이다.
+
+```json
+{
+  "priceWatchId": 3,
+  "status": "WATCHING",
+  "reason": null,
+  "sourceSearchId": 120,
+  "sourceVersionNo": 1,
+  "destination": "도쿄",
+  "departureDate": "2026-12-18",
+  "returnDate": "2026-12-20",
+  "targetAmount": 500000,
+  "currency": "KRW",
+  "deadline": "2026-12-10",
+  "roundCount": 0,
+  "lastAmount": null,
+  "lowestAmount": null,
+  "lastCheckedAt": null,
+  "nextCheckAt": "2026-12-01T12:00:00Z",
+  "roundSearchId": null,
+  "active": true,
+  "createdAt": "2026-12-01T00:00:00Z",
+  "finishedAt": null
+}
+```
+
+| 코드 | 뜻 |
+| --- | --- |
+| `AUTOPAY409_3` | 이미 건 것이 있다 |
+| `AUTOPAY422_1` | 지금 가격이 이미 목표가 이하다. 바로 결제하게 안내한다 |
+| `AUTOPAY422_2` | 기한이 내일부터 30일 안, 출발일 전날까지가 아니다 |
+| `AUTOPAY422_3` | 결제 권한이 기한 전에 끝난다 |
+| `MANDATE422_2` · `MANDATE422_3` | 목표가가 결제 권한의 1회 · 월 한도를 넘는다 |
+| `COMBINATION409_1` · `SEARCH409_4` | 끝나지 않은 검색이거나, 이 기능이 생기기 전에 한 검색이다 |
+
+결제 권한 · 카드 · 여행자 오류는 자동 결제를 켤 때와 같다.
+
+### 상태
+
+| `status` | 뜻 |
+| --- | --- |
+| `WATCHING` | 다음 회차(`nextCheckAt`)를 기다린다 |
+| `SEARCHING` | 다시 검색하는 중 |
+| `BUYING` | 목표가에 닿아 자동 결제로 넘겼다. `GET /searches/{roundSearchId}/versions/1/auto-payment`로 남은 시간과 결제 상태를 읽는다 |
+| `COMPLETED` | 예약을 확정했다 |
+| `EXPIRED` | 기한까지 목표가에 닿지 않았다 |
+| `CANCELLED` | 사용자가 멈췄다(`reason`은 자동 결제와 같다) |
+| `FAILED` | 결제할 수 없게 됐거나 결제에 실패했다(`reason`은 자동 결제와 같다) |
+
+`lastAmount`가 null이면 조건을 지킨 조합이 없었거나 아직 확인하지 않았다.
+
+### 목록 · 멈추기
+
+- `GET /price-watches` → `{"serverTime": …, "priceWatches": [ … ]}`. 최근에 건 것부터 20개이고, `active`가 true인 것은 많아야 하나다.
+- `POST /price-watches/{priceWatchId}/cancel` → 한 건. 3분을 세는 중이면 자동 결제도 함께 멈춘다. 이미 끝났으면 그대로 준다. 내 것이 아니면 `AUTOPAY404_3`, 결제를 시작했으면 `AUTOPAY409_2`.
+
+### 알림
+
+`BUYING`부터의 결과는 8장과 같다. 그 전에 `EXPIRED`나 `FAILED`로 끝나면 화면 알림 `PRICE_WATCH_ENDED`가 온다. `searchId`는 조건을 가져온 검색이고 `subject`는 "도쿄 조건부 자동 결제"다. 메일은 보내지 않는다.
