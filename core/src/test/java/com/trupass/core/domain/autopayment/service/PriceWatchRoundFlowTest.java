@@ -47,7 +47,6 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   static final GenericContainer<?> redis =
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
 
-  @Autowired PriceWatchRunner runner;
   @Autowired PriceWatchStore watchStore;
   @MockitoSpyBean AutoPaymentPolicy policy;
 
@@ -187,12 +186,6 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
         .containsEntry("status", "CANCELLED")
         .containsEntry("last_amount", null);
     assertThat(autoPayments()).isZero();
-  }
-
-  private void startRound(long watchId) {
-    clock.advance(Duration.ofHours(12));
-    runner.runDue();
-    assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");
   }
 
   private void round(long watchId, long flightKrw, long stayKrw) {

@@ -127,6 +127,14 @@ public class AutoPayment {
   @Column(name = "result_mail_error", length = 32)
   private @Nullable String resultMailError;
 
+  /** 이 자동 결제를 넘긴 조건부 자동 결제. 검색할 때 켠 것이면 null이다. */
+  @Column(name = "price_watch_id")
+  private @Nullable Long priceWatchId;
+
+  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 조건부 자동 결제의 목표가다. */
+  @Column(name = "max_amount")
+  private @Nullable Long maxAmount;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -150,6 +158,16 @@ public class AutoPayment {
     this.personalInfoAgreedAt = now;
     this.createdAt = now;
     this.updatedAt = now;
+  }
+
+  /** 조건부 자동 결제가 목표가 이하의 조합을 찾아 넘겼다. 동의한 시각은 조건을 건 때다. */
+  public static AutoPayment ofWatch(PriceWatch watch, Long searchId, int versionNo, Instant now) {
+    AutoPayment payment =
+        new AutoPayment(watch.getUserId(), searchId, versionNo, watch.getTravelerIds(), now);
+    payment.personalInfoAgreedAt = watch.getPersonalInfoAgreedAt();
+    payment.priceWatchId = watch.getId();
+    payment.maxAmount = watch.getTarget().amount();
+    return payment;
   }
 
   /** 검색이 끝났다. 이 기한까지 안내 메일을 보내지 못하면 결제하지 않는다. */
@@ -228,6 +246,11 @@ public class AutoPayment {
   public void skip(AutoPaymentReason reason, Instant now) {
     close(AutoPaymentStatus.SKIPPED, reason, now);
     queueResultMail(now);
+  }
+
+  /** 이번 회차에는 결제하지 않고 다음 회차를 기다린다. 끝난 것이 아니라 메일로 알리지 않는다. */
+  public void skipRound(AutoPaymentReason reason, Instant now) {
+    close(AutoPaymentStatus.SKIPPED, reason, now);
   }
 
   private void queueResultMail(Instant now) {
@@ -375,6 +398,14 @@ public class AutoPayment {
 
   public @Nullable String getResultMailError() {
     return resultMailError;
+  }
+
+  public @Nullable Long getPriceWatchId() {
+    return priceWatchId;
+  }
+
+  public @Nullable Long getMaxAmount() {
+    return maxAmount;
   }
 
   public Instant getCreatedAt() {

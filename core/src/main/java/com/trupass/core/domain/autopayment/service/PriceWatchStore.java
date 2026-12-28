@@ -1,10 +1,12 @@
 package com.trupass.core.domain.autopayment.service;
 
+import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.autopayment.entity.PriceWatch;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
 import com.trupass.core.domain.autopayment.event.PriceWatchEndedEvent;
 import com.trupass.core.domain.autopayment.exception.AutoPaymentErrorCode;
+import com.trupass.core.domain.autopayment.repository.AutoPaymentRepository;
 import com.trupass.core.domain.autopayment.repository.PriceWatchRepository;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
@@ -14,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -48,6 +51,7 @@ class PriceWatchStore {
   private static final int BATCH = 50;
 
   private final PriceWatchRepository repository;
+  private final AutoPaymentRepository autoPaymentRepository;
   private final PriceWatchPolicy policy;
   private final SearchWatchService searchWatchService;
   private final ApplicationEventPublisher events;
@@ -55,11 +59,13 @@ class PriceWatchStore {
 
   PriceWatchStore(
       PriceWatchRepository repository,
+      AutoPaymentRepository autoPaymentRepository,
       PriceWatchPolicy policy,
       SearchWatchService searchWatchService,
       ApplicationEventPublisher events,
       Clock clock) {
     this.repository = repository;
+    this.autoPaymentRepository = autoPaymentRepository;
     this.policy = policy;
     this.searchWatchService = searchWatchService;
     this.events = events;
@@ -98,6 +104,14 @@ class PriceWatchStore {
       stop(watch, AutoPaymentReason.USER, clock.instant());
     }
     return watch;
+  }
+
+  /** 이 예약이 넘겨 아직 결제하지 않은 자동 결제. */
+  @Transactional(readOnly = true)
+  public Optional<AutoPayment> handedOver(PriceWatch watch) {
+    return autoPaymentRepository
+        .findByUserIdAndStatusIn(watch.getUserId(), AutoPaymentStore.ACTIVE)
+        .filter(payment -> watch.getId().equals(payment.getPriceWatchId()));
   }
 
   /** 탈퇴하면 멈추고 여행자 번호를 지운다. 탈퇴 트랜잭션 안에서 부른다. */
@@ -170,7 +184,12 @@ class PriceWatchStore {
     log.info("price watch {} failed: {}", priceWatchId, reason);
   }
 
-  /** 검색 결과를 적는 트랜잭션에 이번 회차의 가격을 함께 적는다. 멈췄거나 포기한 회차의 결과는 쓰지 않는다. */
+  /**
+   * 검색 결과를 적는 트랜잭션에 이번 회차의 가격을 함께 적고, 목표가 이하면 자동 결제로 넘긴다. 멈췄거나 포기한 회차의 결과는 쓰지 않는다.
+   *
+   * <p>여기서 만든 자동 결제를 {@link AutoPaymentStore#onSearchFinished}가 이어받아 견적을 받는다. 그래서 그보다 먼저 돈다. 그다음은
+   * 검색할 때 켠 자동 결제와 똑같다.
+   */
   @EventListener
   @Order(Ordered.HIGHEST_PRECEDENCE)
   @Transactional(propagation = Propagation.MANDATORY)
@@ -192,8 +211,60 @@ class PriceWatchStore {
       SearchWatchService.Match match =
           searchWatchService.choose(event.searchId(), event.versionNo(), watch.getTarget());
       watch.checked(match.lowest() == null ? null : match.lowest().amount(), now);
+      if (match.matched() && buy(watch, event, now)) {
+        return;
+      }
     }
     watch.waitUntil(policy.nextRound(now), now);
+  }
+
+  /** 자동 결제로 넘긴다. 그사이 기한이 지났거나 사용자가 다른 자동 결제를 켰으면 넘기지 않고 false를 돌려준다. */
+  private boolean buy(PriceWatch watch, SearchFinishedEvent event, Instant now) {
+    if (watch.expired(now)
+        || autoPaymentRepository
+            .findByUserIdAndStatusIn(watch.getUserId(), AutoPaymentStore.ACTIVE)
+            .isPresent()) {
+      return false;
+    }
+    autoPaymentRepository.saveAndFlush(
+        AutoPayment.ofWatch(watch, event.searchId(), event.versionNo(), now));
+    watch.buying(now);
+    log.info("price watch {} met the target: search={}", watch.getId(), event.searchId());
+    return true;
+  }
+
+  /**
+   * 넘긴 자동 결제가 끝난 결과를 같은 트랜잭션에 적는다. 결제를 시작하기 전에 이번 회차에만 맞지 않은 것이면 다음 회차를 기다리고, 아니면 끝낸다. 결제를 시작한 뒤에는
+   * 어떤 결과든 끝낸다.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void settle(AutoPayment payment) {
+    if (payment.getPriceWatchId() == null) {
+      return;
+    }
+    PriceWatch watch = repository.findByIdForUpdate(payment.getPriceWatchId()).orElseThrow();
+    Instant now = clock.instant();
+    switch (payment.getStatus()) {
+      case COMPLETED -> watch.completed(now);
+      case CANCELLED -> watch.cancel(Objects.requireNonNull(payment.getReason()), now);
+      case FAILED -> watch.fail(Objects.requireNonNull(payment.getReason()), now);
+      case SKIPPED -> {
+        AutoPaymentReason reason = Objects.requireNonNull(payment.getReason());
+        if (PriceWatchPolicy.waitsForNextRound(reason)) {
+          watch.waitUntil(policy.nextRound(now), now);
+        } else {
+          watch.fail(reason, now);
+        }
+      }
+      case PREPARING, SCHEDULED, PAYING ->
+          throw new IllegalArgumentException("auto payment is not finished: " + payment.getId());
+    }
+    log.info(
+        "price watch {} after auto payment {}: {} {}",
+        watch.getId(),
+        payment.getId(),
+        watch.getStatus(),
+        payment.getReason());
   }
 
   private void announceEnded(PriceWatch watch) {

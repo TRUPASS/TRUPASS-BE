@@ -127,6 +127,7 @@ class AutoPaymentStore {
       return;
     }
     payment.notPaid(reason, clock.instant());
+    priceWatches.settle(payment);
     announceNotPaid(payment);
     log.info("auto payment {} not paid: {}", autoPaymentId, reason);
   }
@@ -159,6 +160,7 @@ class AutoPaymentStore {
         return;
       }
     }
+    priceWatches.settle(payment);
     log.info(
         "auto payment {} finished: {} {}",
         payment.getId(),
@@ -179,8 +181,13 @@ class AutoPaymentStore {
   }
 
   private void skip(AutoPayment payment, AutoPaymentReason reason, Instant now) {
-    payment.skip(reason, now);
-    announceNotPaid(payment);
+    if (payment.getPriceWatchId() != null && PriceWatchPolicy.waitsForNextRound(reason)) {
+      payment.skipRound(reason, now);
+    } else {
+      payment.skip(reason, now);
+      announceNotPaid(payment);
+    }
+    priceWatches.settle(payment);
   }
 
   private void announceNotPaid(AutoPayment payment) {
@@ -327,6 +334,7 @@ class AutoPaymentStore {
 
   private void stop(AutoPayment payment, AutoPaymentReason reason) {
     payment.cancel(reason, clock.instant());
+    priceWatches.settle(payment);
     log.info("auto payment {} cancelled: {}", payment.getId(), reason);
   }
 

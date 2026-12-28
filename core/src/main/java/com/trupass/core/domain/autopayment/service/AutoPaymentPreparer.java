@@ -149,6 +149,9 @@ class AutoPaymentPreparer implements DisposableBean {
       return Optional.empty();
     }
     // 결제하지 않더라도 확정 금액은 남겨, 얼마라서 넘었는지 보여 준다.
+    if (payment.getMaxAmount() != null && draft.totalAmount() > payment.getMaxAmount()) {
+      return Optional.of(AutoPaymentReason.OVER_TARGET);
+    }
     if (searchQueryService
         .budget(userId, searchId, versionNo)
         .filter(budget -> draft.totalAmount() > budget)

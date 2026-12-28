@@ -9,6 +9,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.trupass.core.domain.passkey.entity.enums.StepUpAction;
 import com.trupass.core.support.PriceWatchFixtures;
 import com.trupass.core.support.StepUpTestSupport;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,7 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
   static final long TARGET = 500_000;
 
   @Autowired PriceWatchFixtures watchFixtures;
+  @Autowired PriceWatchRunner runner;
 
   /** 지금 60만 원인 검색에 목표가 50만 원, 기한 12월 10일로 건다. */
   long registered() throws Exception {
@@ -84,6 +86,14 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
       Thread.sleep(50);
     }
     assertThat(watch(watchId)).containsEntry("status", status);
+  }
+
+  /** 차례가 돼 다시 검색하기 시작했다. */
+  void startRound(long watchId) {
+    clock.advance(Duration.ofHours(12));
+    merchant.quoteExpiresAt(clock.instant().plus(Duration.ofMinutes(15)));
+    runner.runDue();
+    assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");
   }
 
   long roundSearch(long watchId) {
