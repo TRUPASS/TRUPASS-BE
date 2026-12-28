@@ -124,7 +124,7 @@ public class PriceWatchService {
                 target,
                 deadlineAt,
                 request.travelerIds(),
-                policy.nextRound(now),
+                request.schedule(policy.pickMinute()),
                 now)));
   }
 

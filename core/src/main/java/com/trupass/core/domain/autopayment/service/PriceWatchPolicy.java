@@ -1,23 +1,18 @@
 package com.trupass.core.domain.autopayment.service;
 
+import com.trupass.core.domain.autopayment.entity.PriceWatchSchedule;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Set;
-import java.util.stream.Stream;
-import org.springframework.beans.factory.annotation.Value;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Component;
 
 /** 조건부 자동 결제의 시간 규칙. */
 @Component
 class PriceWatchPolicy {
-  static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-
   /** 오늘부터 이만큼 뒤까지 기한으로 정할 수 있다. */
   static final int MAX_DAYS = 30;
 
@@ -37,26 +32,9 @@ class PriceWatchPolicy {
           AutoPaymentReason.QUOTE_TOO_SHORT,
           AutoPaymentReason.NOTICE_NOT_SENT);
 
-  /** 하루 중 다시 검색하는 시각(한국 시간). 이른 것부터. */
-  private final List<LocalTime> checkTimes;
-
-  PriceWatchPolicy(
-      @Value("${trupass.auto-payment.price-watch.check-times:09:00,21:00}")
-          List<String> checkTimes) {
-    if (checkTimes.isEmpty()) {
-      throw new IllegalArgumentException("price watch check-times must not be empty");
-    }
-    this.checkTimes = checkTimes.stream().map(LocalTime::parse).sorted().toList();
-  }
-
-  /** 지금보다 뒤인 가장 가까운 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */
-  Instant nextRound(Instant now) {
-    LocalDate today = LocalDate.ofInstant(now, SEOUL);
-    return Stream.of(today, today.plusDays(1))
-        .flatMap(day -> checkTimes.stream().map(time -> day.atTime(time).atZone(SEOUL).toInstant()))
-        .filter(round -> round.isAfter(now))
-        .findFirst()
-        .orElseThrow();
+  /** 고른 시간대 안에서 검색할 분. 같은 시간대를 고른 예약이 한꺼번에 검색하지 않게 예약마다 다르다. */
+  int pickMinute() {
+    return ThreadLocalRandom.current().nextInt(60);
   }
 
   static boolean waitsForNextRound(AutoPaymentReason reason) {
@@ -65,11 +43,11 @@ class PriceWatchPolicy {
 
   /** 고른 날이 끝나는 시각. 이때부터는 결제를 시작하지 않는다. */
   static Instant endOf(LocalDate deadline) {
-    return deadline.plusDays(1).atStartOfDay(SEOUL).toInstant();
+    return deadline.plusDays(1).atStartOfDay(PriceWatchSchedule.SEOUL).toInstant();
   }
 
   static boolean deadlineAllowed(LocalDate deadline, LocalDate departure, Instant now) {
-    LocalDate today = LocalDate.ofInstant(now, SEOUL);
+    LocalDate today = LocalDate.ofInstant(now, PriceWatchSchedule.SEOUL);
     return deadline.isAfter(today)
         && !deadline.isAfter(today.plusDays(MAX_DAYS))
         && deadline.isBefore(departure);

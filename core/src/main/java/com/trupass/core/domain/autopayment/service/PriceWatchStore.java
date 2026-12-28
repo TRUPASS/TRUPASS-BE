@@ -48,7 +48,6 @@ class PriceWatchStore {
 
   private final PriceWatchRepository repository;
   private final AutoPaymentRepository autoPaymentRepository;
-  private final PriceWatchPolicy policy;
   private final SearchWatchService searchWatchService;
   private final ApplicationEventPublisher events;
   private final Clock clock;
@@ -56,13 +55,11 @@ class PriceWatchStore {
   PriceWatchStore(
       PriceWatchRepository repository,
       AutoPaymentRepository autoPaymentRepository,
-      PriceWatchPolicy policy,
       SearchWatchService searchWatchService,
       ApplicationEventPublisher events,
       Clock clock) {
     this.repository = repository;
     this.autoPaymentRepository = autoPaymentRepository;
-    this.policy = policy;
     this.searchWatchService = searchWatchService;
     this.events = events;
     this.clock = clock;
@@ -154,7 +151,7 @@ class PriceWatchStore {
     }
     if (watch.getStatus() == PriceWatchStatus.SEARCHING) {
       log.warn("price watch {} round {} gave up", priceWatchId, watch.getRoundCount());
-      watch.waitUntil(policy.nextRound(now), now);
+      watch.waitForNextRound(now);
       return false;
     }
     Long searchId =
@@ -238,7 +235,7 @@ class PriceWatchStore {
         return;
       }
     }
-    watch.waitUntil(policy.nextRound(now), now);
+    watch.waitForNextRound(now);
   }
 
   /** 자동 결제로 넘긴다. 그사이 기한이 지났거나 사용자가 다른 자동 결제를 켰으면 넘기지 않고 false를 돌려준다. */
@@ -274,7 +271,7 @@ class PriceWatchStore {
       case SKIPPED -> {
         AutoPaymentReason reason = Objects.requireNonNull(payment.getReason());
         if (PriceWatchPolicy.waitsForNextRound(reason)) {
-          watch.waitUntil(policy.nextRound(now), now);
+          watch.waitForNextRound(now);
         } else {
           watch.fail(reason, now);
         }

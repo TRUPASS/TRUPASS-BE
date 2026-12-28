@@ -36,7 +36,7 @@ public class PriceWatchController {
   @Operation(
       summary = "조건부 자동 결제 걸기",
       description =
-          "끝난 검색의 조건(도시 · 날짜 · 인원 · 시간대 · 리뷰 점수)으로 매일 오전 9시 · 오후 9시(한국 시간)에 다시 검색하고, 항공 + 숙소 합계가 targetAmount 이하가 되면 메일로 "
+          "끝난 검색의 조건(도시 · 날짜 · 인원 · 시간대 · 리뷰 점수)으로 고른 간격(12 · 24시간)과 시간대(한국 시간)에 다시 검색하고, 항공 + 숙소 합계가 targetAmount 이하가 되면 메일로 "
               + "알린 뒤 3분 후 등록된 카드로 결제한다. 한 사람에 하나만 걸 수 있다. 패스키 재확인이 필요하다: POST /step-up/options · "
               + "/step-up/verify (action = PRICE_WATCH_REGISTER, targetId = searchId)로 받은 토큰을 X-Step-Up-Token 헤더에 "
               + "싣는다. 이미 걸었으면 AUTOPAY409_3, 지금 가격이 이미 목표가 이하면 AUTOPAY422_1, 기한이 내일부터 30일 안 · 출발일 전날까지가 "

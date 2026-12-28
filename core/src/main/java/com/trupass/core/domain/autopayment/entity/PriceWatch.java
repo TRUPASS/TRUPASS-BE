@@ -74,6 +74,15 @@ public class PriceWatch {
   @Column(name = "personal_info_agreed_at", nullable = false)
   private Instant personalInfoAgreedAt;
 
+  @Column(name = "interval_hours", nullable = false)
+  private short intervalHours;
+
+  @Column(name = "check_hour", nullable = false)
+  private short checkHour;
+
+  @Column(name = "check_minute", nullable = false)
+  private short checkMinute;
+
   @Column(name = "next_check_at")
   private @Nullable Instant nextCheckAt;
 
@@ -111,14 +120,14 @@ public class PriceWatch {
       LocalDate departureDate,
       LocalDate returnDate) {}
 
-  /** 여행자 정보 제공에 동의한 시각은 지금이다. */
+  /** 여행자 정보 제공에 동의한 시각은 지금이다. 첫 회차는 일정에서 지금 다음으로 오는 때다. */
   public PriceWatch(
       Long userId,
       Trip trip,
       Money target,
       Instant deadlineAt,
       List<Long> travelerIds,
-      Instant firstCheckAt,
+      PriceWatchSchedule schedule,
       Instant now) {
     this.userId = userId;
     this.sourceSearchId = trip.searchId();
@@ -132,7 +141,10 @@ public class PriceWatch {
     this.travelerIds = List.copyOf(travelerIds);
     this.personalInfoAgreedAt = now;
     this.status = PriceWatchStatus.WATCHING;
-    this.nextCheckAt = firstCheckAt;
+    this.intervalHours = (short) schedule.intervalHours();
+    this.checkHour = (short) schedule.hour();
+    this.checkMinute = (short) schedule.minute();
+    this.nextCheckAt = schedule.nextAfter(now);
     this.createdAt = now;
     this.updatedAt = now;
   }
@@ -185,6 +197,11 @@ public class PriceWatch {
   }
 
   /** 이번 회차에는 결제하지 않고 다음 회차를 기다린다. */
+  public void waitForNextRound(Instant now) {
+    waitUntil(getSchedule().nextAfter(now), now);
+  }
+
+  /** 이번 회차를 끝내고 정한 시각에 다시 본다. */
   public void waitUntil(Instant nextCheckAt, Instant now) {
     if (status != PriceWatchStatus.SEARCHING && status != PriceWatchStatus.BUYING) {
       throw illegal();
@@ -290,6 +307,10 @@ public class PriceWatch {
 
   public Instant getPersonalInfoAgreedAt() {
     return personalInfoAgreedAt;
+  }
+
+  public PriceWatchSchedule getSchedule() {
+    return new PriceWatchSchedule(intervalHours, checkHour, checkMinute);
   }
 
   public @Nullable Instant getNextCheckAt() {

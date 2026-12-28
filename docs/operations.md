@@ -337,7 +337,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 
 1. 데모 1~2시간 전에 운영에서 데모 문장을 하나씩 한 번 검색하고, 로그에 `paid call made`가 찍히는지 본다.
 2. 한 문장을 다시 검색해 `cache hit`이 찍히는지 본다.
-3. 캐시는 Ignav 6시간 · SerpApi 12시간이고 정리 작업은 만료 전에 지우지 않으므로 데모 6시간 전보다 일찍 데우지 않는다. 자동으로 데우는 작업은 없다.
+3. 캐시는 Ignav 6시간 · SerpApi 11시간이고 정리 작업은 만료 전에 지우지 않으므로 데모 6시간 전보다 일찍 데우지 않는다. 자동으로 데우는 작업은 없다.
 
 > 운영 키를 로컬 `.env`나 테스트 셸에 넣지 않는다. `test`는 Gradle이 키를 비워 두지만, `bootRun`은 실제로 과금되는 호출을 한다.
 

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.autopayment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.BDDMockito.willReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** 조건부 자동 결제 흐름 테스트의 공통 준비. 다시 하는 검색은 저장만 하고 돌리지 않는다(끝난 결과를 직접 저장한다). */
@@ -25,6 +27,13 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
 
   @Autowired PriceWatchFixtures watchFixtures;
   @Autowired PriceWatchRunner runner;
+  @MockitoSpyBean PriceWatchPolicy watchPolicy;
+
+  /** 회차가 오전 · 오후 9시 정각이 되게 한다. */
+  @BeforeEach
+  void onTheHour() {
+    willReturn(0).given(watchPolicy).pickMinute();
+  }
 
   /** 앞 테스트가 남긴 예약과 검색이 검색 자리를 차지하지 않게 한다. */
   @BeforeEach
@@ -62,6 +71,18 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
   ResultActions register(
       long searchId, long target, String deadline, List<Long> travelerIds, String stepUpToken)
       throws Exception {
+    return register(searchId, target, deadline, travelerIds, stepUpToken, "");
+  }
+
+  /** {@code options}는 {@code ,"이름":값} 꼴로 더 보낼 값이다. */
+  ResultActions register(
+      long searchId,
+      long target,
+      String deadline,
+      List<Long> travelerIds,
+      String stepUpToken,
+      String options)
+      throws Exception {
     return mockMvc.perform(
         post("/price-watches")
             .header("Authorization", session.bearer())
@@ -70,9 +91,9 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
             .content(
                 """
                 {"searchId":%d,"versionNo":1,"targetAmount":%d,"deadline":"%s","travelerIds":%s,
-                 "personalInfoAgreed":true}
+                 "personalInfoAgreed":true%s}
                 """
-                    .formatted(searchId, target, deadline, travelerIds)));
+                    .formatted(searchId, target, deadline, travelerIds, options)));
   }
 
   ResultActions watches() throws Exception {

@@ -23,7 +23,7 @@ class PriceWatchTest {
           Money.krw(450_000),
           DEADLINE,
           List.of(3L),
-          NOW.plus(Duration.ofHours(12)),
+          new PriceWatchSchedule(12, 9, 0),
           NOW);
 
   @Test

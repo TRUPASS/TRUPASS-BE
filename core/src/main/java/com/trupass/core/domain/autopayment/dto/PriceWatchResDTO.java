@@ -1,18 +1,17 @@
 package com.trupass.core.domain.autopayment.dto;
 
 import com.trupass.core.domain.autopayment.entity.PriceWatch;
+import com.trupass.core.domain.autopayment.entity.PriceWatchSchedule;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.LocalTime;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 public final class PriceWatchResDTO {
-  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-
   private PriceWatchResDTO() {}
 
   @Schema(description = "조건부 자동 결제 한 건")
@@ -33,6 +32,9 @@ public final class PriceWatchResDTO {
       long targetAmount,
       String currency,
       @Schema(description = "이날(한국 시간)까지 찾는다") LocalDate deadline,
+      @Schema(description = "다시 검색하는 간격(시간). 12 또는 24") int intervalHours,
+      @Schema(description = "매일 다시 검색하는 시각(한국 시간)", example = "[\"09:17\", \"21:17\"]")
+          List<String> checkTimes,
       @Schema(description = "지금까지 다시 검색한 횟수") int roundCount,
       @Schema(description = "마지막으로 본 가격. 조건을 지킨 조합이 없었으면 null", nullable = true)
           @Nullable Long lastAmount,
@@ -63,7 +65,9 @@ public final class PriceWatchResDTO {
           w.getTarget().amount(),
           w.getTarget().currency(),
           // 저장한 시각은 고른 날의 다음 날 0시다.
-          LocalDate.ofInstant(w.getDeadlineAt(), SEOUL).minusDays(1),
+          LocalDate.ofInstant(w.getDeadlineAt(), PriceWatchSchedule.SEOUL).minusDays(1),
+          w.getSchedule().intervalHours(),
+          w.getSchedule().times().stream().map(LocalTime::toString).toList(),
           w.getRoundCount(),
           w.getLastAmount(),
           w.getLowestAmount(),
