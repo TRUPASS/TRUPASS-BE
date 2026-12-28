@@ -219,7 +219,7 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
 
   @Test
   void 검색하는_사이_기한이_지났으면_결제하지_않는다() throws Exception {
-    long watchId = registered();
+    long watchId = registered(",\"nightPaymentAgreed\":true");
     clock.set(Instant.parse("2026-12-10T14:59:00Z"));
     runner.runDue();
     assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");

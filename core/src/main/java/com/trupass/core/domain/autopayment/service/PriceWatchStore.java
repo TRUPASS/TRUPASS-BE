@@ -13,6 +13,7 @@ import com.trupass.core.domain.search.event.SearchFinishedEvent;
 import com.trupass.core.domain.search.service.SearchWatchService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
@@ -128,6 +129,13 @@ class PriceWatchStore {
     return repository.findById(priceWatchId);
   }
 
+  /** 이 자동 결제를 이때 결제하면 동의하지 않은 밤에 결제하게 되는가. 검색할 때 켠 자동 결제는 막지 않는다. */
+  @Transactional(readOnly = true)
+  public boolean nightBlocked(AutoPayment payment, Instant payAt) {
+    return payment.getPriceWatchId() != null
+        && repository.findById(payment.getPriceWatchId()).orElseThrow().nightBlocked(payAt);
+  }
+
   /**
    * 차례가 된 예약의 다음 일을 한다. 기한이 지났으면 끝내고, 끝나지 않는 회차는 포기하고, 아니면 이번 회차의 검색을 시작한다.
    *
@@ -152,6 +160,11 @@ class PriceWatchStore {
     if (watch.getStatus() == PriceWatchStatus.SEARCHING) {
       log.warn("price watch {} round {} gave up", priceWatchId, watch.getRoundCount());
       watch.waitForNextRound(now);
+      return false;
+    }
+    if (watch.nightBlocked(now)) {
+      // 자리를 기다리거나 서버가 꺼져 있어 밤으로 밀렸다. 결제하지 못할 검색에 유료 API를 쓰지 않는다.
+      watch.postpone(watch.getSchedule().nextAfter(now), now);
       return false;
     }
     Long searchId =
@@ -238,9 +251,10 @@ class PriceWatchStore {
     watch.waitForNextRound(now);
   }
 
-  /** 자동 결제로 넘긴다. 그사이 기한이 지났거나 사용자가 다른 자동 결제를 켰으면 넘기지 않고 false를 돌려준다. */
+  /** 자동 결제로 넘긴다. 그사이 기한이 지났거나, 동의하지 않은 밤이 됐거나, 사용자가 다른 자동 결제를 켰으면 넘기지 않고 false를 돌려준다. */
   private boolean buy(PriceWatch watch, SearchFinishedEvent event, Instant now) {
     if (watch.expired(now)
+        || watch.nightBlocked(now.plus(Duration.ofMinutes(watch.getWaitMinutes())))
         || autoPaymentRepository
             .findByUserIdAndStatusIn(watch.getUserId(), AutoPaymentStore.ACTIVE)
             .isPresent()) {

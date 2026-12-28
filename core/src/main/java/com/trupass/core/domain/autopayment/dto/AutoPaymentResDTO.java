@@ -22,7 +22,7 @@ public final class AutoPaymentResDTO {
       int versionNo,
       @Schema(
               description =
-                  "PREPARING(준비 중, 아직 시간을 세지 않는다) | SCHEDULED(3분을 세는 중) | PAYING(결제 · 예약 진행) | COMPLETED(예약 "
+                  "PREPARING(준비 중, 아직 시간을 세지 않는다) | SCHEDULED(결제할 때까지 세는 중) | PAYING(결제 · 예약 진행) | COMPLETED(예약 "
                       + "확정) | SKIPPED(조건이 안 맞아 결제하지 않음) | CANCELLED(사용자가 멈춤) | FAILED(실패)")
           AutoPaymentStatus status,
       @Schema(description = "SKIPPED · CANCELLED · FAILED의 까닭. 그 밖에는 null", nullable = true)
@@ -42,7 +42,9 @@ public final class AutoPaymentResDTO {
       @Schema(description = "견적을 받기 전에는 null", nullable = true) @Nullable AutoPaymentCard card,
       @Schema(description = "조합 안내 메일을 보낸 시각. 보내기 전에는 null", nullable = true)
           @Nullable Instant noticeSentAt,
-      @Schema(description = "결제 예정 시각(메일을 보낸 시각 + 3분). 보내기 전에는 null", nullable = true)
+      @Schema(
+              description = "결제 예정 시각(메일을 보낸 시각 + 3분, 조건부 자동 결제면 고른 대기 시간). 보내기 전에는 null",
+              nullable = true)
           @Nullable Instant scheduledAt,
       @Schema(description = "지금 멈출 수 있는지") boolean cancellable,
       Instant createdAt,

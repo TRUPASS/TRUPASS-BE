@@ -24,6 +24,8 @@ class PriceWatchTest {
           DEADLINE,
           List.of(3L),
           new PriceWatchSchedule(12, 9, 0),
+          3,
+          false,
           NOW);
 
   @Test

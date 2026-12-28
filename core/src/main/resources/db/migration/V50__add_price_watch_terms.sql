@@ -6,3 +6,12 @@ ALTER TABLE price_watches
     ADD COLUMN check_hour     SMALLINT NOT NULL DEFAULT 9 CHECK (check_hour BETWEEN 0 AND 23),
     ADD COLUMN check_minute   SMALLINT NOT NULL DEFAULT 0 CHECK (check_minute BETWEEN 0 AND 59),
     ADD CONSTRAINT ck_price_watches_half_day CHECK (interval_hours = 24 OR check_hour < 12);
+
+-- 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분)과, 밤(23시~8시)에도 결제하는 데 동의했는지.
+ALTER TABLE price_watches
+    ADD COLUMN wait_minutes         SMALLINT NOT NULL DEFAULT 3 CHECK (wait_minutes BETWEEN 3 AND 7),
+    ADD COLUMN night_payment_agreed BOOLEAN  NOT NULL DEFAULT false;
+
+-- 검색할 때 켠 자동 결제는 언제나 3분이다.
+ALTER TABLE auto_payments
+    ADD COLUMN wait_minutes SMALLINT NOT NULL DEFAULT 3 CHECK (wait_minutes BETWEEN 3 AND 7);

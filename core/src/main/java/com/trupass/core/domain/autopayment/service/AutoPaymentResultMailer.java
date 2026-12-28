@@ -114,6 +114,7 @@ class AutoPaymentResultMailer {
       case TRAVELER_CHANGED -> "고른 여행자나 여권 정보가 지워졌습니다.";
       case PASSPORT_EXPIRES -> "여행이 끝나기 전에 만료되는 여권이 있습니다.";
       case OVER_BUDGET -> "확정 금액이 적어 주신 예산을 넘습니다.";
+      case NIGHT_NOT_AGREED -> "밤에 결제하는 데 동의하지 않으셨습니다.";
       case OVER_TARGET -> "확정 금액이 정해 두신 목표가를 넘습니다.";
       case OVER_PAYMENT_LIMIT -> "확정 금액이 결제 권한의 1회 한도를 넘습니다.";
       case OVER_MONTHLY_LIMIT -> "확정 금액이 결제 권한의 남은 월 한도를 넘습니다.";

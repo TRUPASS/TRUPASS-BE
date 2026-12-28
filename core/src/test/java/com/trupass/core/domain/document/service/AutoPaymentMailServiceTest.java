@@ -125,6 +125,6 @@ class AutoPaymentMailServiceTest {
 
   static AutoPaymentMailService.Notice notice(SelectedTrip trip, @Nullable Long searchedAmount) {
     return new AutoPaymentMailService.Notice(
-        12L, 1, trip, 512_000, searchedAmount, "KRW", "목업카드", "1234", "tok-1");
+        12L, 1, trip, 512_000, searchedAmount, "KRW", "목업카드", "1234", "tok-1", 3);
   }
 }

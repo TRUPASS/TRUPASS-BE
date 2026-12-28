@@ -47,10 +47,15 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
 
   /** 지금 60만 원인 검색에 목표가 50만 원, 기한 12월 10일로 건다. */
   long registered() throws Exception {
+    return registered("");
+  }
+
+  /** {@code options}는 {@code ,"이름":값} 꼴로 더 고른 조건이다. */
+  long registered(String options) throws Exception {
     autoMandate();
     long searchId = watchFixtures.source(userId, 380_000, 220_000);
     String body =
-        register(searchId, TARGET, "2026-12-10", travelers(2))
+        register(searchId, TARGET, "2026-12-10", travelers(2), options)
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
@@ -60,18 +65,19 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
 
   ResultActions register(long searchId, long target, String deadline, List<Long> travelerIds)
       throws Exception {
+    return register(searchId, target, deadline, travelerIds, "");
+  }
+
+  ResultActions register(
+      long searchId, long target, String deadline, List<Long> travelerIds, String options)
+      throws Exception {
     return register(
         searchId,
         target,
         deadline,
         travelerIds,
-        stepUp.tokenFor(session, StepUpAction.PRICE_WATCH_REGISTER, String.valueOf(searchId)));
-  }
-
-  ResultActions register(
-      long searchId, long target, String deadline, List<Long> travelerIds, String stepUpToken)
-      throws Exception {
-    return register(searchId, target, deadline, travelerIds, stepUpToken, "");
+        stepUp.tokenFor(session, StepUpAction.PRICE_WATCH_REGISTER, String.valueOf(searchId)),
+        options);
   }
 
   /** {@code options}는 {@code ,"이름":값} 꼴로 더 보낼 값이다. */

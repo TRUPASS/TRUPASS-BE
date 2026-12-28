@@ -3,6 +3,7 @@ package com.trupass.core.domain.autopayment.service;
 import com.trupass.core.domain.autopayment.dto.PriceWatchReqDTO;
 import com.trupass.core.domain.autopayment.dto.PriceWatchResDTO;
 import com.trupass.core.domain.autopayment.entity.PriceWatch;
+import com.trupass.core.domain.autopayment.entity.PriceWatchSchedule;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
 import com.trupass.core.domain.autopayment.exception.AutoPaymentErrorCode;
 import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
@@ -101,6 +102,10 @@ public class PriceWatchService {
     if (!PriceWatchPolicy.deadlineAllowed(request.deadline(), trip.departureDate(), now)) {
       throw new GeneralException(AutoPaymentErrorCode.INVALID_DEADLINE);
     }
+    PriceWatchSchedule chosen = request.chosenSchedule();
+    if (chosen.atNight() && !request.agreedToNight()) {
+      throw new GeneralException(AutoPaymentErrorCode.NIGHT_CONSENT_REQUIRED);
+    }
     Instant deadlineAt = PriceWatchPolicy.endOf(request.deadline());
     requireMandateUntil(userId, deadlineAt);
     Money target = Money.krw(request.targetAmount());
@@ -124,7 +129,9 @@ public class PriceWatchService {
                 target,
                 deadlineAt,
                 request.travelerIds(),
-                request.schedule(policy.pickMinute()),
+                policy.spread(chosen, request.agreedToNight()),
+                request.chosenWaitMinutes(),
+                request.agreedToNight(),
                 now)));
   }
 

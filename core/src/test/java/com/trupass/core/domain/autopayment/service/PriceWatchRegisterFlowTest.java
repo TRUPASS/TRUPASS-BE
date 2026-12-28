@@ -82,11 +82,12 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
   void 패스키로_확인하지_않으면_걸_수_없다() throws Exception {
     autoMandate();
     long searchId = watchFixtures.source(userId, 380_000, 220_000);
-    register(searchId, TARGET, "2026-12-10", travelers(2), "").andExpect(status().isForbidden());
+    register(searchId, TARGET, "2026-12-10", travelers(2), "", "")
+        .andExpect(status().isForbidden());
 
     // 다른 검색에 확인한 토큰은 쓸 수 없다.
     String other = stepUp.tokenFor(session, StepUpAction.PRICE_WATCH_REGISTER, "999999");
-    register(searchId, TARGET, "2026-12-10", travelers(2), other)
+    register(searchId, TARGET, "2026-12-10", travelers(2), other, "")
         .andExpect(jsonPath("$.code").value("PASSKEY403_3"));
     assertThat(count()).isZero();
   }

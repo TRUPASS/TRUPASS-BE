@@ -35,6 +35,8 @@ public final class PriceWatchResDTO {
       @Schema(description = "다시 검색하는 간격(시간). 12 또는 24") int intervalHours,
       @Schema(description = "매일 다시 검색하는 시각(한국 시간)", example = "[\"09:17\", \"21:17\"]")
           List<String> checkTimes,
+      @Schema(description = "안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분)") int waitMinutes,
+      @Schema(description = "밤(23시~8시)에도 결제하는 데 동의했는지") boolean nightPaymentAgreed,
       @Schema(description = "지금까지 다시 검색한 횟수") int roundCount,
       @Schema(description = "마지막으로 본 가격. 조건을 지킨 조합이 없었으면 null", nullable = true)
           @Nullable Long lastAmount,
@@ -68,6 +70,8 @@ public final class PriceWatchResDTO {
           LocalDate.ofInstant(w.getDeadlineAt(), PriceWatchSchedule.SEOUL).minusDays(1),
           w.getSchedule().intervalHours(),
           w.getSchedule().times().stream().map(LocalTime::toString).toList(),
+          w.getWaitMinutes(),
+          w.isNightPaymentAgreed(),
           w.getRoundCount(),
           w.getLastAmount(),
           w.getLowestAmount(),

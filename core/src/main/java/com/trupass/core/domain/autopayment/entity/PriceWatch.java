@@ -83,6 +83,12 @@ public class PriceWatch {
   @Column(name = "check_minute", nullable = false)
   private short checkMinute;
 
+  @Column(name = "wait_minutes", nullable = false)
+  private short waitMinutes;
+
+  @Column(name = "night_payment_agreed", nullable = false)
+  private boolean nightPaymentAgreed;
+
   @Column(name = "next_check_at")
   private @Nullable Instant nextCheckAt;
 
@@ -128,6 +134,8 @@ public class PriceWatch {
       Instant deadlineAt,
       List<Long> travelerIds,
       PriceWatchSchedule schedule,
+      int waitMinutes,
+      boolean nightPaymentAgreed,
       Instant now) {
     this.userId = userId;
     this.sourceSearchId = trip.searchId();
@@ -144,6 +152,8 @@ public class PriceWatch {
     this.intervalHours = (short) schedule.intervalHours();
     this.checkHour = (short) schedule.hour();
     this.checkMinute = (short) schedule.minute();
+    this.waitMinutes = (short) waitMinutes;
+    this.nightPaymentAgreed = nightPaymentAgreed;
     this.nextCheckAt = schedule.nextAfter(now);
     this.createdAt = now;
     this.updatedAt = now;
@@ -158,6 +168,11 @@ public class PriceWatch {
 
   public boolean expired(Instant now) {
     return !now.isBefore(deadlineAt);
+  }
+
+  /** 이때 결제하면 동의하지 않은 밤에 결제하게 되는가. */
+  public boolean nightBlocked(Instant payAt) {
+    return !nightPaymentAgreed && PriceWatchSchedule.isNight(payAt);
   }
 
   /** 이번 회차의 검색을 시작했다. {@code giveUpAt}(기한이 먼저면 기한)까지 끝나지 않으면 회차를 포기한다. */
@@ -311,6 +326,14 @@ public class PriceWatch {
 
   public PriceWatchSchedule getSchedule() {
     return new PriceWatchSchedule(intervalHours, checkHour, checkMinute);
+  }
+
+  public int getWaitMinutes() {
+    return waitMinutes;
+  }
+
+  public boolean isNightPaymentAgreed() {
+    return nightPaymentAgreed;
   }
 
   public @Nullable Instant getNextCheckAt() {

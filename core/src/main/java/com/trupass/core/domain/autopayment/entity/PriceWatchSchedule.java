@@ -17,6 +17,8 @@ public record PriceWatchSchedule(int intervalHours, int hour, int minute) {
   public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   public static final int HALF_DAY = 12;
   public static final int DAY = 24;
+  private static final LocalTime NIGHT_START = LocalTime.of(23, 0);
+  private static final LocalTime NIGHT_END = LocalTime.of(8, 0);
 
   public PriceWatchSchedule {
     if (intervalHours != HALF_DAY && intervalHours != DAY) {
@@ -31,6 +33,20 @@ public record PriceWatchSchedule(int intervalHours, int hour, int minute) {
   public List<LocalTime> times() {
     LocalTime first = LocalTime.of(hour, minute);
     return intervalHours == DAY ? List.of(first) : List.of(first, first.plusHours(HALF_DAY));
+  }
+
+  /** 밤(23시~8시)에 검색하는 때가 있는가. */
+  public boolean atNight() {
+    return times().stream().anyMatch(PriceWatchSchedule::isNight);
+  }
+
+  /** 이 시각이 밤(23시~8시, 한국 시간)인가. 잠든 사이라 멈출 기회를 놓치기 쉽다. */
+  public static boolean isNight(Instant at) {
+    return isNight(LocalTime.ofInstant(at, SEOUL));
+  }
+
+  private static boolean isNight(LocalTime time) {
+    return !time.isBefore(NIGHT_START) || time.isBefore(NIGHT_END);
   }
 
   /** 지금보다 뒤인 가장 가까운 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */

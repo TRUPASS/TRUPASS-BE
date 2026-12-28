@@ -1,6 +1,7 @@
 package com.trupass.core.domain.autopayment.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.trupass.core.domain.autopayment.entity.AutoPayment;
 import com.trupass.core.domain.autopayment.entity.PriceWatchSchedule;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
@@ -37,6 +38,15 @@ public final class PriceWatchReqDTO {
           @Min(0)
           @Max(23)
           @Nullable Integer checkHour,
+      @Schema(description = "안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분). 3~7. 없으면 3", nullable = true)
+          @Min(3)
+          @Max(7)
+          @Nullable Integer waitMinutes,
+      @Schema(
+              description =
+                  "밤(23시~8시)에도, 기다리는 동안 멈추지 않으면 자동으로 결제하는 데 동의. 검색하는 시각이 밤에 걸리면 true여야 한다. 없으면 false",
+              nullable = true)
+          @Nullable Boolean nightPaymentAgreed,
       @Schema(description = "판매자에게 여행자 개인정보를 제공하는 데 동의. true여야 한다")
           @NotNull
           @AssertTrue(message = "판매자에게 개인정보를 제공하는 데 동의해야 걸 수 있습니다.")
@@ -51,10 +61,18 @@ public final class PriceWatchReqDTO {
     }
 
     /** 고른 간격과 시간대. 고르지 않은 것은 기본값(12시간, 오전 · 오후 9시대)이다. */
-    public PriceWatchSchedule schedule(int minute) {
+    public PriceWatchSchedule chosenSchedule() {
       int interval = intervalHours == null ? PriceWatchSchedule.HALF_DAY : intervalHours;
       int hour = checkHour == null ? DEFAULT_HOUR : checkHour;
-      return new PriceWatchSchedule(interval, hour % interval, minute);
+      return new PriceWatchSchedule(interval, hour % interval, 0);
+    }
+
+    public int chosenWaitMinutes() {
+      return waitMinutes == null ? AutoPayment.DEFAULT_WAIT_MINUTES : waitMinutes;
+    }
+
+    public boolean agreedToNight() {
+      return Boolean.TRUE.equals(nightPaymentAgreed);
     }
 
     @AssertTrue(message = "같은 여행자를 두 번 넣을 수 없습니다.")

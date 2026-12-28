@@ -254,7 +254,13 @@ class AutoPaymentStore {
     return Optional.of(Objects.requireNonNull(payment.getNoticeDeadlineAt()));
   }
 
-  /** 안내 메일을 보냈다. 지금부터 3분을 센다. 보내는 데 오래 걸려 기한을 넘겼거나 견적이 모자라면 결제하지 않는다. 그사이 끝났으면 아무것도 하지 않는다. */
+  /** 이때 결제하면 사용자가 동의하지 않은 밤에 결제하게 되는가. */
+  @Transactional(readOnly = true)
+  public boolean nightBlocked(AutoPayment payment, Instant payAt) {
+    return priceWatches.nightBlocked(payment, payAt);
+  }
+
+  /** 안내 메일을 보냈다. 지금부터 결제할 때까지 센다. 보내는 데 오래 걸려 기한을 넘겼거나 견적이 모자라면 결제하지 않는다. 그사이 끝났으면 아무것도 하지 않는다. */
   @Transactional
   public void noticeSent(Long autoPaymentId) {
     AutoPayment payment = repository.findByIdForUpdate(autoPaymentId).orElseThrow();
@@ -262,7 +268,7 @@ class AutoPaymentStore {
       return;
     }
     Instant now = clock.instant();
-    Instant scheduledAt = now.plus(AutoPaymentPolicy.WAIT);
+    Instant scheduledAt = now.plus(payment.getWait());
     if (now.isAfter(payment.getNoticeDeadlineAt())) {
       skip(payment, AutoPaymentReason.NOTICE_NOT_SENT, now);
     } else if (!scheduledAt.isBefore(payment.getQuoteExpiresAt())) {

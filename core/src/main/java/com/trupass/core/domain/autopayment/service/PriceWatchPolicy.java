@@ -30,11 +30,25 @@ class PriceWatchPolicy {
           AutoPaymentReason.OVER_MONTHLY_LIMIT,
           AutoPaymentReason.QUOTE_FAILED,
           AutoPaymentReason.QUOTE_TOO_SHORT,
-          AutoPaymentReason.NOTICE_NOT_SENT);
+          AutoPaymentReason.NOTICE_NOT_SENT,
+          AutoPaymentReason.NIGHT_NOT_AGREED);
 
   /** 고른 시간대 안에서 검색할 분. 같은 시간대를 고른 예약이 한꺼번에 검색하지 않게 예약마다 다르다. */
   int pickMinute() {
     return ThreadLocalRandom.current().nextInt(60);
+  }
+
+  /**
+   * 실제로 다시 검색할 일정. 22시대에 검색하면서 밤 결제에 동의하지 않았으면 22시 29분을 넘기지 않는다. 더 늦으면 검색하고 기다리는 사이 23시가 돼 언제나 결제하지
+   * 못한다.
+   */
+  PriceWatchSchedule spread(PriceWatchSchedule chosen, boolean nightPaymentAgreed) {
+    int minute = pickMinute();
+    boolean lateEvening = chosen.times().stream().anyMatch(time -> time.getHour() == 22);
+    return new PriceWatchSchedule(
+        chosen.intervalHours(),
+        chosen.hour(),
+        lateEvening && !nightPaymentAgreed ? minute % 30 : minute);
   }
 
   static boolean waitsForNextRound(AutoPaymentReason reason) {

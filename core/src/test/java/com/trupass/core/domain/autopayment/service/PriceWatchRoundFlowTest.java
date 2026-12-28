@@ -260,7 +260,7 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
 
   @Test
   void 기한_직전에_시작한_검색이_끝나지_않아도_기한이_되면_바로_끝낸다() throws Exception {
-    long watchId = registered();
+    long watchId = registered(",\"nightPaymentAgreed\":true");
     clock.set(java.time.Instant.parse("2026-12-10T14:59:00Z"));
     runner.runDue();
     assertThat(watchStatus(watchId)).isEqualTo("SEARCHING");

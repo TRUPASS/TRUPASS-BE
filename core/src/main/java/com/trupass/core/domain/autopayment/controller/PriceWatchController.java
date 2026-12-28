@@ -37,7 +37,7 @@ public class PriceWatchController {
       summary = "조건부 자동 결제 걸기",
       description =
           "끝난 검색의 조건(도시 · 날짜 · 인원 · 시간대 · 리뷰 점수)으로 고른 간격(12 · 24시간)과 시간대(한국 시간)에 다시 검색하고, 항공 + 숙소 합계가 targetAmount 이하가 되면 메일로 "
-              + "알린 뒤 3분 후 등록된 카드로 결제한다. 한 사람에 하나만 걸 수 있다. 패스키 재확인이 필요하다: POST /step-up/options · "
+              + "알린 뒤 고른 대기 시간(3~7분)이 지나면 등록된 카드로 결제한다. 한 사람에 하나만 걸 수 있다. 패스키 재확인이 필요하다: POST /step-up/options · "
               + "/step-up/verify (action = PRICE_WATCH_REGISTER, targetId = searchId)로 받은 토큰을 X-Step-Up-Token 헤더에 "
               + "싣는다. 이미 걸었으면 AUTOPAY409_3, 지금 가격이 이미 목표가 이하면 AUTOPAY422_1, 기한이 내일부터 30일 안 · 출발일 전날까지가 "
               + "아니면 AUTOPAY422_2, 결제 권한이 기한 전에 끝나면 AUTOPAY422_3, 목표가가 결제 권한의 한도를 넘으면 MANDATE422_2 · "
@@ -62,7 +62,7 @@ public class PriceWatchController {
   @Operation(
       summary = "조건부 자동 결제 멈추기",
       description =
-          "본문은 없다. 이미 끝났으면 바꾸지 않고 그대로 준다. 목표가에 닿아 3분을 세는 중이면 자동 결제도 함께 멈춘다. 없거나 내 것이 아니면 AUTOPAY404_3, "
+          "본문은 없다. 이미 끝났으면 바꾸지 않고 그대로 준다. 목표가에 닿아 결제를 기다리는 중이면 자동 결제도 함께 멈춘다. 없거나 내 것이 아니면 AUTOPAY404_3, "
               + "결제를 시작했으면 AUTOPAY409_2.")
   public ApiResponse<PriceWatchResDTO.PriceWatchInfo> cancel(
       @LoginUserId Long userId, @PathVariable Long priceWatchId) {

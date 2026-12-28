@@ -28,6 +28,11 @@ public enum AutoPaymentErrorCode implements BaseErrorCode {
   /** 기한 안에 결제 권한이 끝난다. */
   DEADLINE_AFTER_MANDATE(
       HttpStatus.UNPROCESSABLE_CONTENT, "AUTOPAY422_3", "기한이 결제 권한의 유효기간을 넘습니다. 기한을 앞당겨 주세요."),
+  /** 검색하는 시각이 밤에 걸린다. 자는 사이 결제될 수 있어 따로 동의받는다. */
+  NIGHT_CONSENT_REQUIRED(
+      HttpStatus.UNPROCESSABLE_CONTENT,
+      "AUTOPAY422_4",
+      "밤 11시부터 오전 8시 사이에도 자동으로 결제하는 데 동의해야 이 시간대를 고를 수 있습니다."),
   /** 기능을 끈 서버이거나, 이 회원에게 열지 않았거나, 안내 메일을 보낼 수 없는 설정이다. */
   UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTOPAY503_1", "지금은 자동 결제를 켤 수 없습니다.");
 

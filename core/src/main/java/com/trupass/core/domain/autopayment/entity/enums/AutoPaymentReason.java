@@ -28,8 +28,10 @@ public enum AutoPaymentReason {
   DATE_CONFLICT,
   /** 판매자 견적을 받지 못했다. */
   QUOTE_FAILED,
-  /** 견적이 3분을 다 세기 전에 만료된다. */
+  /** 견적이 결제할 시각까지 남지 않고 만료된다. */
   QUOTE_TOO_SHORT,
+  /** 밤(23시~8시)에 결제하게 되는데 사용자가 동의하지 않았다. */
+  NIGHT_NOT_AGREED,
   /** 기한 안에 안내 메일을 보내지 못했다. */
   NOTICE_NOT_SENT,
   /** 서버에서 자동 결제를 껐다. */
