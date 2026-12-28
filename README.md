@@ -20,7 +20,7 @@
 
 ## 한눈에 보기
 
-AI 자동 결제를 켠 여행 한 번이다. 문장을 적고 켜 두면, AI가 고른 조합을 메일로 알리고 3분 뒤에 결제한다.
+AI 자동 결제를 켠 여행 한 번이다. 문장을 적고 켜 두면, 요청에 가장 가까운 조합을 메일로 알리고 3분 뒤에 결제한다.
 
 <p align="center">
   <img src="docs/images/demo.gif" width="960" alt="움직이는 화면. 문장 세 개를 적고, AI 자동 결제를 켜고, 항공과 숙소를 찾아 고르고, 메일로 알리고, 3분 뒤 결제해 예약을 확정하는 일곱 단계">
@@ -161,7 +161,7 @@ Google 계정으로 시작해 패스키 · 카드 · 여행자를 등록해 둔�
 | 인프라 | AWS EC2 · SES · IAM, Docker Compose, Caddy 2, GitHub Actions, GHCR |
 | 결제 · 예약 | 토스페이먼츠, Duffel(항공), LiteAPI(숙소), 가상 판매자 |
 | 장소 · 지도 | Overture Maps, Google Places · Routes, 카카오 검색, Tavily · Exa · SearXNG |
-| 검사 | JUnit 5, Testcontainers, ArchUnit, Spotless, pytest, ruff, mypy |
+| 검사 | JUnit 6, Testcontainers, ArchUnit, Spotless, pytest, ruff, mypy |
 
 예약은 기본으로 가상 판매자(`mock-merchant`)와 한다. Duffel · LiteAPI 테스트 환경으로 예약하려면 [설정을 바꾼다](docs/development.md#실제-판매자-예약-duffel--liteapi-테스트-환경).
 
