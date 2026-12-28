@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 /** 숙소는 언제나 30만 원, 항공은 출발일과 귀국일마다 정한 값이다(합성 데이터). */
@@ -55,6 +56,7 @@ class BudgetAlternativeFinderTest {
   private final ResultRanker ranker = new ResultRanker(usd1400());
   private final List<SearchClientReqDTO.Flight> flightRequests = new CopyOnWriteArrayList<>();
   private final List<String> activities = new CopyOnWriteArrayList<>();
+  private Consumer<String> activity = activities::add;
   private final List<SearchClientReqDTO.Stay> stayRequests = new CopyOnWriteArrayList<>();
 
   @Test
@@ -227,6 +229,25 @@ class BudgetAlternativeFinderTest {
   }
 
   @Test
+  void 하는_일을_알리는_것이_늦어져도_제한_시간_안에_찾은_것을_준다() {
+    activity = text -> sleepLong();
+
+    long started = System.nanoTime();
+    List<BudgetAlternative> found =
+        find(
+            budget(),
+            900_000,
+            Map.of(LATER, 500_000L),
+            DEPARTURE.minusDays(20),
+            Duration.ofSeconds(1));
+
+    assertThat(found)
+        .extracting(BudgetAlternative::kind)
+        .containsExactly(AlternativeKind.DEPART_LATER);
+    assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
+  }
+
+  @Test
   void 앞_일정에서_찾으면_다음_일정의_숙소는_조회하지_않는다() {
     overnightPrice = 600_000L;
     failingCheckin = OVERNIGHT.checkin();
@@ -307,7 +328,7 @@ class BudgetAlternativeFinderTest {
             timeLimit,
             Duration.ofMillis(300));
     try {
-      return finder.start(criteria, ranked, chooser, activities::add).join();
+      return finder.start(criteria, ranked, chooser, activity).join();
     } finally {
       finder.destroy();
     }
