@@ -11,6 +11,7 @@ import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,22 +52,22 @@ public class AutoPaymentRegisterService implements SearchAutoPayment {
    *     오류
    */
   public AutoPaymentResDTO.SigningOptions prepare(Long userId, AutoPaymentReqDTO.Terms request) {
-    Money max = Money.krw(request.maxAmount());
+    Allowed allowed = allowed(userId, request.travelerIds());
+    // 최대 금액은 따로 받지 않는다. 등록한 결제 권한의 1회 한도에 서명한다.
     AutoPaymentTerms terms =
         new AutoPaymentTerms(
             new SearchSentences(
                 request.flightSentence(), request.staySentence(), request.experienceSentence()),
             request.travelerIds(),
-            max.amount(),
-            max.currency(),
+            allowed.perPaymentLimit(),
+            Money.KRW,
             request.chosenWaitMinutes());
-    Instant now = allowedAt(userId, terms);
     TermsSigner.Prepared prepared =
         signer.prepare(
             SignedKind.AUTO_PAYMENT,
             userId,
             terms,
-            now,
+            allowed.at(),
             (id, issuedAt) -> AutoPaymentPayload.json(id, userId, issuedAt, terms));
     return new AutoPaymentResDTO.SigningOptions(
         prepared.signingRequestId(),
@@ -105,12 +106,12 @@ public class AutoPaymentRegisterService implements SearchAutoPayment {
     if (!terms.sentences().equals(sentences)) {
       throw new GeneralException(AutoPaymentErrorCode.INVALID_SIGNATURE);
     }
-    Instant signedAt = allowedAt(userId, terms);
+    Instant signedAt = allowed(userId, terms.travelerIds()).at();
     TermsSignature signature = signer.store(SignedKind.AUTO_PAYMENT, userId, signed, signedAt);
     return new Approval() {
       @Override
       public void requireAvailable() {
-        reservationService.requireAvailable(userId, terms);
+        reservationService.requireAvailable(userId, terms.travelerIds());
       }
 
       @Override
@@ -127,11 +128,14 @@ public class AutoPaymentRegisterService implements SearchAutoPayment {
     return store.find(searchId, versionNo).isPresent();
   }
 
-  private Instant allowedAt(Long userId, AutoPaymentTerms terms) {
+  /** 켤 수 있다고 확인한 시각과 그때 결제 권한의 1회 한도. */
+  private record Allowed(Instant at, long perPaymentLimit) {}
+
+  private Allowed allowed(Long userId, List<Long> travelerIds) {
     return Objects.requireNonNull(
         transaction.execute(tx -> {
-          reservationService.requireAvailable(userId, terms);
-          return clock.instant();
+          long limit = reservationService.requireAvailable(userId, travelerIds).perPaymentLimit();
+          return new Allowed(clock.instant(), limit);
         }));
   }
 }

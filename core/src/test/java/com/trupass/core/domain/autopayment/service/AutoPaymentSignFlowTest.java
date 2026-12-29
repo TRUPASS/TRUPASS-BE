@@ -67,18 +67,18 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   void 서명한_조건과_원본의_위치를_함께_남긴다() throws Exception {
     autoMandate();
     List<Long> travelers = travelers(2);
-    String prepared = body(prepareAuto(travelers, 700_000, ",\"waitMinutes\":5"));
+    String prepared = body(prepareAuto(travelers, ",\"waitMinutes\":5"));
     String payload = JsonPath.read(prepared, "$.result.signedPayload");
     assertThat(payload)
         .contains("\"flightSentence\":\"도쿄 2박\"")
-        .contains("\"maxAmount\":700000")
+        .contains("\"maxAmount\":1000000")
         .contains("\"waitMinutes\":5")
         .contains("\"travelerIds\":[" + travelers.get(0) + "," + travelers.get(1) + "]");
     assertThat(searches()).as("준비는 아무것도 저장하지 않는다").isZero();
 
     long searchId = searchId(startRaw(signed(prepared)).andExpect(status().isOk()));
     assertThat(jdbc.queryForMap("SELECT * FROM auto_payments WHERE search_id = ?", searchId))
-        .containsEntry("max_amount", 700_000L)
+        .containsEntry("max_amount", 1_000_000L)
         .containsEntry("signed_payload", payload)
         .containsEntry(
             "signing_request_id", JsonPath.<String>read(prepared, "$.result.signingRequestId"))
@@ -98,12 +98,12 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   void 남의_패스키나_다른_조건에_한_서명은_받지_않는다() throws Exception {
     autoMandate();
     List<Long> travelers = travelers(2);
-    String cheap = body(prepareAuto(travelers, 700_000, ""));
-    String expensive = body(prepareAuto(travelers, 900_000, ""));
-    startRaw(signed(expensive, device.assertWith(cheap)))
+    String three = body(prepareAuto(travelers, ""));
+    String seven = body(prepareAuto(travelers, ",\"waitMinutes\":7"));
+    startRaw(signed(seven, device.assertWith(three)))
         .andExpect(jsonPath("$.code").value("AUTOPAY400_1"));
 
-    String prepared = body(prepareAuto(travelers, 700_000, ""));
+    String prepared = body(prepareAuto(travelers, ""));
     long other = stepUp.verifiedLogin("auto-payment-other-" + UUID.randomUUID()).userId();
     jdbc.update("UPDATE passkey_credentials SET user_id = ? WHERE user_id = ?", other, userId);
     startRaw(signed(prepared)).andExpect(jsonPath("$.code").value("AUTOPAY400_1"));
@@ -113,7 +113,7 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   @Test
   void 서명한_문장과_다른_검색은_시작하지_않는다() throws Exception {
     autoMandate();
-    String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
+    String autoPayment = signed(body(prepareAuto(travelers(2), "")));
     startRaw(autoPayment, "뉴욕 10박")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("AUTOPAY400_1"));
@@ -124,33 +124,30 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   void 다른_로그인_세션이나_새로_준비한_뒤의_앞_서명은_쓸_수_없다() throws Exception {
     autoMandate();
     List<Long> travelers = travelers(2);
-    String first = signed(body(prepareAuto(travelers, 700_000, "")));
-    prepareAuto(travelers, 700_000, "").andExpect(status().isOk());
+    String first = signed(body(prepareAuto(travelers, "")));
+    prepareAuto(travelers, "").andExpect(status().isOk());
     startRaw(first)
         .andExpect(status().isGone())
         .andExpect(jsonPath("$.code").value("AUTOPAY410_1"));
 
-    String second = signed(body(prepareAuto(travelers, 700_000, "")));
+    String second = signed(body(prepareAuto(travelers, "")));
     session = stepUp.verifiedLogin(sub);
     startRaw(second).andExpect(jsonPath("$.code").value("AUTOPAY410_1"));
     assertThat(searches()).isZero();
   }
 
   @Test
-  void 최대_금액은_결제_권한의_한도를_넘을_수_없다() throws Exception {
+  void 기다리는_시간은_3분에서_7분이다() throws Exception {
     autoMandate();
-    prepareAuto(travelers(2), 1_000_001, "")
-        .andExpect(status().isUnprocessableContent())
-        .andExpect(jsonPath("$.code").value("MANDATE422_2"));
     for (String wrong : List.of(",\"waitMinutes\":2", ",\"waitMinutes\":8")) {
-      prepareAuto(travelers(2), 700_000, wrong).andExpect(jsonPath("$.code").value("COMMON400_1"));
+      prepareAuto(travelers(2), wrong).andExpect(jsonPath("$.code").value("COMMON400_1"));
     }
   }
 
   @Test
   void 준비한_뒤_결제_권한을_폐기하면_켜지지_않는다() throws Exception {
     long mandateId = autoMandate();
-    String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
+    String autoPayment = signed(body(prepareAuto(travelers(2), "")));
     revoke(mandateId);
     startRaw(autoPayment).andExpect(jsonPath("$.code").value("MANDATE404_2"));
     assertThat(searches()).isZero();
@@ -159,7 +156,7 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   @Test
   void 서명_원본을_보관하지_못하면_검색도_시작하지_않는다() throws Exception {
     autoMandate();
-    String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
+    String autoPayment = signed(body(prepareAuto(travelers(2), "")));
     willThrow(new IllegalStateException("audit store down"))
         .given(mandateService)
         .storeMandate(any());
@@ -172,7 +169,7 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   @Test
   void 같은_서명을_동시에_여러_번_보내도_검색과_자동_결제는_하나다() throws Exception {
     autoMandate();
-    String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
+    String autoPayment = signed(body(prepareAuto(travelers(2), "")));
     int requests = 8;
     CountDownLatch go = new CountDownLatch(1);
     try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
@@ -200,11 +197,13 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   // ---------------------------------------------------------------- 결제
 
   @Test
-  void 확정_금액이_최대_금액을_넘으면_결제하지_않는다() throws Exception {
+  void 서명한_뒤_더_큰_한도로_권한을_다시_등록해도_서명한_한도까지만_결제한다() throws Exception {
+    long small = fixtures.mandate(userId, cardId, 499_999, 2_000_000, "AUTO_AFTER_NOTICE");
+    long searchId = searchId(start(travelers(2)).andExpect(status().isOk()));
+    revoke(small);
     autoMandate();
-    long searchId = searchId(start(travelers(2), 499_999, "").andExpect(status().isOk()));
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
-    assertSkipped(searchId, "OVER_MAX_AMOUNT");
+    assertSkipped(searchId, "OVER_PAYMENT_LIMIT");
     state(searchId)
         .andExpect(jsonPath("$.result.autoPayment.amount").value(500_000))
         .andExpect(jsonPath("$.result.autoPayment.maxAmount").value(499_999));
@@ -212,7 +211,7 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
   }
 
   @Test
-  void 확정_금액이_최대_금액과_같으면_고른_시간만큼_기다린_뒤_결제한다() throws Exception {
+  void 확정_금액이_1회_한도와_같으면_고른_시간만큼_기다린_뒤_결제한다() throws Exception {
     long searchId = scheduled(",\"waitMinutes\":7");
     assertThat(mails.getLast().subject()).contains("7분 뒤 자동 결제합니다");
     clock.advance(Duration.ofMinutes(7).minusSeconds(1));
@@ -257,10 +256,10 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
         .isZero();
   }
 
-  /** 최대 50만 원으로 켜고, 50만 원 견적을 받아 결제를 기다리는 자동 결제의 검색 번호. */
+  /** 1회 한도가 50만 원인 권한으로 켜고, 50만 원 견적을 받아 결제를 기다리는 자동 결제의 검색 번호. */
   private long scheduled(String options) throws Exception {
-    autoMandate();
-    long searchId = searchId(start(travelers(2), 500_000, options).andExpect(status().isOk()));
+    fixtures.mandate(userId, cardId, 500_000, 2_000_000, "AUTO_AFTER_NOTICE");
+    long searchId = searchId(start(travelers(2), options).andExpect(status().isOk()));
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
     awaitStatus(searchId, "SCHEDULED");
     return searchId;

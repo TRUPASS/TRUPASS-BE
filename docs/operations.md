@@ -102,10 +102,7 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 
 #### 자동 결제 서명(V51) 이전 이미지로 되돌릴 때
 
-이전 이미지는 새 까닭 `OVER_MAX_AMOUNT`를 몰라 그 자동 결제의 상태를 읽다가 실패한다. 서명과 대조하지도 않는다. V48보다 이전으로 되돌리면 아래를 먼저 한 뒤 다음 항목도 한다.
-
-1. `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든다(위 "AI 자동 결제를 끌 때"). 기다리던 것은 결제하지 않고 끝나고, 이미 승인한 결제는 끝까지 간다.
-2. core를 멈추고(`docker compose -f docker-compose.prod.yml stop core`) `UPDATE auto_payments SET reason = 'OVER_BUDGET' WHERE reason = 'OVER_MAX_AMOUNT';`를 실행한 다음 이전 이미지를 띄운다.
+이전 이미지는 서명과 대조하지 않는다. `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든 다음(위 "AI 자동 결제를 끌 때") 이전 이미지를 띄운다. 기다리던 것은 결제하지 않고 끝나고, 이미 승인한 결제는 끝까지 간다. V48보다 이전으로 되돌리면 다음 항목도 한다.
 
 V51을 올려도 기다리던 자동 결제가 바로 끝나지는 않는다.
 

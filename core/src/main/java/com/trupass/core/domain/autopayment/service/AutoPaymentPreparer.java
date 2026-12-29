@@ -152,7 +152,7 @@ class AutoPaymentPreparer implements DisposableBean {
     if (payment.getMaxAmount() != null && draft.totalAmount() > payment.getMaxAmount()) {
       return Optional.of(
           payment.getPriceWatchId() == null
-              ? AutoPaymentReason.OVER_MAX_AMOUNT
+              ? AutoPaymentReason.OVER_PAYMENT_LIMIT
               : AutoPaymentReason.OVER_TARGET);
     }
     if (searchQueryService

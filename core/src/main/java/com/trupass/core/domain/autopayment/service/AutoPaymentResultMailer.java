@@ -116,7 +116,6 @@ class AutoPaymentResultMailer {
       case OVER_BUDGET -> "확정 금액이 적어 주신 예산을 넘습니다.";
       case TERMS_NOT_SIGNED -> "서명하신 조건과 결제할 내용이 맞는지 확인하지 못했습니다.";
       case NIGHT_NOT_AGREED -> "밤에 결제하는 데 동의하지 않으셨습니다.";
-      case OVER_MAX_AMOUNT -> "확정 금액이 정해 두신 최대 금액을 넘습니다.";
       case OVER_TARGET -> "확정 금액이 정해 두신 목표가를 넘습니다.";
       case OVER_PAYMENT_LIMIT -> "확정 금액이 결제 권한의 1회 한도를 넘습니다.";
       case OVER_MONTHLY_LIMIT -> "확정 금액이 결제 권한의 남은 월 한도를 넘습니다.";

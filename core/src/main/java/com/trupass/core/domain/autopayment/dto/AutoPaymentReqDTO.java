@@ -9,7 +9,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.HashSet;
 import java.util.List;
@@ -26,12 +25,6 @@ public final class AutoPaymentReqDTO {
       @NotNull @Size(max = 500) String experienceSentence,
       @Schema(description = "탑승객 · 투숙객으로 넣을 여행자. 검색할 인원과 같아야 한다") @NotEmpty @Size(max = 10)
           List<@NotNull Long> travelerIds,
-      @Schema(
-              description = "확정 금액(항공 + 숙소)이 이 금액(원)을 넘으면 결제하지 않는다. 결제 권한의 1회 한도까지",
-              example = "1000000")
-          @NotNull
-          @Positive
-          Long maxAmount,
       @Schema(description = "안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분). 3~7. 없으면 3", nullable = true)
           @Min(3)
           @Max(7)

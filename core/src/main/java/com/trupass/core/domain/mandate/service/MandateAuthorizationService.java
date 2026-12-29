@@ -32,13 +32,15 @@ public class MandateAuthorizationService {
    *
    * @param mandateId 허락한 결제 권한
    * @param paymentMethodId 결제 권한에 연결된 카드
+   * @param perPaymentLimit 1회 결제 한도(원)
    */
   public record Grant(
       Long mandateId,
       Long paymentMethodId,
       ApprovalMode approvalMode,
       String cardCompany,
-      String cardLast4) {
+      String cardLast4,
+      long perPaymentLimit) {
 
     /** 직접 결제할 때 패스키로 본인 확인을 받아야 하는가. */
     public boolean passkeyRequired() {
@@ -128,7 +130,8 @@ public class MandateAuthorizationService {
         mandate.getPaymentMethodId(),
         mandate.getApprovalMode(),
         mandate.getCardCompany(),
-        mandate.getCardLast4());
+        mandate.getCardLast4(),
+        mandate.getPerPaymentLimit());
   }
 
   private static boolean allows(Mandate mandate, OfferCategory category) {

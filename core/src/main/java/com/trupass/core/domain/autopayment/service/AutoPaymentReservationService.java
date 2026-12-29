@@ -9,9 +9,9 @@ import com.trupass.core.domain.payment.service.PaymentChargeService;
 import com.trupass.core.domain.traveler.service.TravelerService;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
-import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -51,30 +51,30 @@ public class AutoPaymentReservationService {
   /**
    * 이 조건으로 켤 수 있는지 본다. 회원 행을 잠가 같은 회원의 요청과 탈퇴를 한 줄로 세운다. 부르는 쪽 트랜잭션 안에서 쓴다.
    *
-   * @throws GeneralException {@link #requireReady}가 던지는 것과, 최대 금액이 결제 권한의 한도를 넘으면 {@code
-   *     MANDATE422_2} · {@code MANDATE422_3}, 내 여행자가 아니면 {@code TRAVELER404_1}, 여권 정보가 없는 여행자가 있으면
-   *     {@code CHECKOUT400_3}
+   * @return 결제를 허락한 권한
+   * @throws GeneralException {@link #requireReady}가 던지는 것과, 내 여행자가 아니면 {@code TRAVELER404_1}, 여권
+   *     정보가 없는 여행자가 있으면 {@code CHECKOUT400_3}
    */
-  void requireAvailable(Long userId, AutoPaymentTerms terms) {
+  MandateAuthorizationService.Grant requireAvailable(Long userId, List<Long> travelerIds) {
     userService.lockActiveUser(userId);
-    requireReady(userId, store.active(userId));
-    mandateAuthorizationService.authorize(
-        userId, new Money(terms.maxAmount(), terms.currency()), CATEGORIES, 0, clock.instant());
-    if (travelerService.snapshots(userId, terms.travelerIds()).stream()
+    MandateAuthorizationService.Grant grant = requireReady(userId, store.active(userId));
+    if (travelerService.snapshots(userId, travelerIds).stream()
         .anyMatch(traveler -> !traveler.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
     }
+    return grant;
   }
 
   /**
    * 여행자를 고르기 전에 알 수 있는 조건을 본다.
    *
    * @param pending 그 회원이 기다리는 자동 결제
+   * @return 결제를 허락한 권한
    * @throws GeneralException 열지 않았으면 {@code AUTOPAY503_1}, 이미 기다리는 것이 있으면 {@code AUTOPAY409_1}, 결제
    *     권한 문제는 {@code MANDATE404_2} · {@code MANDATE409_2} · {@code MANDATE422_1}, 카드를 쓸 수 없으면
    *     {@code PAYMENT404_2}, 결제사가 결제 취소를 못 하면 {@code CHECKOUT503_1}
    */
-  void requireReady(Long userId, Optional<AutoPayment> pending) {
+  MandateAuthorizationService.Grant requireReady(Long userId, Optional<AutoPayment> pending) {
     if (!policy.openFor(userId)) {
       throw new GeneralException(AutoPaymentErrorCode.UNAVAILABLE);
     }
@@ -87,5 +87,6 @@ public class AutoPaymentReservationService {
     if (!paymentChargeService.supportsCancel()) {
       throw new GeneralException(CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED);
     }
+    return grant;
   }
 }

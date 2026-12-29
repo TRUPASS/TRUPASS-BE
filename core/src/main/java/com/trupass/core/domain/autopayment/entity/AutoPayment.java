@@ -135,7 +135,7 @@ public class AutoPayment {
   @Column(name = "price_watch_id")
   private @Nullable Long priceWatchId;
 
-  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 검색하면서 켤 때 고른 최대 금액이거나, 조건부 자동 결제의 목표가다. */
+  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 검색하면서 켤 때 결제 권한의 1회 한도이거나, 조건부 자동 결제의 목표가다. */
   @Column(name = "max_amount")
   private @Nullable Long maxAmount;
 

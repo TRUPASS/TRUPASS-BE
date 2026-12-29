@@ -174,14 +174,14 @@ abstract class AutoPaymentFlowSupport {
         .toList();
   }
 
-  /** 검색을 시작한다. 여행자를 주면 최대 100만 원으로 자동 결제를 켠다. */
+  /** 검색을 시작한다. 여행자를 주면 자동 결제를 켠다. */
   ResultActions start(List<Long> travelerIds) throws Exception {
-    return travelerIds == null ? startRaw("null") : start(travelerIds, 1_000_000, "");
+    return travelerIds == null ? startRaw("null") : start(travelerIds, "");
   }
 
   /** 서명을 준비하고, 이 회원의 패스키로 서명해 시작한다. 준비에서 거절하면 그 응답을 돌려준다. */
-  ResultActions start(List<Long> travelerIds, long maxAmount, String options) throws Exception {
-    ResultActions prepared = prepareAuto(travelerIds, maxAmount, options);
+  ResultActions start(List<Long> travelerIds, String options) throws Exception {
+    ResultActions prepared = prepareAuto(travelerIds, options);
     if (prepared.andReturn().getResponse().getStatus() != 200) {
       return prepared;
     }
@@ -189,8 +189,7 @@ abstract class AutoPaymentFlowSupport {
   }
 
   /** {@code options}는 {@code ,"이름":값} 꼴로 더 고른 조건이다. */
-  ResultActions prepareAuto(List<Long> travelerIds, long maxAmount, String options)
-      throws Exception {
+  ResultActions prepareAuto(List<Long> travelerIds, String options) throws Exception {
     return mockMvc.perform(
         post("/auto-payments/signing-options")
             .header("Authorization", session.bearer())
@@ -198,9 +197,9 @@ abstract class AutoPaymentFlowSupport {
             .content(
                 """
                 {"flightSentence":"도쿄 2박","staySentence":"","experienceSentence":"","travelerIds":%s,
-                 "maxAmount":%d,"personalInfoAgreed":true%s}
+                 "personalInfoAgreed":true%s}
                 """
-                    .formatted(travelerIds, maxAmount, options)));
+                    .formatted(travelerIds, options)));
   }
 
   /** 서명 준비 응답에 이 회원의 패스키로 서명한 {@code autoPayment}. */
@@ -246,11 +245,7 @@ abstract class AutoPaymentFlowSupport {
   }
 
   long startAndFinish(int travelers) throws Exception {
-    return startAndFinish(travelers, 1_000_000);
-  }
-
-  long startAndFinish(int travelers, long maxAmount) throws Exception {
-    long searchId = searchId(start(travelers(travelers), maxAmount, "").andExpect(status().isOk()));
+    long searchId = searchId(start(travelers(travelers)).andExpect(status().isOk()));
     fixtures.finishSearch(searchId, SearchStatus.COMPLETED);
     return searchId;
   }

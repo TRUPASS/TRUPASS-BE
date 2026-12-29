@@ -662,7 +662,7 @@ ORDER BY d.found_at;
 - **켤 때마다 조건 전체에 패스키로 서명받는다.** 결제 권한의 서명만으로 켜면, 로그인된 기기를 쥔 사람이 한도 안에서 결제까지 갈 수 있다. 직접 결제할 때 받는 확인을 자동 결제에서도 뺄 수 없다.
   - `POST /auto-payments/signing-options`가 검색 문장 3개 · 여행자 · 최대 금액 · 기다리는 시간을 원문(`AutoPaymentPayload`)으로 만들고, 그 SHA-256을 challenge로 준다. 서명 요청은 Redis에 5분 두고 꺼낼 때 지운다. 같은 로그인 세션에서만 쓴다. 조건부 자동 결제와 같은 코드(`TermsSigner`)를 쓰고, 종류(`SignedKind`)가 다르면 서로의 서명을 쓰지 못한다.
   - `POST /searches`는 서명을 검증하고, 시작할 문장이 서명한 문장과 같은지 보고, 원본을 감사 보관소에 남긴 다음에만 검색을 저장한다. 외부 호출이라 모두 트랜잭션 밖에서 한다. 서명 하나로 두 번 켜지 못하게 DB도 막는다(`uk_auto_payments_signing_request`).
-  - 최대 금액은 결제 권한의 1회 한도를 넘지 못한다. 확정 금액이 최대 금액을 넘으면 `OVER_MAX_AMOUNT`로 끝낸다.
+  - 최대 금액은 따로 입력받지 않고 결제 권한의 1회 한도를 쓴다. 켠 뒤 더 큰 한도로 권한을 다시 등록해도 서명한 한도까지만 결제한다(`OVER_PAYMENT_LIMIT`). 월 한도는 확정 금액을 알 때 본다.
   - 결제 직전에(`AutoPaymentStore.refusal`, 승인 트랜잭션 안) 저장된 값으로 원문을 다시 만들어 서명한 원문과 비교하고, 금액 · 통화 · 기다린 시간이 그 조건 안인지 본다. 다르거나 서명한 기록이 없으면 승인을 되돌리고 `TERMS_NOT_SIGNED`로 끝낸다.
 - **켤 수 있는지**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
 - **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 최대 금액 → 적은 예산 → 견적 만료까지 남은 시간(기다리는 시간 + 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.

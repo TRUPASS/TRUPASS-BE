@@ -30,7 +30,7 @@ public final class AutoPaymentResDTO {
       String staySentence,
       String experienceSentence,
       List<Long> travelerIds,
-      @Schema(description = "확정 금액이 이 금액을 넘으면 결제하지 않는다") long maxAmount,
+      @Schema(description = "확정 금액이 이 금액을 넘으면 결제하지 않는다. 결제 권한의 1회 한도다") long maxAmount,
       String currency,
       @Schema(description = "안내 메일을 보낸 뒤 이만큼(분) 멈추지 않으면 결제한다") int waitMinutes) {}
 
@@ -68,7 +68,8 @@ public final class AutoPaymentResDTO {
           @Nullable Instant scheduledAt,
       @Schema(description = "지금 멈출 수 있는지") boolean cancellable,
       @Schema(
-              description = "확정 금액이 이 금액을 넘으면 결제하지 않는다. 켤 때 고른 최대 금액이나 조건부 자동 결제의 목표가. 예전 것은 null",
+              description =
+                  "확정 금액이 이 금액을 넘으면 결제하지 않는다. 켤 때 결제 권한의 1회 한도나 조건부 자동 결제의 목표가. 예전 것은 null",
               nullable = true)
           @Nullable Long maxAmount,
       Instant createdAt,

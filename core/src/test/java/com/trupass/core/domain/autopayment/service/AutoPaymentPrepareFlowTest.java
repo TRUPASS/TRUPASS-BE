@@ -80,7 +80,7 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
     autoMandate();
     long searchId =
         searchId(
-            startRaw(signed(body(prepareAuto(travelers(2), 1_000_000, ""))) + ",\"askBack\":true")
+            startRaw(signed(body(prepareAuto(travelers(2), ""))) + ",\"askBack\":true")
                 .andExpect(status().isOk()));
 
     assertThat(
@@ -170,7 +170,7 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
                 .content(
                     """
                     {"flightSentence":"도쿄 2박","staySentence":"","experienceSentence":"",
-                     "travelerIds":[%d],"maxAmount":1000000,"personalInfoAgreed":false}
+                     "travelerIds":[%d],"personalInfoAgreed":false}
                     """
                         .formatted(traveler)))
         .andExpect(status().isBadRequest())
@@ -254,11 +254,11 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
   @Test
   void 결제_권한의_1회_한도나_월_한도를_넘으면_결제하지_않는다() throws Exception {
     long small = fixtures.mandate(userId, cardId, 499_999, 2_000_000, "AUTO_AFTER_NOTICE");
-    assertSkipped(startAndFinish(2, 499_999), "OVER_PAYMENT_LIMIT");
+    assertSkipped(startAndFinish(2), "OVER_PAYMENT_LIMIT");
 
     revoke(small);
     fixtures.mandate(userId, cardId, 1_000_000, 499_999, "AUTO_AFTER_NOTICE");
-    assertSkipped(startAndFinish(2, 499_999), "OVER_MONTHLY_LIMIT");
+    assertSkipped(startAndFinish(2), "OVER_MONTHLY_LIMIT");
   }
 
   @Test
