@@ -38,6 +38,16 @@ class PriceWatchScheduleTest {
   }
 
   @Test
+  void 늦게_시작해도_그_회차의_시각을_준다() {
+    PriceWatchSchedule schedule = new PriceWatchSchedule(12, 9, 17);
+    Instant morning = Instant.parse("2026-12-02T00:17:00Z");
+    assertThat(schedule.latestAt(morning)).isEqualTo(morning);
+    assertThat(schedule.latestAt(Instant.parse("2026-12-02T02:17:00Z"))).isEqualTo(morning);
+    assertThat(schedule.latestAt(Instant.parse("2026-12-01T22:00:00Z")))
+        .isEqualTo(Instant.parse("2026-12-01T12:17:00Z"));
+  }
+
+  @Test
   void 없는_간격이나_시각은_만들_수_없다() {
     assertThatThrownBy(() -> new PriceWatchSchedule(6, 1, 0))
         .isInstanceOf(IllegalArgumentException.class);

@@ -122,10 +122,12 @@ public class SearchWatchService {
    *
    * <p>자리를 세고 검색을 적는 동안 잠가, 서버 여러 대가 함께 불러도 {@value #MAX_RUNNING}건을 넘지 않는다.
    *
+   * @param roundAt 이번 회차의 시각. 이보다 먼저 저장한 유료 공급사 가격은 다시 쓰지 않는다
    * @return 새 검색 번호. 버전은 언제나 1이다. 자리가 없으면 비어 있다
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Optional<Long> start(Long userId, Long searchId, int versionNo, Money target) {
+  public Optional<Long> start(
+      Long userId, Long searchId, int versionNo, Money target, Instant roundAt) {
     versionRepository.lockWatchStart();
     if (full()) {
       return Optional.empty();
@@ -142,7 +144,7 @@ public class SearchWatchService {
                     FixedCriteria.within(
                         PendingInputJson.requirements(base.getFixedCriteria()), won(target))),
                 now));
-    events.publishEvent(new SearchStartedEvent(version.getId(), true));
+    events.publishEvent(new SearchStartedEvent(version.getId(), roundAt));
     return Optional.of(search.getId());
   }
 

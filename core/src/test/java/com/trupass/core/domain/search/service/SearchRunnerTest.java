@@ -15,6 +15,7 @@ import com.trupass.core.domain.search.exception.SearchErrorCode;
 import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.enums.TravelInterest;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -38,10 +39,10 @@ class SearchRunnerTest {
             versions, writer, null, null, null, null, null, null, null, null, null, null);
     try {
       for (long id = 1; id <= SearchRunner.MAX_CONCURRENT_WATCHES; id++) {
-        runner.onStarted(new SearchStartedEvent(id, true));
+        runner.onStarted(new SearchStartedEvent(id, Instant.EPOCH));
       }
-      runner.onStarted(new SearchStartedEvent(100L, true));
-      runner.onStarted(new SearchStartedEvent(200L, false));
+      runner.onStarted(new SearchStartedEvent(100L, Instant.EPOCH));
+      runner.onStarted(new SearchStartedEvent(200L, null));
 
       verify(writer).fail(eq(100L), eq(SearchErrorCode.SEARCH_BUSY.getCode()), anyString());
       verify(versions, timeout(5_000)).findById(200L);
@@ -65,7 +66,7 @@ class SearchRunnerTest {
         new SearchRunner(
             versions, writer, null, null, null, null, null, null, null, null, null, null);
     try {
-      runner.run(1L);
+      runner.run(1L, null);
       runner.retryUnsavedFailures();
       runner.retryUnsavedFailures();
       runner.retryUnsavedFailures();

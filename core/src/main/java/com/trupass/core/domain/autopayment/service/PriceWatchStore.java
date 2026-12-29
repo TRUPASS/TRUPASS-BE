@@ -206,7 +206,8 @@ class PriceWatchStore {
                 watch.getUserId(),
                 watch.getSourceSearchId(),
                 watch.getSourceVersionNo(),
-                watch.getTarget())
+                watch.getTarget(),
+                watch.getSchedule().latestAt(now))
             .orElse(null);
     if (searchId == null) {
       return false;

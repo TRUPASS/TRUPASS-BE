@@ -37,7 +37,10 @@ public final class PaidStaySearchClient implements StaySearchClient {
   @Override
   public List<SearchClientResDTO.StayOffer> search(SearchClientReqDTO.Stay request) {
     return gate.search(
-        canonical(request), request.requestedDates(), () -> delegate.search(request));
+        canonical(request),
+        request.requestedDates(),
+        request.freshSince(),
+        () -> delegate.search(request));
   }
 
   @Override

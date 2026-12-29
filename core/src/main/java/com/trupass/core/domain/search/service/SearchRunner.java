@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -133,7 +134,7 @@ public class SearchRunner implements DisposableBean {
   public void onStarted(SearchStartedEvent event) {
     Long versionId = event.versionId();
     try {
-      (event.watch() ? watchExecutor : executor).execute(() -> run(versionId));
+      (event.watch() ? watchExecutor : executor).execute(() -> run(versionId, event.freshSince()));
     } catch (TaskRejectedException e) {
       SearchErrorCode reason =
           executor.isActive() ? SearchErrorCode.SEARCH_BUSY : SearchErrorCode.SEARCH_INTERRUPTED;
@@ -142,14 +143,14 @@ public class SearchRunner implements DisposableBean {
     }
   }
 
-  void run(Long versionId) {
+  void run(Long versionId, @Nullable Instant freshSince) {
     long started = System.nanoTime();
     try {
       SearchVersion version = versionRepository.findById(versionId).orElse(null);
       if (version == null || !version.isInProgress()) {
         return;
       }
-      execute(version);
+      execute(version, freshSince);
       log.info("search {} finished in {}ms", versionId, millisSince(started));
     } catch (SearchCanceled e) {
       log.info("search {} canceled by user after {}ms", versionId, millisSince(started));
@@ -169,7 +170,7 @@ public class SearchRunner implements DisposableBean {
     }
   }
 
-  private void execute(SearchVersion version) {
+  private void execute(SearchVersion version, @Nullable Instant freshSince) {
     Long versionId = version.getId();
     Map<String, Long> timings = new LinkedHashMap<>();
 
@@ -212,6 +213,7 @@ public class SearchRunner implements DisposableBean {
         resultSearcher.search(
             criteria,
             StayTaste.of(criteria, preference == null ? null : preference.interests()),
+            freshSince,
             timings,
             flightCount -> {
               proceed(writer.flightsDone(versionId, flightCount));

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -47,6 +48,16 @@ public record PriceWatchSchedule(int intervalHours, int hour, int minute) {
 
   private static boolean isNight(LocalTime time) {
     return !time.isBefore(NIGHT_START) || time.isBefore(NIGHT_END);
+  }
+
+  /** 지금까지 온 회차 중 마지막. 늦게 시작하거나 다시 해도 같은 회차면 같은 시각이다. */
+  public Instant latestAt(Instant now) {
+    LocalDate today = LocalDate.ofInstant(now, SEOUL);
+    return Stream.of(today.minusDays(1), today)
+        .flatMap(day -> times().stream().map(time -> day.atTime(time).atZone(SEOUL).toInstant()))
+        .filter(round -> !round.isAfter(now))
+        .max(Comparator.naturalOrder())
+        .orElseThrow();
   }
 
   /** 지금보다 뒤인 가장 가까운 회차. 검색에 실패했어도 앞당기지 않는다. 검색마다 유료 API를 쓴다. */

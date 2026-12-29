@@ -101,7 +101,7 @@ public class SearchCommandService {
             ? null
             : autoPayment.reserve(
                 userId, search.getId(), version.getVersionNo(), request.autoPayment());
-    events.publishEvent(new SearchStartedEvent(version.getId(), false));
+    events.publishEvent(new SearchStartedEvent(version.getId(), null));
     return new SearchResDTO.Started(
         search.getId(),
         version.getVersionNo(),
@@ -145,7 +145,7 @@ public class SearchCommandService {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
     events.publishEvent(new SearchChangedEvent(searchId, SearchChangedEvent.Change.REVISION));
-    events.publishEvent(new SearchStartedEvent(version.getId(), false));
+    events.publishEvent(new SearchStartedEvent(version.getId(), null));
     return new SearchResDTO.Started(
         searchId,
         version.getVersionNo(),
@@ -192,7 +192,7 @@ public class SearchCommandService {
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
-    events.publishEvent(new SearchStartedEvent(version.getId(), false));
+    events.publishEvent(new SearchStartedEvent(version.getId(), null));
     return new SearchResDTO.Started(
         searchId,
         version.getVersionNo(),

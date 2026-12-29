@@ -11,6 +11,7 @@ import com.trupass.core.domain.search.service.ResultRanker.RankedResults;
 import com.trupass.core.domain.search.service.ResultRanker.StayDates;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -85,6 +87,7 @@ public class ResultSearcher {
 
   /**
    * @param taste 숙소 취향. AI에게 넘길 취향 숙소를 고르는 데 쓴다.
+   * @param freshSince 유료 공급사가 이보다 먼저 저장한 가격은 쓰지 않는다. {@code null}이면 공급사의 유효기간만 본다.
    * @param onFlightsDone 항공 검색(넓힌 날짜 포함)이 끝나면 받아 온 운임 수로 부른다. 진행 단계를 FLIGHT → STAY로 넘기는 데 쓴다. 예외를
    *     던지면(예: 사용자가 취소함) 숙소 검색을 취소하고 그 예외를 그대로 던진다.
    * @throws GeneralException 맞는 항공이 없으면 {@code NO_FLIGHT_FOUND}, 어느 항공 일정에도 숙소가 없으면 {@code
@@ -93,12 +96,13 @@ public class ResultSearcher {
   SearchedResults search(
       SearchCriteria criteria,
       StayTaste taste,
+      @Nullable Instant freshSince,
       Map<String, Long> timings,
       IntConsumer onFlightsDone) {
     StayDates requested = new StayDates(criteria.departureDate(), criteria.returnDate());
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       Future<Timed<List<StayOffer>>> baseStays =
-          executor.submit(timed(() -> searchStays(criteria, requested, true)));
+          executor.submit(timed(() -> searchStays(criteria, requested, true, freshSince)));
 
       List<FlightOffer> flights;
       List<FlightPick> picks;
@@ -109,10 +113,14 @@ public class ResultSearcher {
                 executor.submit(
                     timed(() ->
                         searchFlights(
-                            criteria, criteria.departureDate(), criteria.returnDate(), true))));
+                            criteria,
+                            criteria.departureDate(),
+                            criteria.returnDate(),
+                            true,
+                            freshSince))));
         timings.put("flightSearch", base.millis());
         flights = new ArrayList<>(base.value());
-        searchedDayShift = widen(criteria, flights, executor, timings);
+        searchedDayShift = widen(criteria, flights, freshSince, executor, timings);
 
         onFlightsDone.accept(flights.size());
         if (flights.isEmpty()) {
@@ -131,7 +139,7 @@ public class ResultSearcher {
       timings.put("staySearch", base.millis());
       Map<StayDates, List<StayOffer>> staysByDates = new LinkedHashMap<>();
       staysByDates.put(requested, base.value());
-      searchMissingStays(criteria, picks, staysByDates, executor, timings);
+      searchMissingStays(criteria, picks, staysByDates, freshSince, executor, timings);
 
       RankedResults ranked = ranker.assemble(picks, staysByDates, criteria, taste);
       if (ranked.flights().isEmpty()) {
@@ -155,14 +163,14 @@ public class ResultSearcher {
       SearchCriteria criteria, Function<RankedResults, Optional<T>> pick) {
     List<FlightPick> picks =
         ranker.rankFlights(
-            searchFlights(criteria, criteria.departureDate(), criteria.returnDate(), false),
+            searchFlights(criteria, criteria.departureDate(), criteria.returnDate(), false, null),
             criteria);
     List<StayDates> stayDates =
         picks.stream().map(FlightPick::dates).distinct().limit(MAX_OTHER_STAY_DATES).toList();
     for (StayDates dates : stayDates) {
       List<StayOffer> stays;
       try {
-        stays = searchStays(criteria, dates, false);
+        stays = searchStays(criteria, dates, false, null);
       } catch (RuntimeException e) {
         if (Thread.currentThread().isInterrupted()) {
           throw e;
@@ -185,6 +193,7 @@ public class ResultSearcher {
   private int widen(
       SearchCriteria criteria,
       List<FlightOffer> flights,
+      @Nullable Instant freshSince,
       ExecutorService executor,
       Map<String, Long> timings) {
     if (ranker.matchingFlightCount(flights, criteria) >= ResultRanker.FLIGHT_RANKS) {
@@ -204,7 +213,9 @@ public class ResultSearcher {
           continue;
         }
         LocalDate returning = criteria.returnDate().plusDays(shift);
-        round.add(executor.submit(() -> searchFlights(criteria, departure, returning, false)));
+        round.add(
+            executor.submit(
+                () -> searchFlights(criteria, departure, returning, false, freshSince)));
         searched = days;
       }
       for (Future<List<FlightOffer>> future : round) {
@@ -223,6 +234,7 @@ public class ResultSearcher {
       SearchCriteria criteria,
       List<FlightPick> picks,
       Map<StayDates, List<StayOffer>> staysByDates,
+      @Nullable Instant freshSince,
       ExecutorService executor,
       Map<String, Long> timings) {
     List<StayDates> wanted =
@@ -245,7 +257,7 @@ public class ResultSearcher {
     long started = System.nanoTime();
     Map<StayDates, Future<List<StayOffer>>> futures = new LinkedHashMap<>();
     for (StayDates dates : missing) {
-      futures.put(dates, executor.submit(() -> searchStays(criteria, dates, false)));
+      futures.put(dates, executor.submit(() -> searchStays(criteria, dates, false, freshSince)));
     }
     futures.forEach(
         (dates, future) -> staysByDates.put(dates, bestEffort(future, "stay search " + dates)));
@@ -256,7 +268,11 @@ public class ResultSearcher {
    * 출발 시간대는 Duffel에 넘기지 않는다. 넘기면 그 시간대에 편이 없을 때 다시 불러야 해서, 넓게 받아 온 뒤 {@link ResultRanker}가 순위로 가린다.
    */
   private List<FlightOffer> searchFlights(
-      SearchCriteria criteria, LocalDate departure, LocalDate returning, boolean requestedDates) {
+      SearchCriteria criteria,
+      LocalDate departure,
+      LocalDate returning,
+      boolean requestedDates,
+      @Nullable Instant freshSince) {
     return flightSearchClient.search(
         new SearchClientReqDTO.Flight(
             criteria.origin().code(),
@@ -267,11 +283,15 @@ public class ResultSearcher {
             null,
             null,
             TripRecommendationService.MAX_CONNECTIONS,
-            requestedDates));
+            requestedDates,
+            freshSince));
   }
 
   private List<StayOffer> searchStays(
-      SearchCriteria criteria, StayDates dates, boolean requestedDates) {
+      SearchCriteria criteria,
+      StayDates dates,
+      boolean requestedDates,
+      @Nullable Instant freshSince) {
     return staySearchClient.search(
         new SearchClientReqDTO.Stay(
             criteria.destination().nameEn(),
@@ -281,7 +301,8 @@ public class ResultSearcher {
             criteria.adults(),
             criteria.minReviewScore(),
             TripRecommendationService.STAY_LIMIT,
-            requestedDates));
+            requestedDates,
+            freshSince));
   }
 
   // ---- 기다리기 ----
