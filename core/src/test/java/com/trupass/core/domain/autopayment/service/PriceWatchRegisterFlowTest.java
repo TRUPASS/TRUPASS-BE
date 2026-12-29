@@ -1,20 +1,24 @@
 package com.trupass.core.domain.autopayment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.trupass.core.domain.mandate.service.MandateService;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.support.AutoPaymentFixtures;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -29,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
@@ -66,6 +71,8 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
 
   @Autowired ApplicationEventPublisher events;
   @Autowired TransactionTemplate transaction;
+
+  @MockitoSpyBean MandateService mandateService;
 
   @Test
   void 걸면_조건과_목표가를_저장하고_오후_9시에_처음_확인한다() throws Exception {
@@ -172,6 +179,23 @@ class PriceWatchRegisterFlowTest extends PriceWatchFlowSupport {
     revoke(mandateId);
     submit(prepared, device.assertWith(prepared))
         .andExpect(jsonPath("$.code").value("MANDATE404_2"));
+    assertThat(count()).isZero();
+  }
+
+  @Test
+  void 서명을_보관하는_사이_날짜가_바뀌어_기한이_오늘이_되면_걸지_않는다() throws Exception {
+    autoMandate();
+    long searchId = watchFixtures.source(userId, 380_000, 220_000);
+    String prepared = body(prepare(searchId, TARGET, "2026-12-02", travelers(2), ""));
+    willAnswer(
+            call -> {
+              clock.set(Instant.parse("2026-12-01T15:00:00Z"));
+              return call.callRealMethod();
+            })
+        .given(mandateService)
+        .storeMandate(any());
+    submit(prepared, device.assertWith(prepared))
+        .andExpect(jsonPath("$.code").value("AUTOPAY422_2"));
     assertThat(count()).isZero();
   }
 

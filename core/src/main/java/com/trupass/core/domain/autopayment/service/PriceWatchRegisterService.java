@@ -136,8 +136,7 @@ public class PriceWatchRegisterService {
             policy.spread(chosen, request.agreedToNight()),
             request.chosenWaitMinutes(),
             request.agreedToNight());
-    Instant now = clock.instant();
-    transaction.executeWithoutResult(tx -> requireAllowed(userId, terms, source, now));
+    Instant now = allowedAt(userId, terms, source);
 
     String signingRequestId = PriceWatchPayload.newSigningRequestId();
     String payload = PriceWatchPayload.json(signingRequestId, userId, now, terms);
@@ -182,9 +181,8 @@ public class PriceWatchRegisterService {
 
     PriceWatchTerms terms = signing.terms();
     Source source = source(userId, terms.searchId(), terms.versionNo());
-    Instant now = clock.instant();
-    transaction.executeWithoutResult(tx -> requireAllowed(userId, terms, source, now));
-    AuditClientResDTO.Stored stored = storeAudit(userId, signing, verified, now);
+    Instant signedAt = allowedAt(userId, terms, source);
+    AuditClientResDTO.Stored stored = storeAudit(userId, signing, verified, signedAt);
     PriceWatch.Signature signature =
         new PriceWatch.Signature(
             signing.signingRequestId(),
@@ -196,7 +194,7 @@ public class PriceWatchRegisterService {
     PriceWatch saved =
         Objects.requireNonNull(
             transaction.execute(tx -> {
-              requireAllowed(userId, terms, source, now);
+              Instant now = requireAllowed(userId, terms, source);
               return store.register(new PriceWatch(userId, terms, signature, now));
             }));
     log.info("price watch {} registered: passkey={}", saved.getId(), verified.passkeyId());
@@ -209,8 +207,14 @@ public class PriceWatchRegisterService {
         searchQueryService.selectedTrip(userId, searchId, versionNo));
   }
 
-  private void requireAllowed(Long userId, PriceWatchTerms terms, Source source, Instant now) {
+  private Instant allowedAt(Long userId, PriceWatchTerms terms, Source source) {
+    return Objects.requireNonNull(transaction.execute(tx -> requireAllowed(userId, terms, source)));
+  }
+
+  /** 걸 수 있는지 보고, 확인한 시각을 돌려준다. 잠금을 기다리는 사이 날짜가 바뀔 수 있어 시각은 회원 행을 잠근 뒤에 읽는다. */
+  private Instant requireAllowed(Long userId, PriceWatchTerms terms, Source source) {
     userService.lockActiveUser(userId);
+    Instant now = clock.instant();
     if (store.watching(userId)) {
       throw new GeneralException(AutoPaymentErrorCode.ALREADY_WATCHING);
     }
@@ -229,6 +233,7 @@ public class PriceWatchRegisterService {
       throw new GeneralException(AutoPaymentErrorCode.TARGET_ALREADY_MET);
     }
     requireTravelers(userId, terms.travelerIds(), source);
+    return now;
   }
 
   private void requireMandateUntil(Long userId, Instant deadlineAt) {
