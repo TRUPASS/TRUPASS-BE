@@ -107,7 +107,10 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 1. `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든다(위 "AI 자동 결제를 끌 때"). 기다리던 것은 결제하지 않고 끝나고, 이미 승인한 결제는 끝까지 간다.
 2. core를 멈추고(`docker compose -f docker-compose.prod.yml stop core`) `UPDATE auto_payments SET reason = 'OVER_BUDGET' WHERE reason = 'OVER_MAX_AMOUNT';`를 실행한 다음 이전 이미지를 띄운다.
 
-V51을 올리는 순간 기다리던 자동 결제는 서명한 기록이 없어 `TERMS_NOT_SIGNED`로 끝난다. 돈은 움직이지 않고, 회원은 직접 결제할 수 있다.
+V51을 올려도 기다리던 자동 결제가 바로 끝나지는 않는다.
+
+- 검색하면서 켠 것: 조합 안내 메일을 보내고 예정 시각까지 기다릴 수 있다. 결제 직전에 서명한 기록이 없는 것을 확인하고 `TERMS_NOT_SIGNED`로 끝낸다. 돈은 움직이지 않고, 회원은 직접 결제할 수 있다.
+- 조건부 자동 결제가 넘긴 것: 서명한 기록이 `price_watches`에 따로 있어 영향이 없다. 조건이 맞으면 그대로 결제한다.
 
 #### 조건부 자동 결제(V48) 이전 이미지로 되돌릴 때
 
