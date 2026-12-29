@@ -4,7 +4,6 @@ import com.trupass.core.domain.autopayment.entity.PriceWatch;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.PriceWatchStatus;
 import com.trupass.core.domain.checkout.service.CheckoutTripService;
-import com.trupass.core.domain.search.service.SearchWatchService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import java.time.Clock;
 import java.util.Optional;
@@ -28,7 +27,6 @@ class PriceWatchRunner {
   private final AutoPaymentPolicy autoPaymentPolicy;
   private final AutoPaymentReservationService reservationService;
   private final CheckoutTripService checkoutTripService;
-  private final SearchWatchService searchWatchService;
   private final Clock clock;
   private final AtomicBoolean running = new AtomicBoolean();
 
@@ -38,14 +36,12 @@ class PriceWatchRunner {
       AutoPaymentPolicy autoPaymentPolicy,
       AutoPaymentReservationService reservationService,
       CheckoutTripService checkoutTripService,
-      SearchWatchService searchWatchService,
       Clock clock) {
     this.store = store;
     this.autoPayments = autoPayments;
     this.autoPaymentPolicy = autoPaymentPolicy;
     this.reservationService = reservationService;
     this.checkoutTripService = checkoutTripService;
-    this.searchWatchService = searchWatchService;
     this.clock = clock;
   }
 
@@ -62,10 +58,7 @@ class PriceWatchRunner {
         tryRun(id);
       }
       for (Long id : store.due(PriceWatchStatus.WATCHING)) {
-        // 자리가 차면 실패시키지 않고 다음 주기로 미룬다. 넘지 않게 막는 일은 검색을 시작할 때 잠그고 한다.
-        if (searchWatchService.full()) {
-          break;
-        }
+        // 자리가 차도 기한과 결제할 수 있는 상태는 본다. 검색만 자리가 날 때까지 다음 주기로 미룬다.
         tryRun(id);
       }
     } finally {

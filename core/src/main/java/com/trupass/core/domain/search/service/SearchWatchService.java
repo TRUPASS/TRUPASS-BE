@@ -147,8 +147,7 @@ public class SearchWatchService {
   }
 
   /** 자리가 없는가. 예약을 멈췄거나 회차를 포기했어도 아직 도는 검색은 자리를 차지한다. */
-  @Transactional(readOnly = true)
-  public boolean full() {
+  private boolean full() {
     return versionRepository.countByOriginAndStatus(SearchOrigin.WATCH, SearchStatus.IN_PROGRESS)
         >= MAX_RUNNING;
   }

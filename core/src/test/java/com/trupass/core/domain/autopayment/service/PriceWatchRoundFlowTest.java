@@ -171,6 +171,31 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
+  void 자리가_차도_기한이_지났거나_결제할_수_없는_예약은_바로_끝낸다() throws Exception {
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < SearchWatchService.MAX_RUNNING + 2; i++) {
+      setUp();
+      ids.add(registered());
+    }
+    long unpayable = ids.getLast();
+    long expired = ids.get(SearchWatchService.MAX_RUNNING);
+    String nextCheck = "UPDATE price_watches SET next_check_at = next_check_at + ?::interval";
+    jdbc.update(nextCheck + " WHERE id IN (?, ?)", "1 hour", unpayable, expired);
+    clock.advance(Duration.ofHours(12));
+    runner.runDue();
+    assertThat(ids.subList(0, SearchWatchService.MAX_RUNNING))
+        .allSatisfy(id -> assertThat(watchStatus(id)).isEqualTo("SEARCHING"));
+
+    jdbc.update(nextCheck + " WHERE id IN (?, ?)", "-1 hour", unpayable, expired);
+    jdbc.update("UPDATE price_watches SET deadline_at = next_check_at WHERE id = ?", expired);
+    jdbc.update(
+        "UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE user_id = ?", userId);
+    runner.runDue();
+    assertThat(watchStatus(expired)).isEqualTo("EXPIRED");
+    assertThat(watchStatus(unpayable)).isEqualTo("FAILED");
+  }
+
+  @Test
   void 실행기가_거절한_회차는_다음_회차까지_기다리지_않고_곧_다시_한다() throws Exception {
     long watchId = registered();
     startRound(watchId);
