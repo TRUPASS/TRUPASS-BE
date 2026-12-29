@@ -1,10 +1,13 @@
 package com.trupass.core.domain.autopayment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.trupass.core.domain.mandate.service.MandateService;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import java.time.Duration;
 import java.util.List;
@@ -22,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -55,6 +59,7 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
 
   @Autowired AutoPaymentPayer payer;
+  @MockitoSpyBean MandateService mandateService;
 
   // ---------------------------------------------------------------- 켜기
 
@@ -148,6 +153,19 @@ class AutoPaymentSignFlowTest extends AutoPaymentFlowSupport {
     String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
     revoke(mandateId);
     startRaw(autoPayment).andExpect(jsonPath("$.code").value("MANDATE404_2"));
+    assertThat(searches()).isZero();
+  }
+
+  @Test
+  void 서명_원본을_보관하지_못하면_검색도_시작하지_않는다() throws Exception {
+    autoMandate();
+    String autoPayment = signed(body(prepareAuto(travelers(2), 700_000, "")));
+    willThrow(new IllegalStateException("audit store down"))
+        .given(mandateService)
+        .storeMandate(any());
+    startRaw(autoPayment)
+        .andExpect(status().isInternalServerError())
+        .andExpect(jsonPath("$.code").value("MANDATE500_1"));
     assertThat(searches()).isZero();
   }
 
