@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
@@ -47,6 +48,30 @@ class SearchRunnerTest {
       verifyNoMoreInteractions(writer);
     } finally {
       gate.countDown();
+      runner.destroy();
+    }
+  }
+
+  @Test
+  void 실패를_적지_못한_검색은_적을_때까지_다시_적는다() {
+    SearchVersionRepository versions = mock(SearchVersionRepository.class);
+    SearchStepWriter writer = mock(SearchStepWriter.class);
+    given(versions.findById(1L)).willThrow(new IllegalStateException("db down"));
+    given(writer.fail(eq(1L), anyString(), anyString()))
+        .willThrow(new IllegalStateException("db down"))
+        .willThrow(new IllegalStateException("db down"))
+        .willReturn(true);
+    SearchRunner runner =
+        new SearchRunner(
+            versions, writer, null, null, null, null, null, null, null, null, null, null);
+    try {
+      runner.run(1L);
+      runner.retryUnsavedFailures();
+      runner.retryUnsavedFailures();
+      runner.retryUnsavedFailures();
+      verify(writer, times(3))
+          .fail(eq(1L), eq(SearchErrorCode.SEARCH_FAILED.getCode()), anyString());
+    } finally {
       runner.destroy();
     }
   }

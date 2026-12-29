@@ -26,12 +26,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -81,6 +84,9 @@ public class SearchRunner implements DisposableBean {
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
   private final SimpleAsyncTaskExecutor watchExecutor;
+
+  /** 끝났지만 실패했다고 적지 못한 검색. 버전 번호 → 까닭. */
+  private final Map<Long, Failure> unsavedFailures = new ConcurrentHashMap<>();
 
   public SearchRunner(
       SearchVersionRepository versionRepository,
@@ -454,10 +460,23 @@ public class SearchRunner implements DisposableBean {
   private void failQuietly(Long versionId, String code, String reason) {
     try {
       writer.fail(versionId, code, reason);
+      unsavedFailures.remove(versionId);
     } catch (RuntimeException e) {
-      log.error("search {} could not be marked FAILED", versionId, e);
+      log.error("search {} could not be marked FAILED, will retry", versionId, e);
+      unsavedFailures.put(versionId, new Failure(code, reason));
     }
   }
+
+  /**
+   * 실행은 끝났는데 DB 장애로 실패를 적지 못한 검색을 다시 적는다. 그대로 두면 진행 중으로 남아 자리를 차지한다. 이 서버가 끝낸 검색만 담겨 있어 아직 도는 검색은
+   * 건드리지 않는다. 적기 전에 서버가 꺼지면 다시 뜰 때 {@link StaleSearchCleaner}가 정리한다.
+   */
+  @Scheduled(initialDelay = 1, fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
+  void retryUnsavedFailures() {
+    unsavedFailures.forEach((id, failure) -> failQuietly(id, failure.code(), failure.reason()));
+  }
+
+  private record Failure(String code, String reason) {}
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value;
