@@ -143,6 +143,24 @@ public class AutoPayment {
   @Column(name = "wait_minutes", nullable = false)
   private short waitMinutes = DEFAULT_WAIT_MINUTES;
 
+  /** 켤 때 조건에 패스키로 서명한 기록. 조건부 자동 결제가 넘긴 것은 그쪽에 있어 비어 있다. */
+  @Column(name = "signing_request_id", length = 64)
+  private @Nullable String signingRequestId;
+
+  @Column(name = "signed_payload")
+  private @Nullable String signedPayload;
+
+  @Column private @Nullable String assertion;
+
+  @Column(name = "passkey_id")
+  private @Nullable Long passkeyId;
+
+  @Column(name = "audit_location", length = 512)
+  private @Nullable String auditLocation;
+
+  @Column(name = "audit_sha256", length = 64)
+  private @Nullable String auditSha256;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -413,6 +431,18 @@ public class AutoPayment {
 
   public @Nullable Long getMaxAmount() {
     return maxAmount;
+  }
+
+  public @Nullable String getSigningRequestId() {
+    return signingRequestId;
+  }
+
+  public @Nullable String getSignedPayload() {
+    return signedPayload;
+  }
+
+  public @Nullable String getAssertion() {
+    return assertion;
   }
 
   public Instant getCreatedAt() {

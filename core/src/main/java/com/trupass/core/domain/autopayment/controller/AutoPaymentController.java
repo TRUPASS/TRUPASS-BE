@@ -4,6 +4,7 @@ import com.trupass.core.domain.autopayment.dto.AutoPaymentReqDTO;
 import com.trupass.core.domain.autopayment.dto.AutoPaymentResDTO;
 import com.trupass.core.domain.autopayment.service.AutoPaymentCancelService;
 import com.trupass.core.domain.autopayment.service.AutoPaymentQueryService;
+import com.trupass.core.domain.autopayment.service.AutoPaymentRegisterService;
 import com.trupass.core.global.apiPayload.ApiResponse;
 import com.trupass.core.global.security.LoginUserId;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,11 +20,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Tag(name = "auto-payments")
 public class AutoPaymentController {
+  private final AutoPaymentRegisterService registerService;
   private final AutoPaymentQueryService queryService;
   private final AutoPaymentCancelService cancelService;
 
   public AutoPaymentController(
-      AutoPaymentQueryService queryService, AutoPaymentCancelService cancelService) {
+      AutoPaymentRegisterService registerService,
+      AutoPaymentQueryService queryService,
+      AutoPaymentCancelService cancelService) {
+    this.registerService = registerService;
     this.queryService = queryService;
     this.cancelService = cancelService;
   }
@@ -38,6 +43,24 @@ public class AutoPaymentController {
               + "중인 자동 결제이고 한 사람에 하나뿐이다.")
   public ApiResponse<AutoPaymentResDTO.MyAutoPayment> mine(@LoginUserId Long userId) {
     return ApiResponse.onSuccess(queryService.mine(userId));
+  }
+
+  @PostMapping("/auto-payments/signing-options")
+  @Operation(
+      summary = "자동 결제 켜기 1 · 서명 준비",
+      description =
+          "검색하면서 자동 결제를 켤 조건(문장 3개 · 여행자 · 최대 금액 · 기다리는 시간)을 보내면 서명할 원문과 패스키 옵션을 준다. 응답의 terms 를 "
+              + "화면에 보여 주고 publicKey 를 startAuthentication() 에 넘긴 뒤, 결과를 POST /searches 의 autoPayment 에 "
+              + "넣는다. 5분 안에 같은 로그인 세션에서 한 번만 쓸 수 있고, 다시 부르면 앞의 요청은 쓸 수 없다. 조건을 하나라도 바꾸면 다시 준비한다. "
+              + "켤 수 없으면 서명받기 전에 거절한다: 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 자동 결제를 열지 않았으면 AUTOPAY503_1, 이미 "
+              + "기다리는 자동 결제가 있으면 AUTOPAY409_1, 유효한 결제 권한이 없으면 MANDATE404_2, 권한의 승인 방식이 AUTO_AFTER_NOTICE 가 "
+              + "아니면 MANDATE409_2, 항공 · 숙소를 허용하지 않은 권한이면 MANDATE422_1, 최대 금액이 1회 · 월 한도를 넘으면 MANDATE422_2 · "
+              + "MANDATE422_3, 카드를 쓸 수 없으면 PAYMENT404_2, 내 여행자가 아니면 TRAVELER404_1, 여권 정보가 없는 여행자가 있으면 "
+              + "CHECKOUT400_3, 결제사가 결제 취소를 못 하는 설정이면 CHECKOUT503_1, 패스키가 없으면 PASSKEY403_1, 서명 요청 저장소를 쓸 수 "
+              + "없으면 AUTOPAY503_2.")
+  public ApiResponse<AutoPaymentResDTO.SigningOptions> signingOptions(
+      @LoginUserId Long userId, @Valid @RequestBody AutoPaymentReqDTO.Terms request) {
+    return ApiResponse.onSuccess(registerService.prepare(userId, request));
   }
 
   @GetMapping("/searches/{searchId}/versions/{versionNo}/auto-payment")

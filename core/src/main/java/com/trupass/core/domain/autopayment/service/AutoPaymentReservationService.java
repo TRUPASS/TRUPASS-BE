@@ -11,8 +11,10 @@ import com.trupass.core.domain.search.service.SearchAutoPayment;
 import com.trupass.core.domain.traveler.service.TravelerService;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -59,9 +61,26 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
    */
   @Override
   public void requireAvailable(Long userId, SearchReqDTO.AutoPayment request) {
+    requireAvailable(userId, request.travelerIds());
+  }
+
+  /**
+   * 이 조건으로 켤 수 있는지 본다. 회원 행을 잠가 같은 회원의 요청과 탈퇴를 한 줄로 세운다. 부르는 쪽 트랜잭션 안에서 쓴다.
+   *
+   * @throws GeneralException {@link #requireReady}가 던지는 것과, 최대 금액이 결제 권한의 한도를 넘으면 {@code
+   *     MANDATE422_2} · {@code MANDATE422_3}, 내 여행자가 아니면 {@code TRAVELER404_1}, 여권 정보가 없는 여행자가 있으면
+   *     {@code CHECKOUT400_3}
+   */
+  void requireAvailable(Long userId, AutoPaymentTerms terms) {
+    requireAvailable(userId, terms.travelerIds());
+    mandateAuthorizationService.authorize(
+        userId, new Money(terms.maxAmount(), terms.currency()), CATEGORIES, 0, clock.instant());
+  }
+
+  private void requireAvailable(Long userId, List<Long> travelerIds) {
     userService.lockActiveUser(userId);
     requireReady(userId, store.active(userId));
-    if (travelerService.snapshots(userId, request.travelerIds()).stream()
+    if (travelerService.snapshots(userId, travelerIds).stream()
         .anyMatch(traveler -> !traveler.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
     }
