@@ -135,23 +135,8 @@ public class PriceWatch {
 
   protected PriceWatch() {}
 
-  /**
-   * 조건에 패스키로 서명한 기록.
-   *
-   * @param signedPayload 서명한 원문
-   * @param assertion 검증한 서명 값(credential JSON)
-   * @param auditLocation 원본을 보관한 위치
-   */
-  public record Signature(
-      String signingRequestId,
-      String signedPayload,
-      String assertion,
-      Long passkeyId,
-      String auditLocation,
-      String auditSha256) {}
-
   /** 여행자 정보 제공에 동의한 시각은 지금이다. 첫 회차는 일정에서 지금 다음으로 오는 때다. */
-  public PriceWatch(Long userId, PriceWatchTerms terms, Signature signature, Instant now) {
+  public PriceWatch(Long userId, PriceWatchTerms terms, TermsSignature signature, Instant now) {
     this.userId = userId;
     this.sourceSearchId = terms.searchId();
     this.sourceVersionNo = terms.versionNo();

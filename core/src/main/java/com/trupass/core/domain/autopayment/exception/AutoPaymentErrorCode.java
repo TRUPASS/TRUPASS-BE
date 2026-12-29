@@ -39,9 +39,9 @@ public enum AutoPaymentErrorCode implements BaseErrorCode {
       "밤 11시부터 오전 8시 사이에도 자동으로 결제하는 데 동의해야 이 시간대를 고를 수 있습니다."),
   /** 기능을 끈 서버이거나, 이 회원에게 열지 않았거나, 안내 메일을 보낼 수 없는 설정이다. */
   UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTOPAY503_1", "지금은 자동 결제를 켤 수 없습니다."),
-  /** 서명 요청 저장소(Redis) 장애. 서명을 확인하지 못한 채 걸 수 없다. */
+  /** 서명 요청 저장소(Redis) 장애. 서명을 확인하지 못한 채 켤 수 없다. */
   SIGNING_STORE_UNAVAILABLE(
-      HttpStatus.SERVICE_UNAVAILABLE, "AUTOPAY503_2", "지금은 조건부 자동 결제를 걸 수 없습니다. 잠시 뒤 다시 시도해 주세요.");
+      HttpStatus.SERVICE_UNAVAILABLE, "AUTOPAY503_2", "지금은 자동 결제를 켤 수 없습니다. 잠시 뒤 다시 시도해 주세요.");
 
   private final HttpStatus status;
   private final String code;
