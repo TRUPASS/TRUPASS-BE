@@ -1,6 +1,6 @@
 # 자동 결제 API
 
-검색할 때 자동 결제를 켜면, 서버가 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. 이 문서는 프론트와 백엔드가 맞춘 요청 · 응답 모양이다.
+검색할 때 패스키로 서명해 자동 결제를 켜면, 서버가 1순위 조합을 메일로 알리고 고른 시간(기본 3분)만큼 기다린 뒤 등록된 카드로 결제한다. 이 문서는 프론트와 백엔드가 맞춘 요청 · 응답 모양이다.
 
 - 응답은 다른 API처럼 `{"isSuccess", "code", "message", "result"}`로 감싼다. 아래 예시는 `result` 안쪽이다.
 - 시각은 모두 UTC(ISO 8601)이고, 금액은 원 단위 정수다.
@@ -11,7 +11,8 @@
 | 호출 | 로그인 | 하는 일 |
 | --- | --- | --- |
 | `GET /auto-payments/me` | 필요 | 스위치를 보여 줄지, 지금 켤 수 있는지, 기다리는 자동 결제가 있는지 |
-| `POST /searches` | 필요 | 요청에 `autoPayment`를 더하면 자동 결제를 켠 검색을 시작한다 |
+| `POST /auto-payments/signing-options` | 필요 | 자동 결제를 켤 조건에 서명할 준비를 한다(2장) |
+| `POST /searches` | 필요 + 패스키 | 요청에 서명한 `autoPayment`를 더하면 자동 결제를 켠 검색을 시작한다 |
 | `GET /searches/{searchId}/versions/{versionNo}/auto-payment` | 필요 | 그 검색의 자동 결제 상태 |
 | `POST /auto-payments/{autoPaymentId}/cancel` | 필요 | 화면에서 멈춘다 |
 | `POST /auto-payments/cancel-by-token` | 없음 | 메일 링크의 토큰으로 멈춘다 |
@@ -42,6 +43,7 @@
   "noticeSentAt": "2026-12-26T03:00:12Z",
   "scheduledAt": "2026-12-26T03:03:12Z",
   "cancellable": true,
+  "maxAmount": 500000,
   "createdAt": "2026-12-26T02:59:20Z",
   "finishedAt": null
 }
@@ -53,15 +55,16 @@
 | `reason` | `SKIPPED` · `CANCELLED` · `FAILED`일 때 까닭. 그 밖에는 null. 모르는 값이면 "자동 결제하지 않았습니다"로 보여 준다 |
 | `charge` | 돈이 어떻게 됐는지. `NONE` 빠지지 않음 · `PENDING` 결제하는 중 · `PAID` 결제함 · `REFUNDED` 결제했다가 모두 돌려줌 · `UNDER_REVIEW` 운영자가 확인 중 |
 | `checkoutId` · `orderName` · `amount` · `searchedAmount` · `card` | 견적을 받기 전에는 모두 null이다. `amount`가 확정 금액(판매자 견적)이고 이 금액으로 결제한다. `searchedAmount`와 다르면 금액이 바뀐 것이다 |
-| `noticeSentAt` · `scheduledAt` | 조합 안내 메일을 보낸 시각과 결제 예정 시각(보낸 시각 + 3분). 메일을 보내기 전에는 null이다 |
+| `noticeSentAt` · `scheduledAt` | 조합 안내 메일을 보낸 시각과 결제 예정 시각(보낸 시각 + 고른 대기 시간). 메일을 보내기 전에는 null이다 |
 | `cancellable` | 지금 멈출 수 있는지(`PREPARING` · `SCHEDULED`) |
+| `maxAmount` | 확정 금액이 이 금액을 넘으면 결제하지 않는다. 켤 때 고른 최대 금액이거나 조건부 자동 결제의 목표가다. 서명을 받기 전에 켠 옛것은 null |
 
 ### 상태와 화면
 
 | `status` | 뜻 | 화면 |
 | --- | --- | --- |
 | `PREPARING` | 검색 중이거나, 견적을 확인하거나, 메일을 보내는 중 | 아직 시간을 세지 않는다고 적는다. `amount`가 null이면 "조건 확인 중", 있으면 "메일 보내는 중"이다 |
-| `SCHEDULED` | 메일을 보냈고 3분을 세는 중 | `scheduledAt - serverTime`으로 남은 시간을 보여 준다 |
+| `SCHEDULED` | 메일을 보냈고 결제할 때까지 세는 중 | `scheduledAt - serverTime`으로 남은 시간을 보여 준다 |
 | `PAYING` | 결제와 예약을 진행하는 중 | 결제 진행 화면(`GET /checkouts/{checkoutId}`)으로 간다 |
 | `COMPLETED` | 예약 확정 | 결제 완료 화면으로 간다 |
 | `SKIPPED` | 조건이 맞지 않아 결제하지 않음 | 까닭과 직접 결제 버튼 |
@@ -81,9 +84,10 @@
 | `TRAVELER_CHANGED` | 고른 여행자를 지웠거나 여권 정보를 지웠다 |
 | `PASSPORT_EXPIRES` | 여행이 끝나기 전에 만료되는 여권이 있다 |
 | `OVER_BUDGET` | 확정 금액이 적은 예산을 넘는다 |
+| `OVER_MAX_AMOUNT` | 확정 금액이 켤 때 고른 최대 금액을 넘는다 |
 | `OVER_TARGET` | 확정 금액이 조건부 자동 결제의 목표가를 넘는다 |
 | `NIGHT_NOT_AGREED` | 밤에 결제하게 되는데 동의하지 않았다(조건부 자동 결제) |
-| `TERMS_NOT_SIGNED` | 결제할 내용이 서명한 조건과 맞지 않는다(조건부 자동 결제). 결제 직전에 걸리므로 `FAILED`로 끝난다 |
+| `TERMS_NOT_SIGNED` | 결제할 내용이 서명한 조건과 맞지 않거나 서명한 기록이 없다. 결제 직전에 걸리므로 `FAILED`로 끝난다 |
 | `OVER_PAYMENT_LIMIT` | 결제 권한의 1회 한도를 넘는다 |
 | `OVER_MONTHLY_LIMIT` | 결제 권한의 월 한도를 넘는다 |
 | `MANDATE_UNAVAILABLE` | 결제 권한이 폐기 · 만료됐거나 자동 결제를 허락하지 않는다 |
@@ -111,8 +115,8 @@
 | 값 | 뜻 | `charge` |
 | --- | --- | --- |
 | `QUOTE_EXPIRED` | 결제하기 전에 견적이 만료됐다 | `NONE` |
-| `OVER_PAYMENT_LIMIT` · `OVER_MONTHLY_LIMIT` · `MANDATE_UNAVAILABLE` · `CARD_UNAVAILABLE` | 3분 사이에 한도를 다 썼거나 권한 · 카드가 바뀌었다 | `NONE` |
-| `DATE_CONFLICT` | 3분 사이에 같은 날짜의 다른 여행이 확정됐다 | `NONE` |
+| `OVER_PAYMENT_LIMIT` · `OVER_MONTHLY_LIMIT` · `MANDATE_UNAVAILABLE` · `CARD_UNAVAILABLE` | 기다리는 사이에 한도를 다 썼거나 권한 · 카드가 바뀌었다 | `NONE` |
+| `DATE_CONFLICT` | 기다리는 사이에 같은 날짜의 다른 여행이 확정됐다 | `NONE` |
 | `OTHER_PAYMENT_RUNNING` | 다른 주문을 결제하는 중이었다 | `NONE` |
 | `CARD_DECLINED` | 카드 결제가 승인되지 않았다 | `NONE` |
 | `BOOKING_FAILED` | 항공이나 숙소를 예약하지 못했다 | `NONE`(결제 전) 또는 `REFUNDED` |
@@ -133,7 +137,7 @@
 ```
 
 - `available`이 false면 스위치를 숨긴다. 기능이 꺼져 있거나 이 회원에게 열지 않았다는 뜻이다.
-- `blocked`는 지금 켜면 `POST /searches`가 돌려줄 오류다. 켤 수 있으면 null이다. `available`이 false면 `AUTOPAY503_1`이다.
+- `blocked`는 지금 켜면 서명 준비가 돌려줄 오류다. 켤 수 있으면 null이다. `available`이 false면 `AUTOPAY503_1`이다.
   - `MANDATE404_2`: 결제 권한 등록 화면으로 안내한다.
   - `MANDATE409_2`: 권한은 있지만 자동 결제를 허락하지 않았다. 폐기하고 새로 등록하라고 안내한다.
   - `MANDATE422_1`: 권한이 항공과 숙소를 모두 허락하지 않는다.
@@ -142,7 +146,50 @@
 - `pending`은 기다리거나 결제하는 중인 자동 결제(`AutoPayment`)다. 한 사람에 하나뿐이고, 없으면 null이다.
 - 결제할 카드와 한도는 지금 있는 결제 권한 조회로 보여 준다.
 
-## 2. 켜고 검색하기 — `POST /searches`
+## 2. 켜고 검색하기
+
+켜지 않은 검색은 `autoPayment` 없이 `POST /searches`만 부른다. 켤 때는 두 단계다. 켤 때마다 한 번 서명한다.
+
+### 켜기 1 · 서명 준비 — `POST /auto-payments/signing-options`
+
+```json
+{
+  "flightSentence": "1월 9일부터 2박 3일 도쿄, 2명, 100만 원",
+  "staySentence": "",
+  "experienceSentence": "",
+  "travelerIds": [3, 4],
+  "maxAmount": 1000000,
+  "waitMinutes": 3,
+  "personalInfoAgreed": true
+}
+```
+
+- 문장 3개는 곧 시작할 검색의 문장이다.
+- `travelerIds`는 1~10명이고 중복 없이 보낸다. `personalInfoAgreed`는 true여야 한다(항공사와 숙소에 여행자 정보를 제공하는 데 동의).
+- `maxAmount`는 필수다. 확정 금액(항공 + 숙소)이 이 금액을 넘으면 결제하지 않는다. 결제 권한의 1회 한도까지 정할 수 있으므로 그 한도를 함께 보여 준다.
+- `waitMinutes`는 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간이다. 3~7분이고 없으면 3이다.
+
+응답의 `terms`를 화면에 그대로 보여 주고 `publicKey`를 `startAuthentication()`에 넘긴다. 조건 전체에 서명하므로 하나라도 바꾸면 서명 준비부터 다시 한다. 검색은 아직 시작하지 않고 하루 검색 횟수도 줄지 않는다.
+
+```json
+{
+  "signingRequestId": "aps_…",
+  "terms": {
+    "flightSentence": "1월 9일부터 2박 3일 도쿄, 2명, 100만 원",
+    "staySentence": "",
+    "experienceSentence": "",
+    "travelerIds": [3, 4],
+    "maxAmount": 1000000,
+    "currency": "KRW",
+    "waitMinutes": 3
+  },
+  "signedPayload": "{…}",
+  "publicKey": { "challenge": "…" },
+  "expiresAt": "2026-12-26T03:04:20Z"
+}
+```
+
+### 켜기 2 — `POST /searches`
 
 ```json
 {
@@ -150,14 +197,15 @@
   "staySentence": "",
   "experienceSentence": "",
   "autoPayment": {
-    "travelerIds": [3, 4],
-    "personalInfoAgreed": true
+    "signingRequestId": "aps_…",
+    "credential": { "…": "startAuthentication()이 돌려준 값 그대로" }
   }
 }
 ```
 
-- `autoPayment`가 없거나 null이면 지금과 똑같이 동작한다.
-- `travelerIds`는 1~10명이고 중복 없이 보낸다. `personalInfoAgreed`는 true여야 한다(항공사와 숙소에 여행자 정보를 제공하는 데 동의).
+- 문장은 서명한 문장과 같아야 한다(앞뒤 공백은 보지 않는다).
+- 같은 로그인 세션에서 `expiresAt` 전에 한 번만 보낼 수 있다. 응답을 받지 못했으면 다시 보내지 말고 `GET /auto-payments/me`의 `pending`을 본다. 없으면 서명 준비부터 다시 한다.
+- 서명 없이 `travelerIds`만 보내던 예전 모양은 `COMMON400_1`로 거절한다.
 - 응답은 지금의 응답에 `autoPaymentId`가 더해진다. 켜지 않았으면 null이다.
 
 ```json
@@ -171,16 +219,22 @@
 }
 ```
 
-자동 결제를 켤 수 없으면 **검색도 시작하지 않는다.** 화면이 까닭을 보여 주고, 사용자가 끄거나 고친 뒤 다시 시작한다. 하루 검색 횟수도 줄지 않는다.
+자동 결제를 켤 수 없으면 **검색도 시작하지 않는다.** 화면이 까닭을 보여 주고, 사용자가 끄거나 고친 뒤 다시 시작한다. 하루 검색 횟수도 줄지 않는다. 서명한 뒤 바뀌었을 수 있어 두 단계 모두 조건을 본다.
 
 | 코드 | HTTP | 뜻 |
 | --- | --- | --- |
-| `COMMON400_1` | 400 | 여행자가 없거나 10명을 넘거나 겹친다. 동의하지 않았다 |
+| `COMMON400_1` | 400 | 여행자가 없거나 10명을 넘거나 겹친다. 동의하지 않았다. 최대 금액이나 대기 시간이 틀렸다. 서명이 없다 |
+| `AUTOPAY400_1` | 400 | 서명을 확인하지 못했거나 서명한 문장과 다르다. 서명 준비부터 다시 한다 |
+| `AUTOPAY410_1` | 410 | 서명 요청이 없다(만료 · 이미 씀 · 새 요청으로 바뀜 · 다른 로그인 세션) |
 | `AUTOPAY503_1` | 503 | 자동 결제를 켤 수 없는 서버이거나 이 회원에게 열지 않았다 |
+| `AUTOPAY503_2` | 503 | 서명 요청 저장소 장애. 잠시 뒤 다시 한다 |
 | `AUTOPAY409_1` | 409 | 이미 기다리는 자동 결제가 있다. 먼저 멈추면 켤 수 있다 |
 | `MANDATE404_2` | 404 | 유효한 결제 권한이 없다 |
 | `MANDATE409_2` | 409 | 지금 결제 권한은 자동 결제를 허락하지 않는다(승인 방식이 `AUTO_AFTER_NOTICE`가 아니다) |
 | `MANDATE422_1` | 422 | 결제 권한이 항공과 숙소를 모두 허락하지 않는다 |
+| `MANDATE422_2` · `MANDATE422_3` | 422 | 최대 금액이 결제 권한의 1회 · 월 한도를 넘는다 |
+| `MANDATE500_1` | 500 | 서명 원본을 보관하지 못했다. 서명 준비부터 다시 한다 |
+| `PASSKEY403_1` | 403 | 등록한 패스키가 없다 |
 | `PAYMENT404_2` | 404 | 결제 권한에 연결된 카드를 쓸 수 없다 |
 | `TRAVELER404_1` | 404 | 내 여행자가 아니다 |
 | `CHECKOUT400_3` | 400 | 여권 정보가 없는 여행자가 있다 |
@@ -202,7 +256,7 @@
 
 - 자동 결제를 켜지 않은 검색이면 `autoPayment`가 null이다. 오류가 아니다. 수정 요청으로 만든 새 버전도 null이다.
 - 남은 시간은 `scheduledAt - serverTime`으로 계산한다. 기기의 시계를 쓰지 않는다.
-- 다시 읽는 간격은 `PREPARING`과 0초가 된 뒤에는 2초, 3분을 세는 동안에는 10초를 권한다. `PAYING`부터는 `GET /checkouts/{checkoutId}`를 읽는다.
+- 다시 읽는 간격은 `PREPARING`과 0초가 된 뒤에는 2초, 결제를 기다리는 동안에는 10초를 권한다. `PAYING`부터는 `GET /checkouts/{checkoutId}`를 읽는다.
 - 조합 그림은 `GET …/combination`으로, 항목별 금액은 `GET /checkouts/{checkoutId}`의 `items`로 그린다.
 - 검색이 없으면 `SEARCH404_1`, 버전이 없으면 `SEARCH404_2`다.
 

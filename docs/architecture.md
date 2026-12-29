@@ -655,17 +655,22 @@ ORDER BY d.found_at;
 
 ### AI 자동 결제 (`autopayment`)
 
-검색을 시작할 때 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
+검색을 시작할 때 패스키로 서명해 켜면(`POST /searches`의 `autoPayment`) 1순위 조합을 메일로 알리고 고른 시간(3~7분, 기본 3분)만큼 기다린 뒤 등록된 카드로 결제한다. AI는 조합만 고르고, 결제할지는 서버가 정한 규칙으로 판단한다. 확실하지 않으면 결제하지 않는다. 요청 · 응답 · 까닭 코드는 [auto-payment-api.md](auto-payment-api.md)에 있다.
 
 - **기본은 꺼짐이고, 운영은 `infra/docker-compose.prod.yml`이 켠다.** 결제는 테스트로만 된다(토스는 테스트 키만 받고, 라이브 키면 core가 뜨지 않는다). `trupass.auto-payment.enabled`(`TRUPASS_AUTO_PAYMENT_ENABLED`)로 켜고 끄며, `user-ids`(`TRUPASS_AUTO_PAYMENT_USER_IDS`)에 적은 회원에게만 열 수 있다. 켜도 화면 주소(`documents.app-url`)가 없거나 메일이 실제로 나가지 않으면 열지 않는다. 끄면 기다리던 것도 결제하지 않고 끝낸다(`FEATURE_OFF`).
 - **동의는 결제 권한의 승인 방식 `AUTO_AFTER_NOTICE`로 받는다.** `AUTO_WITHIN_LIMIT`는 자동 결제에 동의한 것으로 보지 않는다. 승인 방식은 서명한 내용이라 바꿀 수 없고, 폐기한 뒤 새로 등록한다.
-- **켤 때**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
-- **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 적은 예산 → 견적 만료까지 남은 시간(3분 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.
-- **조합 안내 메일**: `AutoPaymentNoticeSender`가 멈추기 링크의 해시를 먼저 적고(`cancel_token_hash`) `AutoPaymentMailService`로 보낸다. 확정된 예약이 없을 때 보내므로 여행 메일 대기열(`DocumentMailSender`)을 쓰지 않는다. 발송 서비스가 받은 시각부터 3분을 세고 `SCHEDULED`로 바꾼다. 한때의 오류면 10초마다 다시 보내고, 거절당했거나 2분이 지나면 `NOTICE_NOT_SENT`로 끝낸다. 보낸 뒤 적기 전에 서버가 꺼지면 3분을 세지 않으므로 결제하지 않는다.
+- **켤 때마다 조건 전체에 패스키로 서명받는다.** 결제 권한의 서명만으로 켜면, 로그인된 기기를 쥔 사람이 한도 안에서 결제까지 갈 수 있다. 직접 결제할 때 받는 확인을 자동 결제에서도 뺄 수 없다.
+  - `POST /auto-payments/signing-options`가 검색 문장 3개 · 여행자 · 최대 금액 · 기다리는 시간을 원문(`AutoPaymentPayload`)으로 만들고, 그 SHA-256을 challenge로 준다. 서명 요청은 Redis에 5분 두고 꺼낼 때 지운다. 같은 로그인 세션에서만 쓴다. 조건부 자동 결제와 같은 코드(`TermsSigner`)를 쓰고, 종류(`SignedKind`)가 다르면 서로의 서명을 쓰지 못한다.
+  - `POST /searches`는 서명을 검증하고, 시작할 문장이 서명한 문장과 같은지 보고, 원본을 감사 보관소에 남긴 다음에만 검색을 저장한다. 외부 호출이라 모두 트랜잭션 밖에서 한다. 서명 하나로 두 번 켜지 못하게 DB도 막는다(`uk_auto_payments_signing_request`).
+  - 최대 금액은 결제 권한의 1회 한도를 넘지 못한다. 확정 금액이 최대 금액을 넘으면 `OVER_MAX_AMOUNT`로 끝낸다.
+  - 결제 직전에(`AutoPaymentStore.refusal`, 승인 트랜잭션 안) 저장된 값으로 원문을 다시 만들어 서명한 원문과 비교하고, 금액 · 통화 · 기다린 시간이 그 조건 안인지 본다. 다르거나 서명한 기록이 없으면 승인을 되돌리고 `TERMS_NOT_SIGNED`로 끝낸다.
+- **켤 수 있는지**: 회원 행을 잠그고 결제 권한 · 카드 · 여행자(여권 정보)를 본다. 하나라도 안 되면 검색도 시작하지 않는다. 한 사람에 하나만 기다린다(`uk_auto_payments_user_active`). 검색을 저장하는 트랜잭션에 `PREPARING`으로 함께 적는다. `search`는 `SearchAutoPayment` 인터페이스만 알고 `autopayment`가 구현한다.
+- **검색이 끝나면**: 검색 결과를 적는 트랜잭션에서 `SearchFinishedEvent`를 받아 메일 기한(2분 뒤)을 적는다. 실패했거나 취소했으면 거기서 끝낸다. 커밋된 뒤 `AutoPaymentPreparer`가 뒤에서 같은 날짜의 확정된 여행 → 견적(`CheckoutDraftService.createForAutoPayment`: 인원 · 여권 · 한도) → 최대 금액 → 적은 예산 → 견적 만료까지 남은 시간(기다리는 시간 + 30초) 순서로 본다. 결제하지 않더라도 확정 금액은 남긴다.
+- **조합 안내 메일**: `AutoPaymentNoticeSender`가 멈추기 링크의 해시를 먼저 적고(`cancel_token_hash`) `AutoPaymentMailService`로 보낸다. 확정된 예약이 없을 때 보내므로 여행 메일 대기열(`DocumentMailSender`)을 쓰지 않는다. 발송 서비스가 받은 시각부터 고른 시간을 세고 `SCHEDULED`로 바꾼다. 한때의 오류면 10초마다 다시 보내고, 거절당했거나 2분이 지나면 `NOTICE_NOT_SENT`로 끝낸다. 보낸 뒤 적기 전에 서버가 꺼지면 3분을 세지 않으므로 결제하지 않는다.
 - **멈추기**: 줄을 잠그고 `PREPARING` · `SCHEDULED`일 때만 `CANCELLED`로 바꾼다. 결제를 시작했으면 `AUTOPAY409_2`다. 기능을 꺼도 멈출 수 있다.
   - 메일 링크는 `{화면 주소}/auto-payment/stop#token=…`이다. 토큰은 난수 32바이트이고 메일에만 적는다. DB에는 SHA-256만 두고 로그에 남기지 않는다. `POST`로만 멈추고 상태만 돌려준다.
   - 조합을 다른 것으로 바꾸거나 수정 요청을 보내면 같은 트랜잭션에서 멈춘다(`SearchChangedEvent`). 직접 주문을 만들거나 승인하려 하면 그 전에 멈춘다(`DirectCheckoutEvent`). 탈퇴하면 멈추고 여행자 번호와 링크를 지운다.
-- **3분 뒤 결제**: `AutoPaymentPayer`가 5초마다 예정 시각이 된 것을 `CheckoutService.approveAuto`로 승인한다. 패스키 대신 승인 방식이 `AUTO_AFTER_NOTICE`인지 보고, 견적 기한 · 한도 · 카드는 직접 승인할 때와 똑같이 다시 본다. 그사이 같은 날짜의 여행이 확정됐는지도 본다.
+- **기다린 뒤 결제**: `AutoPaymentPayer`가 5초마다 예정 시각이 된 것을 `CheckoutService.approveAuto`로 승인한다. 패스키 대신 승인 방식이 `AUTO_AFTER_NOTICE`인지 보고, 견적 기한 · 한도 · 카드는 직접 승인할 때와 똑같이 다시 본다. 그사이 같은 날짜의 여행이 확정됐는지도 본다.
   - **한 번만 결제한다.** 주문의 `DRAFT → IN_PROGRESS`와 자동 결제의 `SCHEDULED → PAYING`을 한 트랜잭션에 적는다. 둘 다 남거나 둘 다 남지 않는다. 승인한 뒤에 꺼지면 `CheckoutResumer`가 같은 멱등키로 이어 간다. 멈추기와 겹치면 줄을 먼저 잠근 쪽만 통과한다.
   - 막히면 `FAILED`와 까닭을 남기고 끝낸다. 주문은 초안으로 남고 돈은 움직이지 않는다.
   - 결제를 시작한 뒤의 결과는 주문이 정해지는 트랜잭션에서 `CheckoutNoticeEvent`를 받아 적는다. 확정이면 `COMPLETED`, 카드 거절 · 예약 실패면 `FAILED`와 돈이 어떻게 됐는지(`charge`), 자동으로 끝내지 못했으면 `UNDER_REVIEW`다. 확정한 뒤 사용자가 예약을 취소해도 `COMPLETED`로 둔다.

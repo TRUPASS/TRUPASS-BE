@@ -100,6 +100,15 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 
 이전 이미지는 탈퇴를 `payment_customers`에 적지 않는다. 다시 올린 뒤 `UPDATE payment_customers c SET withdrawn_at = u.withdrawn_at FROM users u WHERE u.id = c.user_id AND u.withdrawn_at IS NOT NULL AND c.withdrawn_at IS NULL;`을 한 번 실행한다. 그러면 1분마다 도는 작업의 대상에 들어가 한 번에 20장씩 지운다(주문이 쓰는 카드는 주문이 끝난 뒤에, 결제사가 실패한 카드는 나중에 다시). 이전 이미지는 V31이 비운 카드 행을 읽어도 문제가 없다(삭제한 카드라 쓰지 않는다).
 
+#### 자동 결제 서명(V51) 이전 이미지로 되돌릴 때
+
+이전 이미지는 새 까닭 `OVER_MAX_AMOUNT`를 몰라 그 자동 결제의 상태를 읽다가 실패한다. 서명과 대조하지도 않는다. V48보다 이전으로 되돌리면 아래를 먼저 한 뒤 다음 항목도 한다.
+
+1. `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든다(위 "AI 자동 결제를 끌 때"). 기다리던 것은 결제하지 않고 끝나고, 이미 승인한 결제는 끝까지 간다.
+2. core를 멈추고(`docker compose -f docker-compose.prod.yml stop core`) `UPDATE auto_payments SET reason = 'OVER_BUDGET' WHERE reason = 'OVER_MAX_AMOUNT';`를 실행한 다음 이전 이미지를 띄운다.
+
+V51을 올리는 순간 기다리던 자동 결제는 서명한 기록이 없어 `TERMS_NOT_SIGNED`로 끝난다. 돈은 움직이지 않고, 회원은 직접 결제할 수 있다.
+
 #### 조건부 자동 결제(V48) 이전 이미지로 되돌릴 때
 
 이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`, `NIGHT_NOT_AGREED`, `TERMS_NOT_SIGNED`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. 아래 순서대로 한다.
