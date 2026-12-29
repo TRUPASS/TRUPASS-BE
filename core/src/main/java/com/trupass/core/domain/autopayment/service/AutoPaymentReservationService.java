@@ -6,22 +6,19 @@ import com.trupass.core.domain.checkout.exception.CheckoutErrorCode;
 import com.trupass.core.domain.mandate.service.MandateAuthorizationService;
 import com.trupass.core.domain.merchant.entity.enums.OfferCategory;
 import com.trupass.core.domain.payment.service.PaymentChargeService;
-import com.trupass.core.domain.search.dto.SearchReqDTO;
-import com.trupass.core.domain.search.service.SearchAutoPayment;
 import com.trupass.core.domain.traveler.service.TravelerService;
 import com.trupass.core.domain.user.service.UserService;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
 import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
-/** 검색을 시작하며 자동 결제를 켠다. 켤 수 없으면 까닭을 던져 검색도 시작하지 않게 한다. */
+/** 자동 결제를 켤 수 있는지 본다. 켤 수 없으면 까닭을 던진다. */
 @Service
-public class AutoPaymentReservationService implements SearchAutoPayment {
+public class AutoPaymentReservationService {
 
   /** 주문에 늘 들어가는 항목. 결제 권한이 모두 허락해야 한다. */
   static final Set<OfferCategory> CATEGORIES = EnumSet.of(OfferCategory.FLIGHT, OfferCategory.STAY);
@@ -52,19 +49,6 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
   }
 
   /**
-   * {@inheritDoc}
-   *
-   * <p>회원 행을 잠가 같은 회원의 요청과 탈퇴를 한 줄로 세운다.
-   *
-   * @throws GeneralException {@link #requireReady}가 던지는 것과, 내 여행자가 아니면 {@code TRAVELER404_1}, 여권
-   *     정보가 없는 여행자가 있으면 {@code CHECKOUT400_3}
-   */
-  @Override
-  public void requireAvailable(Long userId, SearchReqDTO.AutoPayment request) {
-    requireAvailable(userId, request.travelerIds());
-  }
-
-  /**
    * 이 조건으로 켤 수 있는지 본다. 회원 행을 잠가 같은 회원의 요청과 탈퇴를 한 줄로 세운다. 부르는 쪽 트랜잭션 안에서 쓴다.
    *
    * @throws GeneralException {@link #requireReady}가 던지는 것과, 최대 금액이 결제 권한의 한도를 넘으면 {@code
@@ -72,28 +56,14 @@ public class AutoPaymentReservationService implements SearchAutoPayment {
    *     {@code CHECKOUT400_3}
    */
   void requireAvailable(Long userId, AutoPaymentTerms terms) {
-    requireAvailable(userId, terms.travelerIds());
-    mandateAuthorizationService.authorize(
-        userId, new Money(terms.maxAmount(), terms.currency()), CATEGORIES, 0, clock.instant());
-  }
-
-  private void requireAvailable(Long userId, List<Long> travelerIds) {
     userService.lockActiveUser(userId);
     requireReady(userId, store.active(userId));
-    if (travelerService.snapshots(userId, travelerIds).stream()
+    mandateAuthorizationService.authorize(
+        userId, new Money(terms.maxAmount(), terms.currency()), CATEGORIES, 0, clock.instant());
+    if (travelerService.snapshots(userId, terms.travelerIds()).stream()
         .anyMatch(traveler -> !traveler.hasPassport())) {
       throw new GeneralException(CheckoutErrorCode.PASSPORT_REQUIRED);
     }
-  }
-
-  @Override
-  public Long reserve(Long userId, Long searchId, int versionNo, SearchReqDTO.AutoPayment request) {
-    return store.reserve(userId, searchId, versionNo, request.travelerIds()).getId();
-  }
-
-  @Override
-  public boolean reserved(Long searchId, int versionNo) {
-    return store.find(searchId, versionNo).isPresent();
   }
 
   /**

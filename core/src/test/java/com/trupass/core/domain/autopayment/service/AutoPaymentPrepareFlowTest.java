@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -79,10 +80,7 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
     autoMandate();
     long searchId =
         searchId(
-            startRaw(
-                    "{\"travelerIds\":"
-                        + travelers(2)
-                        + ",\"personalInfoAgreed\":true},\"askBack\":true")
+            startRaw(signed(body(prepareAuto(travelers(2), 1_000_000, ""))) + ",\"askBack\":true")
                 .andExpect(status().isOk()));
 
     assertThat(
@@ -164,7 +162,17 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
     refuse(List.of(traveler, fixtures.traveler(userId, null)), 400, "CHECKOUT400_3");
     refuse(List.of(), 400, "COMMON400_1");
     refuse(List.of(traveler, traveler), 400, "COMMON400_1");
-    startRaw("{\"travelerIds\":[" + traveler + "],\"personalInfoAgreed\":false}")
+    mockMvc
+        .perform(
+            post("/auto-payments/signing-options")
+                .header("Authorization", session.bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"flightSentence":"도쿄 2박","staySentence":"","experienceSentence":"",
+                     "travelerIds":[%d],"maxAmount":1000000,"personalInfoAgreed":false}
+                    """
+                        .formatted(traveler)))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("COMMON400_1"));
     assertThat(searches()).isZero();
@@ -246,11 +254,11 @@ class AutoPaymentPrepareFlowTest extends AutoPaymentFlowSupport {
   @Test
   void 결제_권한의_1회_한도나_월_한도를_넘으면_결제하지_않는다() throws Exception {
     long small = fixtures.mandate(userId, cardId, 499_999, 2_000_000, "AUTO_AFTER_NOTICE");
-    assertSkipped(startAndFinish(2), "OVER_PAYMENT_LIMIT");
+    assertSkipped(startAndFinish(2, 499_999), "OVER_PAYMENT_LIMIT");
 
     revoke(small);
     fixtures.mandate(userId, cardId, 1_000_000, 499_999, "AUTO_AFTER_NOTICE");
-    assertSkipped(startAndFinish(2), "OVER_MONTHLY_LIMIT");
+    assertSkipped(startAndFinish(2, 499_999), "OVER_MONTHLY_LIMIT");
   }
 
   @Test

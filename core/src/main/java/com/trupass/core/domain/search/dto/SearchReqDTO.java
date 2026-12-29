@@ -1,17 +1,15 @@
 package com.trupass.core.domain.search.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
-import java.util.HashSet;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 public final class SearchReqDTO {
   private SearchReqDTO() {}
@@ -48,22 +46,19 @@ public final class SearchReqDTO {
       @Nullable Boolean askBack) {}
 
   /**
-   * 검색이 끝나면 1순위 조합을 메일로 알리고 3분 뒤 자동으로 결제한다.
+   * 검색이 끝나면 1순위 조합을 메일로 알리고, 고른 시간만큼 기다린 뒤 자동으로 결제한다. 조건은 {@code POST
+   * /auto-payments/signing-options}로 보냈고 여기에는 그 조건에 한 서명만 보낸다.
    *
-   * @param travelerIds 탑승객 · 투숙객으로 넣을 여행자. 중복 없이 10명까지.
-   * @param personalInfoAgreed 판매자(항공사 · 숙소)에게 여행자 개인정보를 제공하는 데 동의. true여야 한다.
+   * @param signingRequestId 서명 준비가 준 값
+   * @param credential 브라우저의 {@code navigator.credentials.get()} 결과(AuthenticationResponseJSON) 그대로
    */
   public record AutoPayment(
-      @NotEmpty @Size(max = 10) List<@NotNull Long> travelerIds,
-      @NotNull @AssertTrue(message = "판매자에게 개인정보를 제공하는 데 동의해야 자동 결제를 켤 수 있습니다.")
-          Boolean personalInfoAgreed) {
-
-    @AssertTrue(message = "같은 여행자를 두 번 넣을 수 없습니다.")
-    @JsonIgnore
-    public boolean isTravelersDistinct() {
-      return travelerIds == null || new HashSet<>(travelerIds).size() == travelerIds.size();
-    }
-  }
+      @NotBlank @Size(max = 64) String signingRequestId,
+      @Schema(
+              type = "object",
+              description = "startAuthentication() 이 돌려준 AuthenticationResponseJSON 그대로")
+          @NotNull
+          JsonNode credential) {}
 
   /**
    * {@code POST …/answers}. 되묻기 질문의 답. 선택지의 값을 그대로 보내거나 직접 고른 값을 보낸다.

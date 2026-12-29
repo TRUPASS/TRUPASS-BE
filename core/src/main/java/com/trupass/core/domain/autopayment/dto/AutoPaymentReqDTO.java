@@ -19,6 +19,7 @@ public final class AutoPaymentReqDTO {
   private AutoPaymentReqDTO() {}
 
   /** 서명할 조건({@code POST /auto-payments/signing-options}). 문장은 {@code POST /searches}와 같다. */
+  @Schema(name = "AutoPaymentTermsRequest")
   public record Terms(
       @NotBlank @Size(max = 500) String flightSentence,
       @NotNull @Size(max = 500) String staySentence,

@@ -1,22 +1,13 @@
 package com.trupass.core.domain.autopayment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.trupass.core.domain.document.client.dto.MailClientReqDTO;
-import com.trupass.core.domain.document.client.dto.MailClientResDTO;
-import com.trupass.core.support.PasskeyTestAuthenticator;
 import com.trupass.core.support.PriceWatchFixtures;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +15,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -33,24 +22,6 @@ import org.springframework.test.web.servlet.ResultActions;
 @Import(PriceWatchFixtures.class)
 abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
   static final long TARGET = 500_000;
-
-  private static final Path AUDIT_DIR = auditDir();
-
-  /** 이 회원의 패스키. */
-  PasskeyTestAuthenticator device;
-
-  @DynamicPropertySource
-  static void auditDir(DynamicPropertyRegistry registry) {
-    registry.add("trupass.audit.local-dir", AUDIT_DIR::toString);
-  }
-
-  private static Path auditDir() {
-    try {
-      return Files.createTempDirectory("price-watch-audit");
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
 
   @Autowired PriceWatchFixtures watchFixtures;
   @Autowired PriceWatchRunner runner;
@@ -60,31 +31,6 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
   @BeforeEach
   void onTheHour() {
     willReturn(0).given(watchPolicy).pickMinute();
-  }
-
-  /** 첫 패스키를 등록하면 있던 카드와 결제 권한이 폐기되므로 카드를 그 뒤에 다시 등록한다. */
-  @Override
-  @BeforeEach
-  void setUp() throws Exception {
-    super.setUp();
-    device = new PasskeyTestAuthenticator();
-    stepUp.registerPasskey(session, device, null);
-    cardId = fixtures.card(userId);
-  }
-
-  /** 패스키를 등록했다는 안내 메일은 세지 않는다. */
-  @Override
-  void mailWorks() {
-    willAnswer(
-            call -> {
-              MailClientReqDTO.Mail mail = call.getArgument(0);
-              if (mail.subject().contains("자동 결제")) {
-                mails.add(mail);
-              }
-              return new MailClientResDTO.Accepted("m-" + mails.size(), true);
-            })
-        .given(mailClient)
-        .send(any());
   }
 
   /** 앞 테스트가 남긴 예약과 검색이 검색 자리를 차지하지 않게 한다. */
@@ -157,10 +103,6 @@ abstract class PriceWatchFlowSupport extends AutoPaymentFlowSupport {
             .content(
                 "{\"signingRequestId\":\"%s\",\"credential\":%s}"
                     .formatted(JsonPath.read(prepared, "$.result.signingRequestId"), credential)));
-  }
-
-  static String body(ResultActions response) throws Exception {
-    return response.andReturn().getResponse().getContentAsString();
   }
 
   ResultActions watches() throws Exception {

@@ -1,6 +1,7 @@
 package com.trupass.core.domain.autopayment.service;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
+import com.trupass.core.domain.autopayment.entity.TermsSignature;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentCharge;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
@@ -68,9 +69,18 @@ class AutoPaymentStore {
 
   /** 검색을 시작하는 트랜잭션에 함께 적는다. 회원 행은 부르는 쪽이 이미 잠갔다. */
   @Transactional(propagation = Propagation.MANDATORY)
-  public AutoPayment reserve(Long userId, Long searchId, int versionNo, List<Long> travelerIds) {
+  public AutoPayment reserve(
+      Long userId, Long searchId, int versionNo, AutoPaymentTerms terms, TermsSignature signature) {
     return repository.save(
-        new AutoPayment(userId, searchId, versionNo, travelerIds, clock.instant()));
+        new AutoPayment(
+            userId,
+            searchId,
+            versionNo,
+            terms.travelerIds(),
+            terms.maxAmount(),
+            terms.waitMinutes(),
+            signature,
+            clock.instant()));
   }
 
   @Transactional(readOnly = true)

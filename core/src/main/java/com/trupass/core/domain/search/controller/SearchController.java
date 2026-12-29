@@ -50,11 +50,11 @@ public class SearchController {
               + "이미 진행 중인 검색이 있으면 SEARCH409_1, 하루 검색 횟수를 넘으면 SEARCH429_1. "
               + "askBack 을 true 로 보내면 목적지나 여행 날짜를 알 수 없을 때 실패로 끝내지 않고 NEEDS_INPUT 으로 멈춰 질문을 준다"
               + "(GET …/progress 의 questions). 보내지 않거나 autoPayment 를 함께 보내면 되묻지 않는다. "
-              + "autoPayment 를 보내면 검색이 끝난 뒤 1순위 조합을 메일로 알리고 3분 뒤 등록된 카드로 결제한다. 켤 수 없으면 검색도 "
-              + "시작하지 않는다: 여행자 칸이 틀리거나 동의하지 않았으면 COMMON400_1, 자동 결제를 열지 않았으면 AUTOPAY503_1, 이미 기다리는 "
-              + "자동 결제가 있으면 AUTOPAY409_1, 유효한 결제 권한이 없으면 MANDATE404_2, 권한의 승인 방식이 AUTO_AFTER_NOTICE 가 "
-              + "아니면 MANDATE409_2, 항공 · 숙소를 허용하지 않은 권한이면 MANDATE422_1, 카드를 쓸 수 없으면 PAYMENT404_2, 내 여행자가 "
-              + "아니면 TRAVELER404_1, 여권 정보가 없는 여행자가 있으면 CHECKOUT400_3, 결제사가 결제 취소를 못 하는 설정이면 CHECKOUT503_1.")
+              + "autoPayment 를 보내면 검색이 끝난 뒤 1순위 조합을 메일로 알리고, 고른 시간만큼 기다린 뒤 등록된 카드로 결제한다. 먼저 "
+              + "POST /auto-payments/signing-options 에 같은 문장과 조건을 보내 서명을 준비하고, 여기에는 signingRequestId 와 패스키로 "
+              + "서명한 credential 을 보낸다. 켤 수 없으면 검색도 시작하지 않는다: 서명이 없으면 COMMON400_1, 서명을 확인하지 못했거나 서명한 "
+              + "문장과 다르면 AUTOPAY400_1, 서명 요청이 만료됐거나 이미 썼으면 AUTOPAY410_1, 서명 원본을 보관하지 못하면 MANDATE500_1, 그 "
+              + "밖에는 서명 준비와 같다.")
   public ApiResponse<SearchResDTO.Started> start(
       @LoginUserId Long userId, @Valid @RequestBody SearchReqDTO.Start request) {
     return ApiResponse.onSuccess(commandService.start(userId, request));

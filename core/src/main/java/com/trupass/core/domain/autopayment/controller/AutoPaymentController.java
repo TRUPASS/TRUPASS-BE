@@ -38,7 +38,7 @@ public class AutoPaymentController {
       summary = "내 자동 결제(켤 수 있는지 · 기다리는 것)",
       description =
           "새 검색 화면의 자동 결제 스위치와, 내 여행 · 알림 화면의 기다리는 자동 결제에 쓴다. available 이 false 면 스위치를 숨긴다. blocked 는 "
-              + "지금 켜면 POST /searches 가 돌려줄 오류다(AUTOPAY503_1 · AUTOPAY409_1 · MANDATE404_2 · MANDATE409_2 · "
+              + "지금 켜면 POST /auto-payments/signing-options 가 돌려줄 오류다(AUTOPAY503_1 · AUTOPAY409_1 · MANDATE404_2 · MANDATE409_2 · "
               + "MANDATE422_1 · PAYMENT404_2 · CHECKOUT503_1). 여행자 문제는 여기서 보지 않는다. pending 은 기다리거나 결제하는 "
               + "중인 자동 결제이고 한 사람에 하나뿐이다.")
   public ApiResponse<AutoPaymentResDTO.MyAutoPayment> mine(@LoginUserId Long userId) {

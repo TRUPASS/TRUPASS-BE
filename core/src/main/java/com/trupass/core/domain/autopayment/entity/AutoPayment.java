@@ -40,7 +40,7 @@ public class AutoPayment {
       String cardLast4,
       Instant expiresAt) {}
 
-  /** 검색할 때 켠 자동 결제가 기다리는 시간. 결제 권한에 서명한 내용({@code AUTO_AFTER_NOTICE})이라 바꾸지 않는다. */
+  /** 고르지 않았을 때 기다리는 시간. */
   public static final int DEFAULT_WAIT_MINUTES = 3;
 
   @Id
@@ -135,7 +135,7 @@ public class AutoPayment {
   @Column(name = "price_watch_id")
   private @Nullable Long priceWatchId;
 
-  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 조건부 자동 결제의 목표가다. */
+  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 검색하면서 켤 때 고른 최대 금액이거나, 조건부 자동 결제의 목표가다. */
   @Column(name = "max_amount")
   private @Nullable Long maxAmount;
 
@@ -183,7 +183,14 @@ public class AutoPayment {
 
   /** 검색을 시작하며 켰다. 여행자 정보 제공에 동의한 시각은 지금이다. */
   public AutoPayment(
-      Long userId, Long searchId, int searchVersionNo, List<Long> travelerIds, Instant now) {
+      Long userId,
+      Long searchId,
+      int searchVersionNo,
+      List<Long> travelerIds,
+      long maxAmount,
+      int waitMinutes,
+      TermsSignature signature,
+      Instant now) {
     this.userId = userId;
     this.searchId = searchId;
     this.searchVersionNo = searchVersionNo;
@@ -191,6 +198,14 @@ public class AutoPayment {
     this.charge = AutoPaymentCharge.NONE;
     this.travelerIds = List.copyOf(travelerIds);
     this.personalInfoAgreedAt = now;
+    this.maxAmount = maxAmount;
+    this.waitMinutes = (short) waitMinutes;
+    this.signingRequestId = signature.signingRequestId();
+    this.signedPayload = signature.signedPayload();
+    this.assertion = signature.assertion();
+    this.passkeyId = signature.passkeyId();
+    this.auditLocation = signature.auditLocation();
+    this.auditSha256 = signature.auditSha256();
     this.createdAt = now;
     this.updatedAt = now;
   }
