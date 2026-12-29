@@ -150,7 +150,10 @@ class AutoPaymentPreparer implements DisposableBean {
     }
     // 결제하지 않더라도 확정 금액은 남겨, 얼마라서 넘었는지 보여 준다.
     if (payment.getMaxAmount() != null && draft.totalAmount() > payment.getMaxAmount()) {
-      return Optional.of(AutoPaymentReason.OVER_TARGET);
+      return Optional.of(
+          payment.getPriceWatchId() == null
+              ? AutoPaymentReason.OVER_PAYMENT_LIMIT
+              : AutoPaymentReason.OVER_TARGET);
     }
     if (searchQueryService
         .budget(userId, searchId, versionNo)

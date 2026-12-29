@@ -17,10 +17,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 검색 시작·수정 요청·취소. 검색 자체는 {@link SearchRunner}가 커밋 뒤에 돌린다. */
 @Service
@@ -37,6 +40,7 @@ public class SearchCommandService {
   private final CityCatalog cities;
   private final SearchCriteriaResolver resolver;
   private final ApplicationEventPublisher events;
+  private final TransactionTemplate transaction;
   private final Clock clock;
 
   public SearchCommandService(
@@ -48,6 +52,7 @@ public class SearchCommandService {
       CityCatalog cities,
       SearchCriteriaResolver resolver,
       ApplicationEventPublisher events,
+      TransactionTemplate transaction,
       Clock clock) {
     this.searchRepository = searchRepository;
     this.versionRepository = versionRepository;
@@ -57,6 +62,7 @@ public class SearchCommandService {
     this.cities = cities;
     this.resolver = resolver;
     this.events = events;
+    this.transaction = transaction;
     this.clock = clock;
   }
 
@@ -66,15 +72,38 @@ public class SearchCommandService {
    *
    * <p>자동 결제를 켠 검색은 {@code askBack}을 보내도 되묻지 않는다. 답을 기다리는 동안 결제가 멈춰 있지 않게 한다.
    *
-   * <p>자동 결제를 켜고 시작하는데 켤 수 없으면 검색도 시작하지 않는다({@link SearchAutoPayment}).
+   * <p>자동 결제를 켜고 시작하는데 서명을 확인하지 못했거나 켤 수 없으면 검색도 시작하지 않는다({@link SearchAutoPayment}). 서명 확인과 보관은 외부
+   * 호출이라 트랜잭션을 열기 전에 한다.
    */
-  @Transactional
   public SearchResDTO.Started start(Long userId, SearchReqDTO.Start request) {
+    // 서명은 한 번만 쓸 수 있다. 시작하지 못할 것이 뻔하면 쓰기 전에 거절한다.
+    requireNotSearching(userId);
+    SearchSentences sentences =
+        new SearchSentences(
+            request.flightSentence(), request.staySentence(), request.experienceSentence());
+    SearchAutoPayment.Approval approval =
+        request.autoPayment() == null
+            ? null
+            : autoPayment.approve(userId, sentences, request.autoPayment());
+    boolean askBack = Boolean.TRUE.equals(request.askBack()) && approval == null;
+    return Objects.requireNonNull(
+        transaction.execute(tx -> save(userId, sentences, askBack, approval)));
+  }
+
+  private void requireNotSearching(Long userId) {
     if (searching(userId)) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS);
     }
-    if (request.autoPayment() != null) {
-      autoPayment.requireAvailable(userId, request.autoPayment());
+  }
+
+  private SearchResDTO.Started save(
+      Long userId,
+      SearchSentences sentences,
+      boolean askBack,
+      SearchAutoPayment.@Nullable Approval approval) {
+    requireNotSearching(userId);
+    if (approval != null) {
+      approval.requireAvailable();
     }
     rateLimiter.acquire(userId);
 
@@ -88,19 +117,16 @@ public class SearchCommandService {
                   search.getId(),
                   userId,
                   FIRST_VERSION,
-                  request.flightSentence().strip(),
-                  request.staySentence().strip(),
-                  request.experienceSentence().strip(),
-                  Boolean.TRUE.equals(request.askBack()) && request.autoPayment() == null,
+                  sentences.flight(),
+                  sentences.stay(),
+                  sentences.experience(),
+                  askBack,
                   now));
     } catch (DataIntegrityViolationException e) {
       throw new GeneralException(SearchErrorCode.SEARCH_IN_PROGRESS, e);
     }
     Long autoPaymentId =
-        request.autoPayment() == null
-            ? null
-            : autoPayment.reserve(
-                userId, search.getId(), version.getVersionNo(), request.autoPayment());
+        approval == null ? null : approval.reserve(search.getId(), version.getVersionNo());
     events.publishEvent(new SearchStartedEvent(version.getId(), null));
     return new SearchResDTO.Started(
         search.getId(),

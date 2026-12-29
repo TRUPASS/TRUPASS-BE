@@ -31,7 +31,7 @@ class PriceWatchTest {
               new PriceWatchSchedule(12, 9, 0),
               3,
               false),
-          new PriceWatch.Signature("pws_1", "{}", "{}", 5L, "file#0", "00"),
+          new TermsSignature("pws_1", "{}", "{}", 5L, "file#0", "00"),
           NOW);
 
   @Test

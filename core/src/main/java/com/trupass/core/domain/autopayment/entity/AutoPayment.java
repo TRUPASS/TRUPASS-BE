@@ -40,7 +40,7 @@ public class AutoPayment {
       String cardLast4,
       Instant expiresAt) {}
 
-  /** 검색할 때 켠 자동 결제가 기다리는 시간. 결제 권한에 서명한 내용({@code AUTO_AFTER_NOTICE})이라 바꾸지 않는다. */
+  /** 고르지 않았을 때 기다리는 시간. */
   public static final int DEFAULT_WAIT_MINUTES = 3;
 
   @Id
@@ -135,13 +135,31 @@ public class AutoPayment {
   @Column(name = "price_watch_id")
   private @Nullable Long priceWatchId;
 
-  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 조건부 자동 결제의 목표가다. */
+  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 검색하면서 켤 때 결제 권한의 1회 한도이거나, 조건부 자동 결제의 목표가다. */
   @Column(name = "max_amount")
   private @Nullable Long maxAmount;
 
   /** 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분). */
   @Column(name = "wait_minutes", nullable = false)
   private short waitMinutes = DEFAULT_WAIT_MINUTES;
+
+  /** 켤 때 조건에 패스키로 서명한 기록. 조건부 자동 결제가 넘긴 것은 그쪽에 있어 비어 있다. */
+  @Column(name = "signing_request_id", length = 64)
+  private @Nullable String signingRequestId;
+
+  @Column(name = "signed_payload")
+  private @Nullable String signedPayload;
+
+  @Column private @Nullable String assertion;
+
+  @Column(name = "passkey_id")
+  private @Nullable Long passkeyId;
+
+  @Column(name = "audit_location", length = 512)
+  private @Nullable String auditLocation;
+
+  @Column(name = "audit_sha256", length = 64)
+  private @Nullable String auditSha256;
 
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
@@ -165,7 +183,14 @@ public class AutoPayment {
 
   /** 검색을 시작하며 켰다. 여행자 정보 제공에 동의한 시각은 지금이다. */
   public AutoPayment(
-      Long userId, Long searchId, int searchVersionNo, List<Long> travelerIds, Instant now) {
+      Long userId,
+      Long searchId,
+      int searchVersionNo,
+      List<Long> travelerIds,
+      long maxAmount,
+      int waitMinutes,
+      TermsSignature signature,
+      Instant now) {
     this.userId = userId;
     this.searchId = searchId;
     this.searchVersionNo = searchVersionNo;
@@ -173,6 +198,14 @@ public class AutoPayment {
     this.charge = AutoPaymentCharge.NONE;
     this.travelerIds = List.copyOf(travelerIds);
     this.personalInfoAgreedAt = now;
+    this.maxAmount = maxAmount;
+    this.waitMinutes = (short) waitMinutes;
+    this.signingRequestId = signature.signingRequestId();
+    this.signedPayload = signature.signedPayload();
+    this.assertion = signature.assertion();
+    this.passkeyId = signature.passkeyId();
+    this.auditLocation = signature.auditLocation();
+    this.auditSha256 = signature.auditSha256();
     this.createdAt = now;
     this.updatedAt = now;
   }
@@ -413,6 +446,18 @@ public class AutoPayment {
 
   public @Nullable Long getMaxAmount() {
     return maxAmount;
+  }
+
+  public @Nullable String getSigningRequestId() {
+    return signingRequestId;
+  }
+
+  public @Nullable String getSignedPayload() {
+    return signedPayload;
+  }
+
+  public @Nullable String getAssertion() {
+    return assertion;
   }
 
   public Instant getCreatedAt() {

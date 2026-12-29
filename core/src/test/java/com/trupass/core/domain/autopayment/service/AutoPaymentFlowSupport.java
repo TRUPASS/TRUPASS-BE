@@ -26,7 +26,12 @@ import com.trupass.core.support.AutoPaymentFixtures;
 import com.trupass.core.support.BookedTripTestSupport;
 import com.trupass.core.support.ClockOverride;
 import com.trupass.core.support.MutableClock;
+import com.trupass.core.support.PasskeyTestAuthenticator;
 import com.trupass.core.support.StepUpTestSupport;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +47,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -68,6 +75,21 @@ abstract class AutoPaymentFlowSupport {
     }
   }
 
+  private static final Path AUDIT_DIR = auditDir();
+
+  @DynamicPropertySource
+  static void auditDir(DynamicPropertyRegistry registry) {
+    registry.add("trupass.audit.local-dir", AUDIT_DIR::toString);
+  }
+
+  private static Path auditDir() {
+    try {
+      return Files.createTempDirectory("auto-payment-audit");
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   static final LocalDate VALID_PASSPORT = LocalDate.of(2032, 5, 31);
 
   @Autowired MockMvc mockMvc;
@@ -88,7 +110,15 @@ abstract class AutoPaymentFlowSupport {
   final List<MailClientReqDTO.Mail> mails = new CopyOnWriteArrayList<>();
 
   FakeMerchant merchant;
+
+  /** 로그인할 Google 계정. */
+  String sub;
+
   StepUpTestSupport.Session session;
+
+  /** 이 회원의 패스키. */
+  PasskeyTestAuthenticator device;
+
   long userId;
   long cardId;
 
@@ -97,17 +127,25 @@ abstract class AutoPaymentFlowSupport {
     clock.set(ClockOverride.T0);
     merchant = (FakeMerchant) merchantClient;
     merchant.reset();
-    session = stepUp.verifiedLogin("auto-payment-" + UUID.randomUUID());
+    sub = "auto-payment-" + UUID.randomUUID();
+    session = stepUp.verifiedLogin(sub);
     userId = session.userId();
-    cardId = fixtures.card(userId);
     passengers(2);
     mailWorks();
+    // 첫 패스키를 등록하면 있던 카드와 결제 권한이 폐기되므로 카드를 그 뒤에 등록한다.
+    device = new PasskeyTestAuthenticator();
+    stepUp.registerPasskey(session, device, null);
+    cardId = fixtures.card(userId);
   }
 
+  /** 패스키를 등록했다는 안내 메일은 세지 않는다. */
   void mailWorks() {
     willAnswer(
             call -> {
-              mails.add(call.getArgument(0));
+              MailClientReqDTO.Mail mail = call.getArgument(0);
+              if (mail.subject().contains("자동 결제")) {
+                mails.add(mail);
+              }
               return new MailClientResDTO.Accepted("m-" + mails.size(), true);
             })
         .given(mailClient)
@@ -136,20 +174,61 @@ abstract class AutoPaymentFlowSupport {
         .toList();
   }
 
+  /** 검색을 시작한다. 여행자를 주면 자동 결제를 켠다. */
   ResultActions start(List<Long> travelerIds) throws Exception {
-    return startRaw(
-        travelerIds == null
-            ? "null"
-            : "{\"travelerIds\":" + travelerIds + ",\"personalInfoAgreed\":true}");
+    return travelerIds == null ? startRaw("null") : start(travelerIds, "");
+  }
+
+  /** 서명을 준비하고, 이 회원의 패스키로 서명해 시작한다. 준비에서 거절하면 그 응답을 돌려준다. */
+  ResultActions start(List<Long> travelerIds, String options) throws Exception {
+    ResultActions prepared = prepareAuto(travelerIds, options);
+    if (prepared.andReturn().getResponse().getStatus() != 200) {
+      return prepared;
+    }
+    return startRaw(signed(body(prepared)));
+  }
+
+  /** {@code options}는 {@code ,"이름":값} 꼴로 더 고른 조건이다. */
+  ResultActions prepareAuto(List<Long> travelerIds, String options) throws Exception {
+    return mockMvc.perform(
+        post("/auto-payments/signing-options")
+            .header("Authorization", session.bearer())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                """
+                {"flightSentence":"도쿄 2박","staySentence":"","experienceSentence":"","travelerIds":%s,
+                 "personalInfoAgreed":true%s}
+                """
+                    .formatted(travelerIds, options)));
+  }
+
+  /** 서명 준비 응답에 이 회원의 패스키로 서명한 {@code autoPayment}. */
+  String signed(String prepared) throws Exception {
+    return signed(prepared, device.assertWith(prepared));
+  }
+
+  static String signed(String prepared, String credential) {
+    return "{\"signingRequestId\":\"%s\",\"credential\":%s}"
+        .formatted(JsonPath.<String>read(prepared, "$.result.signingRequestId"), credential);
+  }
+
+  static String body(ResultActions response) throws Exception {
+    return response.andReturn().getResponse().getContentAsString();
   }
 
   ResultActions startRaw(String autoPayment) throws Exception {
+    return startRaw(autoPayment, "도쿄 2박");
+  }
+
+  ResultActions startRaw(String autoPayment, String flightSentence) throws Exception {
     return mockMvc.perform(
         post("/searches")
             .header("Authorization", session.bearer())
             .contentType(MediaType.APPLICATION_JSON)
             .content(
-                "{\"flightSentence\":\"도쿄 2박\",\"staySentence\":\"\",\"experienceSentence\":\"\","
+                "{\"flightSentence\":\""
+                    + flightSentence
+                    + "\",\"staySentence\":\"\",\"experienceSentence\":\"\","
                     + "\"autoPayment\":"
                     + autoPayment
                     + "}"));

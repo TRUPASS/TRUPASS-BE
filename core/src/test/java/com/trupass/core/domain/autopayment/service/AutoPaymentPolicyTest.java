@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
+import com.trupass.core.domain.autopayment.entity.TermsSignature;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.document.service.AccountMailService;
 import com.trupass.core.global.config.TrupassProperties;
@@ -63,7 +64,16 @@ class AutoPaymentPolicyTest {
   @Test
   void 끄면_검색_중이거나_메일을_준비하던_자동_결제도_결제하지_않고_끝낸다() {
     AutoPaymentStore store = mock(AutoPaymentStore.class);
-    AutoPayment waiting = new AutoPayment(1L, 10L, 1, List.of(3L), NOW);
+    AutoPayment waiting =
+        new AutoPayment(
+            1L,
+            10L,
+            1,
+            List.of(3L),
+            1_000_000,
+            3,
+            new TermsSignature("aps_1", "{}", "{}", 5L, "file#0", "00"),
+            NOW);
     given(store.waiting()).willReturn(List.of(waiting));
     Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 

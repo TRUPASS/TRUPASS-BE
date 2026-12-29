@@ -1,6 +1,7 @@
 package com.trupass.core.domain.autopayment.service;
 
 import com.trupass.core.domain.autopayment.entity.AutoPayment;
+import com.trupass.core.domain.autopayment.entity.TermsSignature;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentCharge;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentReason;
 import com.trupass.core.domain.autopayment.entity.enums.AutoPaymentStatus;
@@ -14,8 +15,10 @@ import com.trupass.core.domain.checkout.service.CheckoutService;
 import com.trupass.core.domain.payment.exception.PaymentErrorCode;
 import com.trupass.core.domain.search.event.SearchChangedEvent;
 import com.trupass.core.domain.search.event.SearchFinishedEvent;
+import com.trupass.core.domain.search.service.SearchSentenceService;
 import com.trupass.core.domain.user.event.UserWithdrawnEvent;
 import com.trupass.core.global.apiPayload.exception.GeneralException;
+import com.trupass.core.global.common.Money;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -50,6 +53,7 @@ class AutoPaymentStore {
   private final AutoPaymentRepository repository;
   private final PriceWatchStore priceWatches;
   private final CheckoutService checkoutService;
+  private final SearchSentenceService searchSentenceService;
   private final ApplicationEventPublisher events;
   private final Clock clock;
 
@@ -57,20 +61,31 @@ class AutoPaymentStore {
       AutoPaymentRepository repository,
       PriceWatchStore priceWatches,
       CheckoutService checkoutService,
+      SearchSentenceService searchSentenceService,
       ApplicationEventPublisher events,
       Clock clock) {
     this.repository = repository;
     this.priceWatches = priceWatches;
     this.checkoutService = checkoutService;
+    this.searchSentenceService = searchSentenceService;
     this.events = events;
     this.clock = clock;
   }
 
   /** 검색을 시작하는 트랜잭션에 함께 적는다. 회원 행은 부르는 쪽이 이미 잠갔다. */
   @Transactional(propagation = Propagation.MANDATORY)
-  public AutoPayment reserve(Long userId, Long searchId, int versionNo, List<Long> travelerIds) {
+  public AutoPayment reserve(
+      Long userId, Long searchId, int versionNo, AutoPaymentTerms terms, TermsSignature signature) {
     return repository.save(
-        new AutoPayment(userId, searchId, versionNo, travelerIds, clock.instant()));
+        new AutoPayment(
+            userId,
+            searchId,
+            versionNo,
+            terms.travelerIds(),
+            terms.maxAmount(),
+            terms.waitMinutes(),
+            signature,
+            clock.instant()));
   }
 
   @Transactional(readOnly = true)
@@ -119,10 +134,41 @@ class AutoPaymentStore {
     return true;
   }
 
-  /** 조건부 자동 결제가 서명한 조건과 맞지 않아 결제하면 안 되는 까닭. {@link #startPaying}으로 줄을 잠근 트랜잭션에서 부른다. */
+  /** 사용자가 서명한 조건과 맞지 않아 결제하면 안 되는 까닭. {@link #startPaying}으로 줄을 잠근 트랜잭션에서 부른다. */
   @Transactional(propagation = Propagation.MANDATORY)
-  public Optional<AutoPaymentReason> refusedByWatch(Long autoPaymentId) {
-    return priceWatches.refusal(repository.findByIdForUpdate(autoPaymentId).orElseThrow());
+  public Optional<AutoPaymentReason> refusal(Long autoPaymentId) {
+    AutoPayment payment = repository.findByIdForUpdate(autoPaymentId).orElseThrow();
+    if (payment.getPriceWatchId() != null) {
+      return priceWatches.refusal(payment);
+    }
+    if (signedAsIs(payment) && within(payment, clock.instant())) {
+      return Optional.empty();
+    }
+    log.error("auto payment {} does not match the signed terms, not paying", autoPaymentId);
+    return Optional.of(AutoPaymentReason.TERMS_NOT_SIGNED);
+  }
+
+  private boolean signedAsIs(AutoPayment payment) {
+    return payment.getMaxAmount() != null
+        && AutoPaymentPayload.signedAsIs(
+            payment,
+            new AutoPaymentTerms(
+                searchSentenceService.sentences(
+                    payment.getUserId(), payment.getSearchId(), payment.getSearchVersionNo()),
+                payment.getTravelerIds(),
+                payment.getMaxAmount(),
+                Money.KRW,
+                payment.getWaitMinutes()));
+  }
+
+  /** 결제할 금액과 기다린 시간이 조건 안에 있는가. */
+  private static boolean within(AutoPayment payment, Instant now) {
+    return payment.getAmount() != null
+        && payment.getMaxAmount() != null
+        && payment.getAmount() <= payment.getMaxAmount()
+        && Money.KRW.equals(payment.getCurrency())
+        && payment.getNoticeSentAt() != null
+        && !now.isBefore(payment.getNoticeSentAt().plus(payment.getWait()));
   }
 
   /** 결제 직전 확인에서 막혀 끝낸다. 그사이 끝났거나 결제를 시작했으면 아무것도 하지 않는다. */

@@ -131,7 +131,7 @@ class AutoPaymentPayer {
     }
     // 줄을 잠근 뒤에 본다. 막히면 승인과 함께 되돌린다.
     store
-        .refusedByWatch(payment.getId())
+        .refusal(payment.getId())
         .ifPresent(reason -> {
           throw new NotPayableException(reason);
         });
