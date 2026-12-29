@@ -196,6 +196,27 @@ class PriceWatchRoundFlowTest extends PriceWatchFlowSupport {
   }
 
   @Test
+  void 자리를_기다리는_예약이_50건을_넘어도_뒤의_결제할_수_없는_예약을_확인한다() throws Exception {
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < SearchWatchService.MAX_RUNNING + 51; i++) {
+      setUp();
+      ids.add(registered());
+    }
+    long last = ids.getLast();
+    jdbc.update(
+        "UPDATE price_watches SET next_check_at = next_check_at + interval '1 second' WHERE id = ?",
+        last);
+    jdbc.update(
+        "UPDATE mandates SET status = 'REVOKED', revoked_at = now() WHERE user_id = ?", userId);
+    clock.advance(Duration.ofHours(12).plusSeconds(1));
+    runner.runDue();
+    assertThat(ids.stream().filter(id -> watchStatus(id).equals("SEARCHING")))
+        .hasSize(SearchWatchService.MAX_RUNNING);
+    assertThat(ids.stream().filter(id -> watchStatus(id).equals("WATCHING"))).hasSize(50);
+    assertThat(watchStatus(last)).isEqualTo("FAILED");
+  }
+
+  @Test
   void 실행기가_거절한_회차는_다음_회차까지_기다리지_않고_곧_다시_한다() throws Exception {
     long watchId = registered();
     startRound(watchId);

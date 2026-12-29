@@ -45,7 +45,6 @@ class PriceWatchStore {
       EnumSet.of(PriceWatchStatus.WATCHING, PriceWatchStatus.SEARCHING, PriceWatchStatus.BUYING);
 
   private static final int LIST_SIZE = 20;
-  private static final int BATCH = 50;
 
   private final PriceWatchRepository repository;
   private final AutoPaymentRepository autoPaymentRepository;
@@ -121,7 +120,7 @@ class PriceWatchStore {
   /** 정한 시각이 된 예약의 번호를 이른 것부터. {@code status}는 WATCHING(회차를 시작할 차례)이나 SEARCHING(포기할 차례)이다. */
   @Transactional(readOnly = true)
   public List<Long> due(PriceWatchStatus status) {
-    return repository.findDue(Set.of(status), clock.instant(), Limit.of(BATCH));
+    return repository.findDue(Set.of(status), clock.instant());
   }
 
   @Transactional(readOnly = true)

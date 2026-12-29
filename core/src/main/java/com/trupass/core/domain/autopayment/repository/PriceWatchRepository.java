@@ -33,14 +33,12 @@ public interface PriceWatchRepository extends JpaRepository<PriceWatch, Long> {
   Optional<PriceWatch> findByUserIdForUpdate(
       @Param("userId") Long userId, @Param("statuses") Collection<PriceWatchStatus> statuses);
 
-  /** 차례가 된 예약의 번호를 이른 것부터. 검색 자리를 기다리는 예약에 밀리지 않게 기한이 지난 것을 먼저 준다. */
+  /** 차례가 된 예약의 번호를 이른 것부터 모두. 개수를 자르면 검색 자리를 기다리는 예약에 막혀 뒤의 예약을 확인하지 못한다. */
   @Query(
       "select w.id from PriceWatch w where w.status in :statuses and w.nextCheckAt <= :now"
-          + " order by case when w.deadlineAt <= :now then 0 else 1 end, w.nextCheckAt")
+          + " order by w.nextCheckAt, w.id")
   List<Long> findDue(
-      @Param("statuses") Collection<PriceWatchStatus> statuses,
-      @Param("now") Instant now,
-      Limit limit);
+      @Param("statuses") Collection<PriceWatchStatus> statuses, @Param("now") Instant now);
 
   /** 탈퇴한 회원의 여행자 번호를 지운다. */
   @Modifying(flushAutomatically = true)
