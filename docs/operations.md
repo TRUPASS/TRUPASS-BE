@@ -102,7 +102,12 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 
 #### 조건부 자동 결제(V48) 이전 이미지로 되돌릴 때
 
-이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`, `NIGHT_NOT_AGREED`, `TERMS_NOT_SIGNED`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. `SELECT count(*) FROM auto_payments WHERE status = 'PAYING' AND price_watch_id IS NOT NULL;`이 0인지 본 뒤 core를 멈추고(0이 아니면 결제가 끝날 때까지 기다린다) 아래를 실행한 다음 이전 이미지를 띄운다.
+이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`, `NIGHT_NOT_AGREED`, `TERMS_NOT_SIGNED`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. 아래 순서대로 한다.
+
+1. **새 결제를 막는다.** `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든다(위 "AI 자동 결제를 끌 때"). 이미 승인한 결제는 끝까지 간다.
+2. `SELECT count(*) FROM auto_payments WHERE status = 'PAYING' AND price_watch_id IS NOT NULL;`이 0이 될 때까지 기다린다.
+3. core를 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 2번을 다시 확인한다. **0이 아니면 아래를 실행하지 않는다.** 지금 이미지를 다시 띄워 결제가 끝나기를 기다린 뒤 2번부터 다시 한다.
+4. 아래를 실행한 다음 이전 이미지를 띄운다.
 
 ```sql
 BEGIN;
