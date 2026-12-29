@@ -264,7 +264,7 @@ public class CheckoutDraftService {
   }
 
   /** 여권이 그날 전에 만료되는지(만료일 당일까지 유효하다). 국내 여행은 여권을 쓰지 않아 보지 않는다. */
-  private static boolean passportExpiresBefore(
+  public static boolean passportExpiresBefore(
       @Nullable LocalDate expiresOn, LocalDate day, boolean domestic) {
     return !domestic && expiresOn != null && expiresOn.isBefore(day);
   }

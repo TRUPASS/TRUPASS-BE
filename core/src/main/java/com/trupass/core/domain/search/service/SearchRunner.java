@@ -26,12 +26,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -57,6 +61,12 @@ public class SearchRunner implements DisposableBean {
   private static final Logger log = LoggerFactory.getLogger(SearchRunner.class);
 
   static final int MAX_CONCURRENT_SEARCHES = 20;
+
+  /**
+   * 조건부 자동 결제 검색의 자리. 끝났다고 적은 뒤 스레드가 끝나기 전일 수 있어 {@link SearchWatchService#MAX_RUNNING}보다 넉넉히 둔다.
+   */
+  static final int MAX_CONCURRENT_WATCHES = 2 * SearchWatchService.MAX_RUNNING;
+
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
   private static final int MAX_REVISIONS = 4;
   private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("M월 d일");
@@ -74,6 +84,10 @@ public class SearchRunner implements DisposableBean {
   private final UserService userService;
   private final Clock clock;
   private final SimpleAsyncTaskExecutor executor;
+  private final SimpleAsyncTaskExecutor watchExecutor;
+
+  /** 끝났지만 실패했다고 적지 못한 검색. 버전 번호 → 까닭. */
+  private final Map<Long, Failure> unsavedFailures = new ConcurrentHashMap<>();
 
   public SearchRunner(
       SearchVersionRepository versionRepository,
@@ -100,12 +114,19 @@ public class SearchRunner implements DisposableBean {
     this.autoPayment = autoPayment;
     this.userService = userService;
     this.clock = clock;
-    this.executor = new SimpleAsyncTaskExecutor("search-");
-    this.executor.setVirtualThreads(true);
-    this.executor.setConcurrencyLimit(MAX_CONCURRENT_SEARCHES);
+    this.executor = executor("search-", MAX_CONCURRENT_SEARCHES);
+    // 뒤에서 다시 하는 검색이 사용자 검색의 자리를 쓰지 않게 나눈다.
+    this.watchExecutor = executor("search-watch-", MAX_CONCURRENT_WATCHES);
+  }
+
+  private static SimpleAsyncTaskExecutor executor(String name, int limit) {
+    SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor(name);
+    executor.setVirtualThreads(true);
+    executor.setConcurrencyLimit(limit);
     // 한도가 차면 기다리지 않고 거절한다. 기다리면 요청 스레드와 DB 연결을 붙잡는다.
-    this.executor.setRejectTasksWhenLimitReached(true);
-    this.executor.setTaskTerminationTimeout(30_000);
+    executor.setRejectTasksWhenLimitReached(true);
+    executor.setTaskTerminationTimeout(30_000);
+    return executor;
   }
 
   /** 검색 행이 커밋된 뒤에만 돌린다. 커밋 전에 돌면 다른 트랜잭션에서 행이 안 보인다. */
@@ -113,7 +134,7 @@ public class SearchRunner implements DisposableBean {
   public void onStarted(SearchStartedEvent event) {
     Long versionId = event.versionId();
     try {
-      executor.execute(() -> run(versionId));
+      (event.watch() ? watchExecutor : executor).execute(() -> run(versionId, event.freshSince()));
     } catch (TaskRejectedException e) {
       SearchErrorCode reason =
           executor.isActive() ? SearchErrorCode.SEARCH_BUSY : SearchErrorCode.SEARCH_INTERRUPTED;
@@ -122,14 +143,14 @@ public class SearchRunner implements DisposableBean {
     }
   }
 
-  void run(Long versionId) {
+  void run(Long versionId, @Nullable Instant freshSince) {
     long started = System.nanoTime();
     try {
       SearchVersion version = versionRepository.findById(versionId).orElse(null);
       if (version == null || !version.isInProgress()) {
         return;
       }
-      execute(version);
+      execute(version, freshSince);
       log.info("search {} finished in {}ms", versionId, millisSince(started));
     } catch (SearchCanceled e) {
       log.info("search {} canceled by user after {}ms", versionId, millisSince(started));
@@ -149,16 +170,20 @@ public class SearchRunner implements DisposableBean {
     }
   }
 
-  private void execute(SearchVersion version) {
+  private void execute(SearchVersion version, @Nullable Instant freshSince) {
     Long versionId = version.getId();
     Map<String, Long> timings = new LinkedHashMap<>();
 
     // 1. 문장 해석. 출발지는 문장에서만 찾는다(없으면 resolver가 서울로 채우고 안내를 남긴다).
     // 수정 요청으로 만든 버전이면 지금까지 반영된 수정 요청을 항공 문장 뒤에 붙인다.
+    // 조건부 자동 결제가 다시 하는 검색이면 처음 정한 조건을 그대로 쓴다. 다시 해석하면 "다음 주" 같은 말의 날짜가 바뀐다.
     // 되묻기에 답한 검색이면 답을 합쳐 저장해 둔 조건을 쓰고 AI를 부르지 않는다.
     LocalDate today = LocalDate.now(clock.withZone(SEOUL));
     AgentClientResDTO.Requirements requirements;
-    if (version.getAnswerText() != null) {
+    if (version.isWatch()) {
+      activities.record(versionId, "정해 둔 조건으로 가격을 다시 확인하는 중입니다.");
+      requirements = PendingInputJson.requirements(version.getFixedCriteria());
+    } else if (version.getAnswerText() != null) {
       activities.record(versionId, "답해 주신 조건으로 검색을 이어 갑니다.");
       requirements = PendingInputJson.requirements(version.getPendingRequirements());
     } else {
@@ -188,6 +213,7 @@ public class SearchRunner implements DisposableBean {
         resultSearcher.search(
             criteria,
             StayTaste.of(criteria, preference == null ? null : preference.interests()),
+            freshSince,
             timings,
             flightCount -> {
               proceed(writer.flightsDone(versionId, flightCount));
@@ -209,7 +235,11 @@ public class SearchRunner implements DisposableBean {
         startAlternatives(version, criteria, ranked);
 
     // 3. AI 조합 추천 → 합계 계산(core). AI에게는 1순위 항공과 일정이 같은 후보만 넘겨 어떤 조합을 골라도 날짜가 맞게 한다.
-    AiPicks picks = aiPicks(version, criteria, ranked.forAgent(), preference);
+    // 다시 하는 검색은 가격만 보므로 AI를 부르지 않는다.
+    AiPicks picks =
+        version.isWatch()
+            ? AiPicks.NO_TASTE
+            : aiPicks(version, criteria, ranked.forAgent(), preference);
 
     // 4. 저장하고 끝낸다.
     List<BudgetAlternative> alternatives = searchingAlternatives.join();
@@ -242,11 +272,15 @@ public class SearchRunner implements DisposableBean {
             MONTH_DAY.format(criteria.returnDate()));
   }
 
-  /** 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지 진행한다. */
+  /**
+   * 자동 결제를 켠 검색은 기본 조합을 바로 결제하러 가고 조건부 자동 결제는 조건을 바꾸지 않으므로 대안을 찾지 않는다. 대안은 덤이라 확인하지 못해도 검색은 끝까지
+   * 진행한다.
+   */
   private CompletableFuture<List<BudgetAlternative>> startAlternatives(
       SearchVersion version, SearchCriteria criteria, RankedResults ranked) {
     try {
-      if (!autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
+      if (!version.isWatch()
+          && !autoPayment.reserved(version.getSearchId(), version.getVersionNo())) {
         return alternativeFinder.start(
             criteria,
             ranked,
@@ -428,10 +462,23 @@ public class SearchRunner implements DisposableBean {
   private void failQuietly(Long versionId, String code, String reason) {
     try {
       writer.fail(versionId, code, reason);
+      unsavedFailures.remove(versionId);
     } catch (RuntimeException e) {
-      log.error("search {} could not be marked FAILED", versionId, e);
+      log.error("search {} could not be marked FAILED, will retry", versionId, e);
+      unsavedFailures.put(versionId, new Failure(code, reason));
     }
   }
+
+  /**
+   * 실행은 끝났는데 DB 장애로 실패를 적지 못한 검색을 다시 적는다. 그대로 두면 진행 중으로 남아 자리를 차지한다. 이 서버가 끝낸 검색만 담겨 있어 아직 도는 검색은
+   * 건드리지 않는다. 적기 전에 서버가 꺼지면 다시 뜰 때 {@link StaleSearchCleaner}가 정리한다.
+   */
+  @Scheduled(initialDelay = 1, fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
+  void retryUnsavedFailures() {
+    unsavedFailures.forEach((id, failure) -> failQuietly(id, failure.code(), failure.reason()));
+  }
+
+  private record Failure(String code, String reason) {}
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value;
@@ -444,6 +491,7 @@ public class SearchRunner implements DisposableBean {
   @Override
   public void destroy() {
     executor.close();
+    watchExecutor.close();
   }
 
   /** 사용자가 취소해서 멈춘다. 실패가 아니다. */

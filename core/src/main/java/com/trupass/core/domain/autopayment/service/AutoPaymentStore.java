@@ -48,16 +48,19 @@ class AutoPaymentStore {
   private static final int BATCH = 50;
 
   private final AutoPaymentRepository repository;
+  private final PriceWatchStore priceWatches;
   private final CheckoutService checkoutService;
   private final ApplicationEventPublisher events;
   private final Clock clock;
 
   AutoPaymentStore(
       AutoPaymentRepository repository,
+      PriceWatchStore priceWatches,
       CheckoutService checkoutService,
       ApplicationEventPublisher events,
       Clock clock) {
     this.repository = repository;
+    this.priceWatches = priceWatches;
     this.checkoutService = checkoutService;
     this.events = events;
     this.clock = clock;
@@ -116,6 +119,12 @@ class AutoPaymentStore {
     return true;
   }
 
+  /** 조건부 자동 결제가 서명한 조건과 맞지 않아 결제하면 안 되는 까닭. {@link #startPaying}으로 줄을 잠근 트랜잭션에서 부른다. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Optional<AutoPaymentReason> refusedByWatch(Long autoPaymentId) {
+    return priceWatches.refusal(repository.findByIdForUpdate(autoPaymentId).orElseThrow());
+  }
+
   /** 결제 직전 확인에서 막혀 끝낸다. 그사이 끝났거나 결제를 시작했으면 아무것도 하지 않는다. */
   @Transactional
   public void notPaid(Long autoPaymentId, AutoPaymentReason reason) {
@@ -123,8 +132,13 @@ class AutoPaymentStore {
     if (payment.getStatus() != AutoPaymentStatus.SCHEDULED) {
       return;
     }
-    payment.notPaid(reason, clock.instant());
-    announceNotPaid(payment);
+    if (nextRound(payment, reason)) {
+      skip(payment, reason, clock.instant());
+    } else {
+      payment.notPaid(reason, clock.instant());
+      priceWatches.settle(payment);
+      announceNotPaid(payment);
+    }
     log.info("auto payment {} not paid: {}", autoPaymentId, reason);
   }
 
@@ -156,6 +170,7 @@ class AutoPaymentStore {
         return;
       }
     }
+    priceWatches.settle(payment);
     log.info(
         "auto payment {} finished: {} {}",
         payment.getId(),
@@ -176,8 +191,18 @@ class AutoPaymentStore {
   }
 
   private void skip(AutoPayment payment, AutoPaymentReason reason, Instant now) {
-    payment.skip(reason, now);
-    announceNotPaid(payment);
+    if (nextRound(payment, reason)) {
+      payment.skipRound(reason, now);
+    } else {
+      payment.skip(reason, now);
+      announceNotPaid(payment);
+    }
+    priceWatches.settle(payment);
+  }
+
+  /** 조건부 자동 결제가 넘겼고 이번 회차에만 맞지 않았다. */
+  private static boolean nextRound(AutoPayment payment, AutoPaymentReason reason) {
+    return payment.getPriceWatchId() != null && PriceWatchPolicy.waitsForNextRound(reason);
   }
 
   private void announceNotPaid(AutoPayment payment) {
@@ -235,7 +260,13 @@ class AutoPaymentStore {
     return Optional.of(Objects.requireNonNull(payment.getNoticeDeadlineAt()));
   }
 
-  /** 안내 메일을 보냈다. 지금부터 3분을 센다. 보내는 데 오래 걸려 기한을 넘겼거나 견적이 모자라면 결제하지 않는다. 그사이 끝났으면 아무것도 하지 않는다. */
+  /** 이때 결제하면 사용자가 동의하지 않은 밤에 결제하게 되는가. */
+  @Transactional(readOnly = true)
+  public boolean nightBlocked(AutoPayment payment, Instant payAt) {
+    return priceWatches.nightBlocked(payment, payAt);
+  }
+
+  /** 안내 메일을 보냈다. 지금부터 결제할 때까지 센다. 보내는 데 오래 걸려 기한을 넘겼거나 견적이 모자라면 결제하지 않는다. 그사이 끝났으면 아무것도 하지 않는다. */
   @Transactional
   public void noticeSent(Long autoPaymentId) {
     AutoPayment payment = repository.findByIdForUpdate(autoPaymentId).orElseThrow();
@@ -243,7 +274,7 @@ class AutoPaymentStore {
       return;
     }
     Instant now = clock.instant();
-    Instant scheduledAt = now.plus(AutoPaymentPolicy.WAIT);
+    Instant scheduledAt = now.plus(payment.getWait());
     if (now.isAfter(payment.getNoticeDeadlineAt())) {
       skip(payment, AutoPaymentReason.NOTICE_NOT_SENT, now);
     } else if (!scheduledAt.isBefore(payment.getQuoteExpiresAt())) {
@@ -318,10 +349,13 @@ class AutoPaymentStore {
         .findByUserIdForUpdate(event.userId(), WAITING)
         .ifPresent(payment -> stop(payment, AutoPaymentReason.WITHDRAWN));
     repository.clearPersonal(event.userId());
+    // 자동 결제를 먼저 잠근다(PriceWatchStore와 같은 순서).
+    priceWatches.withdraw(event.userId());
   }
 
   private void stop(AutoPayment payment, AutoPaymentReason reason) {
     payment.cancel(reason, clock.instant());
+    priceWatches.settle(payment);
     log.info("auto payment {} cancelled: {}", payment.getId(), reason);
   }
 

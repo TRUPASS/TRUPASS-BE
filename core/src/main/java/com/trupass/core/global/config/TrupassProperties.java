@@ -313,6 +313,7 @@ public record TrupassProperties(
   /**
    * SerpApi Google Hotels 검색(유료). 무료 플랜은 월 250회·시간당 50회다.
    *
+   * @param cacheTtl 같은 검색에 저장한 응답을 다시 쓰는 시간. 조건부 자동 결제가 12시간마다 다시 검색할 때 앞 회차의 가격을 보지 않게 그보다 짧다.
    * @param monthlyLimit 한 달(한국 시간)에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
    * @param dailyLimit 하루에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
    * @param hourlyLimit 한 시간에 부를 수 있는 횟수. 0 이하면 부르지 않는다.
@@ -322,7 +323,7 @@ public record TrupassProperties(
       @DefaultValue("https://serpapi.com") String baseUrl,
       @DefaultValue("") String apiKey,
       @DefaultValue("10s") Duration timeout,
-      @DefaultValue("12h") Duration cacheTtl,
+      @DefaultValue("11h") Duration cacheTtl,
       @DefaultValue("200") int monthlyLimit,
       @DefaultValue("30") int dailyLimit,
       @DefaultValue("15") int hourlyLimit) {}

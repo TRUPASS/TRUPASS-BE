@@ -37,7 +37,10 @@ public final class PaidFlightSearchClient implements FlightSearchClient {
   @Override
   public List<SearchClientResDTO.FlightOffer> search(SearchClientReqDTO.Flight request) {
     return gate.search(
-        canonical(request), request.requestedDates(), () -> delegate.search(request));
+        canonical(request),
+        request.requestedDates(),
+        request.freshSince(),
+        () -> delegate.search(request));
   }
 
   @Override

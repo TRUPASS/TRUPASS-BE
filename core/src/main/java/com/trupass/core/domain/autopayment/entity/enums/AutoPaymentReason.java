@@ -14,6 +14,8 @@ public enum AutoPaymentReason {
   PASSPORT_EXPIRES,
   /** 확정 금액이 적은 예산을 넘는다. */
   OVER_BUDGET,
+  /** 확정 금액이 조건부 자동 결제의 목표가를 넘는다. */
+  OVER_TARGET,
   /** 결제 권한의 1회 한도를 넘는다. */
   OVER_PAYMENT_LIMIT,
   /** 결제 권한의 월 한도를 넘는다. */
@@ -26,8 +28,12 @@ public enum AutoPaymentReason {
   DATE_CONFLICT,
   /** 판매자 견적을 받지 못했다. */
   QUOTE_FAILED,
-  /** 견적이 3분을 다 세기 전에 만료된다. */
+  /** 견적이 결제할 시각까지 남지 않고 만료된다. */
   QUOTE_TOO_SHORT,
+  /** 밤(23시~8시)에 결제하게 되는데 사용자가 동의하지 않았다. */
+  NIGHT_NOT_AGREED,
+  /** 저장된 조건이 사용자가 서명한 조건과 다르거나 서명한 기록이 없다. */
+  TERMS_NOT_SIGNED,
   /** 기한 안에 안내 메일을 보내지 못했다. */
   NOTICE_NOT_SENT,
   /** 서버에서 자동 결제를 껐다. */

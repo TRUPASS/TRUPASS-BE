@@ -409,7 +409,7 @@ class ClientConfigTest {
     assertThat(policy.getValue())
         .isEqualTo(
             new SearchProviderCallRepository.Policy(
-                "serpapi", Duration.ofHours(12), Integer.MAX_VALUE, 200, 30, 15));
+                "serpapi", Duration.ofHours(11), Integer.MAX_VALUE, 200, 30, 15));
   }
 
   @Test

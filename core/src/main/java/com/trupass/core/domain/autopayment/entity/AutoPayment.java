@@ -12,6 +12,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -38,6 +39,9 @@ public class AutoPayment {
       String cardCompany,
       String cardLast4,
       Instant expiresAt) {}
+
+  /** 검색할 때 켠 자동 결제가 기다리는 시간. 결제 권한에 서명한 내용({@code AUTO_AFTER_NOTICE})이라 바꾸지 않는다. */
+  public static final int DEFAULT_WAIT_MINUTES = 3;
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -108,7 +112,7 @@ public class AutoPayment {
   @Column(name = "notice_sent_at")
   private @Nullable Instant noticeSentAt;
 
-  /** 결제 예정 시각(안내 메일을 보낸 시각 + 3분). */
+  /** 결제 예정 시각(안내 메일을 보낸 시각 + 기다리는 시간). */
   @Column(name = "scheduled_at")
   private @Nullable Instant scheduledAt;
 
@@ -127,6 +131,18 @@ public class AutoPayment {
   @Column(name = "result_mail_error", length = 32)
   private @Nullable String resultMailError;
 
+  /** 이 자동 결제를 넘긴 조건부 자동 결제. 검색할 때 켠 것이면 null이다. */
+  @Column(name = "price_watch_id")
+  private @Nullable Long priceWatchId;
+
+  /** 확정 금액이 이보다 비싸면 결제하지 않는다. 조건부 자동 결제의 목표가다. */
+  @Column(name = "max_amount")
+  private @Nullable Long maxAmount;
+
+  /** 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간(분). */
+  @Column(name = "wait_minutes", nullable = false)
+  private short waitMinutes = DEFAULT_WAIT_MINUTES;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -137,6 +153,15 @@ public class AutoPayment {
   private @Nullable Instant finishedAt;
 
   protected AutoPayment() {}
+
+  public int getWaitMinutes() {
+    return waitMinutes;
+  }
+
+  /** 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간. */
+  public Duration getWait() {
+    return Duration.ofMinutes(waitMinutes);
+  }
 
   /** 검색을 시작하며 켰다. 여행자 정보 제공에 동의한 시각은 지금이다. */
   public AutoPayment(
@@ -228,6 +253,11 @@ public class AutoPayment {
   public void skip(AutoPaymentReason reason, Instant now) {
     close(AutoPaymentStatus.SKIPPED, reason, now);
     queueResultMail(now);
+  }
+
+  /** 이번 회차에는 결제하지 않고 다음 회차를 기다린다. 끝난 것이 아니라 메일로 알리지 않는다. */
+  public void skipRound(AutoPaymentReason reason, Instant now) {
+    close(AutoPaymentStatus.SKIPPED, reason, now);
   }
 
   private void queueResultMail(Instant now) {
@@ -375,6 +405,14 @@ public class AutoPayment {
 
   public @Nullable String getResultMailError() {
     return resultMailError;
+  }
+
+  public @Nullable Long getPriceWatchId() {
+    return priceWatchId;
+  }
+
+  public @Nullable Long getMaxAmount() {
+    return maxAmount;
   }
 
   public Instant getCreatedAt() {

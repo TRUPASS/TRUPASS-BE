@@ -129,5 +129,11 @@ class AutoPaymentPayer {
       // 그사이 사용자가 멈췄다. 승인을 되돌린다. 이미 끝났으므로 이 까닭은 남지 않는다.
       throw new NotPayableException(AutoPaymentReason.PAYMENT_FAILED);
     }
+    // 줄을 잠근 뒤에 본다. 막히면 승인과 함께 되돌린다.
+    store
+        .refusedByWatch(payment.getId())
+        .ifPresent(reason -> {
+          throw new NotPayableException(reason);
+        });
   }
 }

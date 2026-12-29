@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * AI 자동 결제 메일. 확정된 예약이 없을 때 보내므로 여행 메일 대기열({@link DocumentMailSender})을 쓰지 않고 바로 보낸다. 부르는 쪽이 발송
- * 서비스가 받았는지 알아야 3분을 셀 수 있다. DB 트랜잭션 안에서 부르지 않는다.
+ * 서비스가 받았는지 알아야 결제할 때까지 셀 수 있다. DB 트랜잭션 안에서 부르지 않는다.
  *
  * <p>여행자 이름과 여권 정보는 적지 않는다.
  */
@@ -28,6 +28,7 @@ public class AutoPaymentMailService {
    * @param amount 결제할 금액(판매자 견적)
    * @param searchedAmount 견적이 검색에서 본 금액과 다르면 그 금액, 같으면 null
    * @param cancelToken 멈추기 링크에 넣을 토큰. 메일에만 적고 로그 · DB에 남기지 않는다
+   * @param waitMinutes 메일을 보낸 뒤 결제하기까지 기다리는 시간(분)
    */
   public record Notice(
       Long searchId,
@@ -38,7 +39,8 @@ public class AutoPaymentMailService {
       String currency,
       String cardCompany,
       String cardLast4,
-      String cancelToken) {
+      String cancelToken,
+      int waitMinutes) {
 
     /** 토큰이 로그에 남지 않게 한다. */
     @Override
@@ -117,6 +119,7 @@ public class AutoPaymentMailService {
   }
 
   MailText write(Notice notice) {
+    int minutes = notice.waitMinutes();
     SelectedTrip trip = notice.trip();
     SearchResDTO.CombinationFlight flight = trip.combination().flight();
     SearchResDTO.CombinationStay stay = trip.combination().stay();
@@ -124,9 +127,9 @@ public class AutoPaymentMailService {
         new MailSheet(
             Tone.INFO,
             "AI 자동 결제",
-            title(trip) + " 조합을 3분 뒤 자동 결제합니다",
-            "이 메일을 보내고 3분 뒤 자동으로 결제합니다. 원하지 않으면 그 전에 멈춰 주세요.");
-    // 3분 안에 정해야 하므로 금액과 멈추기를 일정보다 먼저 적는다.
+            title(trip) + " 조합을 " + minutes + "분 뒤 자동 결제합니다",
+            "이 메일을 보내고 " + minutes + "분 뒤 자동으로 결제합니다. 원하지 않으면 그 전에 멈춰 주세요.");
+    // 몇 분 안에 정해야 하므로 금액과 멈추기를 일정보다 먼저 적는다.
     sheet.total("결제 금액", TripDocumentWriter.money(notice.amount(), notice.currency()));
     if (notice.searchedAmount() != null) {
       sheet.note(

@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.type.TypeReference;
@@ -77,8 +78,12 @@ public final class PaidCallGate<R> {
    * 저장한 응답이 있으면 그것을, 없고 요청한 날짜면 한도를 잡고 공급사를 불러 준다. 저장소가 실패하거나 한도가 찼으면 부르지 않고 빈 목록이다. 공급사가 실패하면 그
    * 예외를 그대로 던지고 아무것도 저장하지 않는다.
    */
-  List<R> search(String canonical, boolean requestedDates, Supplier<List<R>> call) {
-    return fetch(canonical, requestedDates, call).items();
+  List<R> search(
+      String canonical,
+      boolean requestedDates,
+      @Nullable Instant freshSince,
+      Supplier<List<R>> call) {
+    return fetch(canonical, requestedDates, freshSince, call).items();
   }
 
   /**
@@ -97,11 +102,20 @@ public final class PaidCallGate<R> {
 
   /** {@link #search}와 같지만 부르지 못해 빈 목록인지를 함께 준다(위치 검색이 일시 실패와 못 찾음을 나눈다). */
   public Result<R> fetch(String canonical, boolean requestedDates, Supplier<List<R>> call) {
+    return fetch(canonical, requestedDates, null, call);
+  }
+
+  /** {@code freshSince}보다 먼저 저장한 응답은 없는 것으로 본다. */
+  private Result<R> fetch(
+      String canonical,
+      boolean requestedDates,
+      @Nullable Instant freshSince,
+      Supplier<List<R>> call) {
     String name = policy.provider();
     String key = requestKey(canonical);
     String shortKey = key.substring(0, 12);
 
-    Lookup<R> first = lookup(name, key, shortKey);
+    Lookup<R> first = lookup(name, key, shortKey, freshSince);
     if (first.failed()) {
       return Result.notCalled();
     }
@@ -113,8 +127,10 @@ public final class PaidCallGate<R> {
       return Result.notCalled();
     }
 
+    // 새 가격이 필요한 조회가 옛 응답을 돌려줄 조회에 얹히지 않게 기준까지 같은 것만 묶는다.
+    String flight = key + "|" + freshSince;
     CompletableFuture<Result<R>> mine = new CompletableFuture<>();
-    CompletableFuture<Result<R>> existing = inFlight.putIfAbsent(key, mine);
+    CompletableFuture<Result<R>> existing = inFlight.putIfAbsent(flight, mine);
     if (existing != null) {
       try {
         return existing.join();
@@ -128,7 +144,7 @@ public final class PaidCallGate<R> {
 
     try {
       // 앞선 호출이 방금 저장했을 수 있어 한 번 더 본다.
-      Lookup<R> again = lookup(name, key, shortKey);
+      Lookup<R> again = lookup(name, key, shortKey, freshSince);
       if (again.failed()) {
         return finish(mine, Result.notCalled());
       }
@@ -181,7 +197,7 @@ public final class PaidCallGate<R> {
       mine.completeExceptionally(e);
       throw e;
     } finally {
-      inFlight.remove(key, mine);
+      inFlight.remove(flight, mine);
     }
   }
 
@@ -193,7 +209,7 @@ public final class PaidCallGate<R> {
   /** 캐시 조회 결과. 저장소가 실패했으면 failed, 쓸 만한 응답이 있으면 hit(조회 시각을 붙인 목록)이다. */
   private record Lookup<T>(boolean failed, List<T> hit) {}
 
-  private Lookup<R> lookup(String name, String key, String shortKey) {
+  private Lookup<R> lookup(String name, String key, String shortKey, @Nullable Instant freshSince) {
     Optional<SearchProviderCallRepository.CachedResponse> cached;
     try {
       cached = repository.find(policy, key);
@@ -201,7 +217,7 @@ public final class PaidCallGate<R> {
       log.warn("{} paid call skipped: call store failed ({})", name, e.getClass().getSimpleName());
       return new Lookup<>(true, null);
     }
-    if (cached.isEmpty()) {
+    if (cached.isEmpty() || (freshSince != null && cached.get().fetchedAt().isBefore(freshSince))) {
       return new Lookup<>(false, null);
     }
     List<R> items;

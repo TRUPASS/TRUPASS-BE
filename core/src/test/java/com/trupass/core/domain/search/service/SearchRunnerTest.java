@@ -1,13 +1,81 @@
 package com.trupass.core.domain.search.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
+import com.trupass.core.domain.search.exception.SearchErrorCode;
+import com.trupass.core.domain.search.repository.SearchVersionRepository;
 import com.trupass.core.domain.user.dto.UserResDTO;
 import com.trupass.core.domain.user.entity.enums.TravelInterest;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class SearchRunnerTest {
+
+  @Test
+  void 다시_하는_검색의_자리가_차면_거절하고_사용자_검색은_그대로_돈다() throws Exception {
+    SearchVersionRepository versions = mock(SearchVersionRepository.class);
+    SearchStepWriter writer = mock(SearchStepWriter.class);
+    CountDownLatch gate = new CountDownLatch(1);
+    given(versions.findById(anyLong()))
+        .willAnswer(call -> {
+          gate.await(10, TimeUnit.SECONDS);
+          return Optional.empty();
+        });
+    SearchRunner runner =
+        new SearchRunner(
+            versions, writer, null, null, null, null, null, null, null, null, null, null);
+    try {
+      for (long id = 1; id <= SearchRunner.MAX_CONCURRENT_WATCHES; id++) {
+        runner.onStarted(new SearchStartedEvent(id, Instant.EPOCH));
+      }
+      runner.onStarted(new SearchStartedEvent(100L, Instant.EPOCH));
+      runner.onStarted(new SearchStartedEvent(200L, null));
+
+      verify(writer).fail(eq(100L), eq(SearchErrorCode.SEARCH_BUSY.getCode()), anyString());
+      verify(versions, timeout(5_000)).findById(200L);
+      verifyNoMoreInteractions(writer);
+    } finally {
+      gate.countDown();
+      runner.destroy();
+    }
+  }
+
+  @Test
+  void 실패를_적지_못한_검색은_적을_때까지_다시_적는다() {
+    SearchVersionRepository versions = mock(SearchVersionRepository.class);
+    SearchStepWriter writer = mock(SearchStepWriter.class);
+    given(versions.findById(1L)).willThrow(new IllegalStateException("db down"));
+    given(writer.fail(eq(1L), anyString(), anyString()))
+        .willThrow(new IllegalStateException("db down"))
+        .willThrow(new IllegalStateException("db down"))
+        .willReturn(true);
+    SearchRunner runner =
+        new SearchRunner(
+            versions, writer, null, null, null, null, null, null, null, null, null, null);
+    try {
+      runner.run(1L, null);
+      runner.retryUnsavedFailures();
+      runner.retryUnsavedFailures();
+      runner.retryUnsavedFailures();
+      verify(writer, times(3))
+          .fail(eq(1L), eq(SearchErrorCode.SEARCH_FAILED.getCode()), anyString());
+    } finally {
+      runner.destroy();
+    }
+  }
 
   @Test
   void 수정_요청이_없으면_항공_문장을_그대로_보낸다() {

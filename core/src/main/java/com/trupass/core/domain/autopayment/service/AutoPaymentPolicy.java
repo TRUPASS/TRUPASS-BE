@@ -14,13 +14,10 @@ import org.springframework.stereotype.Component;
 class AutoPaymentPolicy {
   private static final Logger log = LoggerFactory.getLogger(AutoPaymentPolicy.class);
 
-  /** 안내 메일을 보낸 뒤 결제하기까지 기다리는 시간. 결제 권한에 서명한 내용({@code AUTO_AFTER_NOTICE})이라 설정으로 두지 않는다. */
-  static final Duration WAIT = Duration.ofMinutes(3);
-
   /** 검색이 끝난 뒤 안내 메일을 보내야 하는 기한. */
   static final Duration NOTICE_LIMIT = Duration.ofMinutes(2);
 
-  /** 3분을 다 센 뒤 결제를 시작하기까지 견적에 남아 있어야 하는 시간. */
+  /** 기다린 뒤 결제를 시작하기까지 견적에 남아 있어야 하는 시간. */
   static final Duration QUOTE_MARGIN = Duration.ofSeconds(30);
 
   private final boolean mailReady;
@@ -38,9 +35,9 @@ class AutoPaymentPolicy {
     }
   }
 
-  /** 지금 메일을 보내면 3분을 다 세기 전에 견적이 만료되는가. */
-  static boolean quoteTooShort(Instant expiresAt, Instant now) {
-    return expiresAt.isBefore(now.plus(WAIT).plus(QUOTE_MARGIN));
+  /** 지금 메일을 보내면 다 기다리기 전에 견적이 만료되는가. */
+  static boolean quoteTooShort(Instant expiresAt, Instant now, Duration wait) {
+    return expiresAt.isBefore(now.plus(wait).plus(QUOTE_MARGIN));
   }
 
   /** 이 회원에게 자동 결제를 열었는가. 닫혀 있으면 켤 수 없고, 기다리던 것도 결제하지 않는다. */

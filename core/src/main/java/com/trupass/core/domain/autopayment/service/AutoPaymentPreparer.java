@@ -58,6 +58,10 @@ class AutoPaymentPreparer implements DisposableBean {
           Map.entry(
               CheckoutErrorCode.PAYMENT_CANCEL_UNSUPPORTED, AutoPaymentReason.CARD_UNAVAILABLE));
 
+  static AutoPaymentReason reason(BaseErrorCode error) {
+    return REASONS.getOrDefault(error, AutoPaymentReason.QUOTE_FAILED);
+  }
+
   private final AutoPaymentStore store;
   private final AutoPaymentPolicy policy;
   private final MandateAuthorizationService mandateAuthorizationService;
@@ -109,7 +113,7 @@ class AutoPaymentPreparer implements DisposableBean {
     try {
       problem = quote(payment);
     } catch (GeneralException e) {
-      problem = Optional.of(REASONS.getOrDefault(e.getErrorCode(), AutoPaymentReason.QUOTE_FAILED));
+      problem = Optional.of(reason(e.getErrorCode()));
       log.info("auto payment {} not quoted: {}", autoPaymentId, e.getErrorCode().getCode());
     } catch (RuntimeException e) {
       problem = Optional.of(AutoPaymentReason.QUOTE_FAILED);
@@ -145,6 +149,9 @@ class AutoPaymentPreparer implements DisposableBean {
       return Optional.empty();
     }
     // 결제하지 않더라도 확정 금액은 남겨, 얼마라서 넘었는지 보여 준다.
+    if (payment.getMaxAmount() != null && draft.totalAmount() > payment.getMaxAmount()) {
+      return Optional.of(AutoPaymentReason.OVER_TARGET);
+    }
     if (searchQueryService
         .budget(userId, searchId, versionNo)
         .filter(budget -> draft.totalAmount() > budget)

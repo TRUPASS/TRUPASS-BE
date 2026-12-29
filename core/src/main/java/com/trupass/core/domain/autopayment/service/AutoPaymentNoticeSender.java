@@ -18,9 +18,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * 조합 안내 메일을 보내고 3분을 세기 시작한다. 보내지 못하면 기한까지 다시 보낸다.
+ * 조합 안내 메일을 보내고 결제할 때까지 세기 시작한다. 보내지 못하면 기한까지 다시 보낸다.
  *
- * <p>토큰 해시를 먼저 적고 보낸다. 보낸 뒤 적기 전에 서버가 꺼지면 3분을 세지 않으므로 결제하지 않는다. 그 메일의 링크는 살아 있어 결제하지 않고 끝났다고 알려 준다.
+ * <p>토큰 해시를 먼저 적고 보낸다. 보낸 뒤 적기 전에 서버가 꺼지면 세지 않으므로 결제하지 않는다. 그 메일의 링크는 살아 있어 결제하지 않고 끝났다고 알려 준다.
  */
 @Component
 class AutoPaymentNoticeSender {
@@ -61,7 +61,8 @@ class AutoPaymentNoticeSender {
             draft.currency(),
             draft.card().cardCompany(),
             draft.card().cardLast4(),
-            token.value());
+            token.value(),
+            payment.getWaitMinutes());
     try {
       Instant deadline = store.issueCancelToken(id, token.hash()).orElse(null);
       while (deadline != null) {
@@ -69,8 +70,12 @@ class AutoPaymentNoticeSender {
         if (!now.isBefore(deadline)) {
           return Optional.of(AutoPaymentReason.NOTICE_NOT_SENT);
         }
-        if (AutoPaymentPolicy.quoteTooShort(draft.expiresAt(), now)) {
+        if (AutoPaymentPolicy.quoteTooShort(draft.expiresAt(), now, payment.getWait())) {
           return Optional.of(AutoPaymentReason.QUOTE_TOO_SHORT);
+        }
+        if (store.nightBlocked(
+            payment, now.plus(payment.getWait()).plus(AutoPaymentPolicy.QUOTE_MARGIN))) {
+          return Optional.of(AutoPaymentReason.NIGHT_NOT_AGREED);
         }
         if (trySend(payment, notice)) {
           store.noticeSent(id);

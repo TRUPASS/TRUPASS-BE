@@ -125,6 +125,34 @@ class PaidCallGateTest {
   }
 
   @Test
+  void 회차보다_먼저_저장한_응답은_쓰지_않고_같은_회차에_저장한_응답은_다시_쓴다() {
+    cache(List.of(offer("OLD", null)));
+    SearchClientReqDTO.Flight next = since(SAVED_AT.plusSeconds(1));
+    given(delegate.search(next)).willReturn(List.of(offer("NEW", null)));
+    assertThat(client().search(next)).isEqualTo(List.of(offer("NEW", null)));
+    verify(repository).reserve(any());
+
+    // 저장소 mock은 언제나 SAVED_AT에 저장한다.
+    SearchClientReqDTO.Flight same = since(SAVED_AT);
+    assertThat(client().search(same)).hasSize(1);
+    verify(delegate, never()).search(same);
+  }
+
+  private static SearchClientReqDTO.Flight since(Instant freshSince) {
+    return new SearchClientReqDTO.Flight(
+        REQUEST.originCityCode(),
+        REQUEST.destinationCityCode(),
+        REQUEST.departureDate(),
+        REQUEST.returnDate(),
+        REQUEST.adults(),
+        null,
+        null,
+        REQUEST.maxConnections(),
+        true,
+        freshSince);
+  }
+
+  @Test
   void 한도가_없으면_부르지_않고_빈_목록을_돌려준다() {
     given(repository.reserve(any())).willReturn(Optional.empty());
 

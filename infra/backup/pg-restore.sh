@@ -6,7 +6,7 @@
 # 옆에 새 DB를 만들어 백업을 넣고, 다 되면 지금 DB와 이름을 한 번에 바꾼다. 중간에 실패하면 지금 DB는 그대로다.
 # 지금 DB는 <이름>_before_restore로 남긴다. 확인한 뒤 손으로 지운다.
 # 백업 뒤에 일어난 일 가운데 되살아나면 안 되는 것은 새 DB에 다시 적용한다: 탈퇴, 결제 권한 해지, 끊은 일정 공유 링크,
-# 로그아웃(모두 다시 로그인), 패스키 초기화 요청 취소(모두 다시 요청), 기다리던 자동 결제(모두 닫음).
+# 로그아웃(모두 다시 로그인), 패스키 초기화 요청 취소(모두 다시 요청), 기다리던 자동 결제와 조건부 자동 결제(모두 닫음).
 set -eu
 
 FILE="${BACKUP_DIR:-/backups}/${1:?백업 파일 이름을 넣는다}"
@@ -97,6 +97,14 @@ BEGIN
                WHERE table_schema = current_schema() AND table_name = 'auto_payments' AND column_name = 'cancel_token_hash') THEN
       UPDATE auto_payments SET cancel_token_hash = NULL WHERE user_id IN (SELECT id FROM withdrawn);
     END IF;
+  END IF;
+  -- 멈춘 조건부 자동 결제가 되살아나면 다시 검색해 결제한다. 위에서 닫은 자동 결제를 기다리던 것도 끝나지 않으므로 함께 닫는다. 결제를 시작한 것만 남겨, 주문이 끝날 때 함께 끝나게 한다.
+  IF to_regclass('price_watches') IS NOT NULL THEN
+    UPDATE price_watches w SET status = 'FAILED', reason = 'FEATURE_OFF', next_check_at = NULL,
+        updated_at = now(), finished_at = now()
+    WHERE w.status IN ('WATCHING', 'SEARCHING', 'BUYING')
+      AND NOT EXISTS (SELECT 1 FROM auto_payments a WHERE a.price_watch_id = w.id AND a.status = 'PAYING');
+    UPDATE price_watches SET traveler_ids = '{}' WHERE user_id IN (SELECT id FROM withdrawn);
   END IF;
   IF to_regclass('mandates') IS NOT NULL THEN
     UPDATE mandates m

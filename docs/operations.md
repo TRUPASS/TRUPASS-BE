@@ -100,6 +100,28 @@ V11(`place_recommendations.latitude/longitude` nullable) 이전 이미지로 되
 
 이전 이미지는 탈퇴를 `payment_customers`에 적지 않는다. 다시 올린 뒤 `UPDATE payment_customers c SET withdrawn_at = u.withdrawn_at FROM users u WHERE u.id = c.user_id AND u.withdrawn_at IS NOT NULL AND c.withdrawn_at IS NULL;`을 한 번 실행한다. 그러면 1분마다 도는 작업의 대상에 들어가 한 번에 20장씩 지운다(주문이 쓰는 카드는 주문이 끝난 뒤에, 결제사가 실패한 카드는 나중에 다시). 이전 이미지는 V31이 비운 카드 행을 읽어도 문제가 없다(삭제한 카드라 쓰지 않는다).
 
+#### 조건부 자동 결제(V48) 이전 이미지로 되돌릴 때
+
+이전 이미지는 `price_watches`와 새 값(`PRICE_WATCH_ENDED`, `OVER_TARGET`, `NIGHT_NOT_AGREED`, `TERMS_NOT_SIGNED`)을 모른다. 그대로 되돌리면 예약이 끝나지 않고, 탈퇴한 회원의 여행자 번호가 남고, 알림과 자동 결제 상태를 읽다가 실패한다. 아래 순서대로 한다.
+
+1. **새 결제를 막는다.** `/opt/trupass/.env`에서 `TRUPASS_AUTO_PAYMENT_ENABLED=false`로 바꿔 core를 다시 만든다(위 "AI 자동 결제를 끌 때"). 이미 승인한 결제는 끝까지 간다.
+2. `SELECT count(*) FROM auto_payments WHERE status = 'PAYING' AND price_watch_id IS NOT NULL;`이 0이 될 때까지 기다린다.
+3. core를 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 2번을 다시 확인한다. **0이 아니면 아래를 실행하지 않는다.** 지금 이미지를 다시 띄워 결제가 끝나기를 기다린 뒤 2번부터 다시 한다.
+4. 아래를 실행한 다음 이전 이미지를 띄운다.
+
+```sql
+BEGIN;
+UPDATE auto_payments SET status = 'SKIPPED', reason = 'FEATURE_OFF', updated_at = now(), finished_at = now()
+WHERE status IN ('PREPARING', 'SCHEDULED') AND price_watch_id IS NOT NULL;
+UPDATE price_watches SET status = 'FAILED', reason = 'FEATURE_OFF', next_check_at = NULL, updated_at = now(), finished_at = now()
+WHERE status IN ('WATCHING', 'SEARCHING', 'BUYING');
+UPDATE price_watches SET traveler_ids = '{}';
+UPDATE auto_payments SET reason = 'OVER_BUDGET' WHERE reason = 'OVER_TARGET';
+UPDATE auto_payments SET reason = 'PAYMENT_FAILED' WHERE reason IN ('NIGHT_NOT_AGREED', 'TERMS_NOT_SIGNED');
+DELETE FROM notifications WHERE notification_type = 'PRICE_WATCH_ENDED';
+COMMIT;
+```
+
 #### 출발 전 안내(V34) 이전 이미지로 되돌릴 때
 
 이전 이미지는 새 알림 · 메일 종류를 읽지 못한다. 그대로 두면 안내를 받은 회원의 알림 목록이 500이 되고, 보내지 못한 안내 메일이 하나라도 있으면 예약 확정 메일까지 모두 멈춘다. `/opt/trupass`에서 core를 먼저 멈추고(`docker compose -f docker-compose.prod.yml stop core`) 아래를 실행한 뒤 이전 이미지를 띄운다. 이미 보낸 안내는 `trip_reminders`에 남아 있어, 다시 올려도 두 번 가지 않는다.
@@ -336,7 +358,7 @@ DELETE FROM search_provider_responses WHERE provider='serpapi';  -- 또는 'igna
 
 1. 데모 1~2시간 전에 운영에서 데모 문장을 하나씩 한 번 검색하고, 로그에 `paid call made`가 찍히는지 본다.
 2. 한 문장을 다시 검색해 `cache hit`이 찍히는지 본다.
-3. 캐시는 Ignav 6시간 · SerpApi 12시간이고 정리 작업은 만료 전에 지우지 않으므로 데모 6시간 전보다 일찍 데우지 않는다. 자동으로 데우는 작업은 없다.
+3. 캐시는 Ignav 6시간 · SerpApi 11시간이고 정리 작업은 만료 전에 지우지 않으므로 데모 6시간 전보다 일찍 데우지 않는다. 자동으로 데우는 작업은 없다.
 
 > 운영 키를 로컬 `.env`나 테스트 셸에 넣지 않는다. `test`는 Gradle이 키를 비워 두지만, `bootRun`은 실제로 과금되는 호출을 한다.
 

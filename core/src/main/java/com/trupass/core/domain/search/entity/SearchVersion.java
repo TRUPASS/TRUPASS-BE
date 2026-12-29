@@ -2,6 +2,7 @@ package com.trupass.core.domain.search.entity;
 
 import com.trupass.core.domain.search.entity.enums.AiPickStatus;
 import com.trupass.core.domain.search.entity.enums.ProgressStep;
+import com.trupass.core.domain.search.entity.enums.SearchOrigin;
 import com.trupass.core.domain.search.entity.enums.SearchStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -51,6 +52,10 @@ public class SearchVersion {
   @Enumerated(EnumType.STRING)
   @Column(name = "progress_step", nullable = false, length = 16)
   private ProgressStep progressStep;
+
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, length = 16)
+  private SearchOrigin origin = SearchOrigin.USER;
 
   @Column(name = "flight_sentence", nullable = false, length = 500)
   private String flightSentence;
@@ -136,6 +141,10 @@ public class SearchVersion {
   @Column(name = "ask_back", nullable = false)
   private boolean askBack;
 
+  /** 검색에 쓴 조건(JSON). 이 칸이 생기기 전에 끝난 검색이면 null. */
+  @Column(name = "fixed_criteria", columnDefinition = "TEXT")
+  private String fixedCriteria;
+
   /** 답을 기다리는 동안 보관하는, AI가 해석한 조건(JSON). */
   @Column(name = "pending_requirements", columnDefinition = "TEXT")
   private String pendingRequirements;
@@ -199,6 +208,33 @@ public class SearchVersion {
             now);
     next.revisionRequest = revisionRequest;
     return next;
+  }
+
+  /**
+   * 조건부 자동 결제가 다시 하는 검색. 문장은 화면에 보여 주려고 옮기고, 해석하지 않는다.
+   *
+   * @param fixedCriteria 검색할 조건(JSON). 날짜와 도시가 모두 정해져 있다.
+   */
+  public static SearchVersion watch(
+      SearchVersion base, Long searchId, String fixedCriteria, Instant now) {
+    SearchVersion next =
+        new SearchVersion(
+            searchId,
+            base.userId,
+            1,
+            base.flightSentence,
+            base.staySentence,
+            base.experienceSentence,
+            false,
+            now);
+    next.origin = SearchOrigin.WATCH;
+    next.fixedCriteria = fixedCriteria;
+    return next;
+  }
+
+  /** 이번 검색에 쓴 조건을 남긴다. */
+  public void fixCriteria(String fixedCriteria) {
+    this.fixedCriteria = fixedCriteria;
   }
 
   /** 문장 해석이 끝나 검색에 쓸 조건이 정해졌다. */
@@ -315,6 +351,15 @@ public class SearchVersion {
 
   public boolean isAskBack() {
     return askBack;
+  }
+
+  /** 조건부 자동 결제가 다시 하는 검색인가. */
+  public boolean isWatch() {
+    return origin == SearchOrigin.WATCH;
+  }
+
+  public String getFixedCriteria() {
+    return fixedCriteria;
   }
 
   public String getPendingRequirements() {
