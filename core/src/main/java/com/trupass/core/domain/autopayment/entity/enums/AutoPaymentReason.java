@@ -14,6 +14,8 @@ public enum AutoPaymentReason {
   PASSPORT_EXPIRES,
   /** 확정 금액이 적은 예산을 넘는다. */
   OVER_BUDGET,
+  /** 확정 금액이 켤 때 고른 최대 금액을 넘는다. */
+  OVER_MAX_AMOUNT,
   /** 확정 금액이 조건부 자동 결제의 목표가를 넘는다. */
   OVER_TARGET,
   /** 결제 권한의 1회 한도를 넘는다. */

@@ -136,16 +136,16 @@ class PriceWatchStore {
   }
 
   /**
-   * 결제 직전에, 사용자가 서명한 조건대로 결제하는지 본다. 승인 트랜잭션 안에서 자동 결제 줄을 잠근 뒤 부른다. 검색할 때 켠 자동 결제는 보지 않는다.
+   * 결제 직전에, 사용자가 서명한 조건대로 결제하는지 본다. 승인 트랜잭션 안에서 자동 결제 줄을 잠근 뒤 부른다.
    *
    * @return 결제하면 안 되는 까닭
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public Optional<AutoPaymentReason> refusal(AutoPayment payment) {
-    if (payment.getPriceWatchId() == null) {
-      return Optional.empty();
-    }
-    PriceWatch watch = repository.findByIdForUpdate(payment.getPriceWatchId()).orElseThrow();
+    PriceWatch watch =
+        repository
+            .findByIdForUpdate(Objects.requireNonNull(payment.getPriceWatchId()))
+            .orElseThrow();
     Instant now = clock.instant();
     if (!PriceWatchPayload.signedAsIs(watch) || !within(watch, payment, now)) {
       log.error("price watch {} does not match the signed terms, not paying", watch.getId());
