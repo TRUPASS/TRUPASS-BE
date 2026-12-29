@@ -77,6 +77,31 @@ public interface AutoPaymentRepository extends JpaRepository<AutoPayment, Long> 
   List<FailedResultMail> findFailedResultMails(
       @Param("errorCode") String errorCode, @Param("after") Long after, Limit limit);
 
+  /**
+   * 조건부 자동 결제가 넘기는 자동 결제를 만든다. 같은 순간에 사용자가 다른 자동 결제를 켰으면 그 커밋을 기다렸다가 만들지 않는다. 제약 위반으로 실패하지 않으므로 부르는
+   * 트랜잭션(검색 결과 저장)이 되돌려지지 않는다. 한 예약으로 두 번 만드는 것({@code uk_auto_payments_price_watch})은 그대로 실패한다.
+   *
+   * @return 만들었으면 1, 이미 다른 자동 결제가 있으면 0
+   */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value =
+          """
+          INSERT INTO auto_payments (user_id, search_id, search_version_no, status, charge,
+              traveler_ids, personal_info_agreed_at, price_watch_id, max_amount, wait_minutes,
+              created_at, updated_at)
+          SELECT user_id, :searchId, :versionNo, 'PREPARING', 'NONE', traveler_ids,
+              personal_info_agreed_at, id, target_amount, wait_minutes, :now, :now
+          FROM price_watches WHERE id = :priceWatchId
+          ON CONFLICT (user_id) WHERE status IN ('PREPARING', 'SCHEDULED', 'PAYING') DO NOTHING
+          """,
+      nativeQuery = true)
+  int insertOfWatch(
+      @Param("priceWatchId") Long priceWatchId,
+      @Param("searchId") Long searchId,
+      @Param("versionNo") int versionNo,
+      @Param("now") Instant now);
+
   /** 탈퇴한 회원의 여행자 번호와 메일 링크를 지운다. */
   @Modifying(flushAutomatically = true)
   @Query(

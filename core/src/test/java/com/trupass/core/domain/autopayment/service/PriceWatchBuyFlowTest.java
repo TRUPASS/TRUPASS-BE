@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +32,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -63,6 +66,7 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
   static final GenericContainer<?> redis =
       new GenericContainer<>(DockerImageName.parse("redis:8.12.0-alpine")).withExposedPorts(6379);
 
+  @Autowired TransactionTemplate transaction;
   @Autowired AutoPaymentPayer payer;
   @Autowired AutoPaymentStore paymentStore;
   @Autowired AutoPaymentResultMailer resultMailer;
@@ -215,6 +219,69 @@ class PriceWatchBuyFlowTest extends PriceWatchFlowSupport {
     watchFixtures.finish(roundSearch(searching), 300_000, 200_000);
     assertThat(watchStatus(searching)).isEqualTo("WATCHING");
     assertThat(autoPayments()).isEqualTo(1);
+  }
+
+  @Test
+  void 결제로_넘기는_순간_직접_켠_자동_결제와_겹쳐도_검색_결과와_가격은_남는다() throws Exception {
+    long watchId = registered();
+    startRound(watchId);
+    long searchId = roundSearch(watchId);
+    long direct = watchFixtures.source(userId, 380_000, 220_000);
+    CountDownLatch inserted = new CountDownLatch(1);
+    CountDownLatch commit = new CountDownLatch(1);
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      Future<Boolean> user =
+          pool.submit(() ->
+              transaction.execute(tx -> {
+                insertDirect(direct);
+                inserted.countDown();
+                try {
+                  return commit.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                  throw new IllegalStateException(e);
+                }
+              }));
+      assertThat(inserted.await(20, TimeUnit.SECONDS)).isTrue();
+      Future<?> round = pool.submit(() -> watchFixtures.finish(searchId, 300_000, 200_000));
+      awaitBlockedInsert();
+      commit.countDown();
+      user.get(20, TimeUnit.SECONDS);
+      round.get(20, TimeUnit.SECONDS);
+    }
+    assertThat(autoPayments()).isEqualTo(1);
+    assertThat(watch(watchId))
+        .containsEntry("status", "WATCHING")
+        .containsEntry("last_amount", 500_000L);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM search_versions WHERE search_id = ?", String.class, searchId))
+        .isEqualTo("COMPLETED");
+  }
+
+  private void insertDirect(long searchId) {
+    jdbc.update(
+        """
+        INSERT INTO auto_payments (user_id, search_id, search_version_no, status, charge,
+            traveler_ids, personal_info_agreed_at, created_at, updated_at)
+        VALUES (?, ?, 1, 'PREPARING', 'NONE', '{}', now(), now(), now())
+        """,
+        userId,
+        searchId);
+  }
+
+  /** 넘기는 쪽의 INSERT가 커밋하지 않은 자동 결제를 기다릴 때까지. pg_stat_activity는 트랜잭션 안에서 갱신되지 않아 밖에서 부른다. */
+  private void awaitBlockedInsert() {
+    for (int i = 0; i < 200; i++) {
+      if (jdbc.queryForObject(
+              "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                  + " AND query ILIKE '%INSERT INTO auto_payments%'",
+              Integer.class)
+          > 0) {
+        return;
+      }
+      LockSupport.parkNanos(50_000_000);
+    }
+    throw new AssertionError("insert did not wait");
   }
 
   @Test

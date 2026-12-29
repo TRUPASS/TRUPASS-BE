@@ -288,13 +288,11 @@ class PriceWatchStore {
   private boolean buy(PriceWatch watch, SearchFinishedEvent event, Instant now) {
     if (watch.expired(now)
         || watch.nightBlocked(now.plus(Duration.ofMinutes(watch.getWaitMinutes())))
-        || autoPaymentRepository
-            .findByUserIdAndStatusIn(watch.getUserId(), AutoPaymentStore.ACTIVE)
-            .isPresent()) {
+        || autoPaymentRepository.insertOfWatch(
+                watch.getId(), event.searchId(), event.versionNo(), now)
+            == 0) {
       return false;
     }
-    autoPaymentRepository.saveAndFlush(
-        AutoPayment.ofWatch(watch, event.searchId(), event.versionNo(), now));
     watch.buying(now);
     log.info("price watch {} met the target: search={}", watch.getId(), event.searchId());
     return true;

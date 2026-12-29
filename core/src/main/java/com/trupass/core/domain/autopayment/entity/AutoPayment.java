@@ -177,17 +177,6 @@ public class AutoPayment {
     this.updatedAt = now;
   }
 
-  /** 조건부 자동 결제가 목표가 이하의 조합을 찾아 넘겼다. 동의한 시각은 조건을 건 때다. */
-  public static AutoPayment ofWatch(PriceWatch watch, Long searchId, int versionNo, Instant now) {
-    AutoPayment payment =
-        new AutoPayment(watch.getUserId(), searchId, versionNo, watch.getTravelerIds(), now);
-    payment.personalInfoAgreedAt = watch.getPersonalInfoAgreedAt();
-    payment.priceWatchId = watch.getId();
-    payment.maxAmount = watch.getTarget().amount();
-    payment.waitMinutes = (short) watch.getWaitMinutes();
-    return payment;
-  }
-
   /** 검색이 끝났다. 이 기한까지 안내 메일을 보내지 못하면 결제하지 않는다. */
   public void searchCompleted(Instant noticeDeadlineAt, Instant now) {
     requireStatus(AutoPaymentStatus.PREPARING);
